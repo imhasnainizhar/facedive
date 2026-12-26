@@ -192,7 +192,8 @@ async fn claude_is_done_only_after_its_own_end_of_turn_and_never_after_an_interr
     );
 
     // An interrupt also ends in end_turn: our own stop decides.
-    run.stop_requested = true;
+    run.stop_requested_at = Some(laravel::now().timestamp());
+    run.interrupts = 1;
     assert_eq!(
         claude().look(&run).await,
         Ok(Seen::Stopped {
@@ -200,6 +201,52 @@ async fn claude_is_done_only_after_its_own_end_of_turn_and_never_after_an_interr
             cost_cents: Some(37)
         })
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_run_that_finished_before_its_stop_was_sent_is_done(_app: Application) -> laravel::Result<()> {
+    let owner = person("UTC").await?;
+    let mut run = run_of(&owner, PowerKind::Claude, Some("sesn_1")).await?;
+    run.stop_requested_at = Some(laravel::now().timestamp());
+
+    let _http = client::fake()
+        .with(
+            "api.anthropic.com/v1/sessions/sesn_1/events*",
+            json!({ "data": [{ "type": "agent.message", "stop_reason": { "type": "end_turn" }, "content": [{ "type": "text", "text": "Done." }] }] }),
+        )
+        .with("api.anthropic.com/v1/sessions/sesn_1", json!({ "status": "idle" }));
+
+    assert_eq!(
+        claude().look(&run).await,
+        Ok(Seen::Done {
+            result: "Done.".into(),
+            cost_cents: None
+        })
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_passing_rate_limit_that_mentions_billing_is_not_an_empty_account(_app: Application) -> laravel::Result<()> {
+    let owner = person("UTC").await?;
+    let run = run_of(&owner, PowerKind::Openai, Some("sess_1")).await?;
+
+    for (code, says) in [
+        ("rate_limit_exceeded", Trouble::Later),
+        ("insufficient_quota", Trouble::No(Reason::NoCredit)),
+    ] {
+        let _http = client::fake().with(
+            "api.openai.com/*",
+            client::response().status(429).json(json!({ "error": {
+                "code": code,
+                "message": "Rate limit reached. See https://platform.openai.com/account/billing to raise your quota.",
+            } })),
+        );
+        assert_eq!(openai().was_sent(&run).await, Err(says), "{code}");
+    }
 
     Ok(())
 }
@@ -288,7 +335,7 @@ async fn openai_is_not_done_after_a_cancelled_turn_or_before_any_turn_and_tells_
         json!([{ "id": "turn_1", "status": "cancelled", "subagent_id": null }]),
     );
     assert_eq!(openai().look(&run).await, failed(Reason::EndedEarly, None));
-    run.stop_requested = true;
+    run.stop_requested_at = Some(laravel::now().timestamp());
     assert_eq!(
         openai().look(&run).await,
         Ok(Seen::Stopped {
@@ -326,9 +373,9 @@ async fn the_answer_is_the_text_after_the_last_tool_call_joined_across_pages_and
     let owner = person("UTC").await?;
     let run = run_of(&owner, PowerKind::Claude, Some("sesn_1")).await?;
     let message = |text: String| json!({ "type": "agent.message", "content": [{ "type": "text", "text": text }, { "type": "redacted" }] });
-    let huge = "x".repeat(250_000);
+    let huge = format!("x\0{}", "x".repeat(250_000));
 
-    // Newest first: the end of the answer on the first page, its start and what came before on the second.
+    // Newest first: the end of the answer on the first page, its start and what came before it on the second.
     let _http = client::fake()
         .with(
             "api.anthropic.com/v1/sessions/sesn_1/events*",
@@ -338,16 +385,13 @@ async fn the_answer_is_the_text_after_the_last_tool_call_joined_across_pages_and
                     json_of(json!({ "data": [{ "stop_reason": { "type": "end_turn" } }] }))
                 } else if url.contains("page=older") {
                     json_of(json!({ "data": [
-                    message("Let me look at the notes.".into()),
-                    { "type": "user.message", "content": [] },
-                    message("never reached".into()),
-                ] }))
-                } else {
-                    json_of(json!({ "data": [
-                    message("Second part.\0".into()),
                     message(huge.clone()),
                     { "type": "agent.tool_use" },
                     message("Looking again.".into()),
+                ] }))
+                } else {
+                    json_of(json!({ "data": [
+                    message("Second part.".into()),
                 ], "next_page": "older" }))
                 }
             },
@@ -432,7 +476,7 @@ async fn a_busy_provider_is_later_a_lost_answer_is_unknown_and_the_routine_never
         (529, json!({}), Trouble::Later, Trouble::Unknown),
         (
             429,
-            json!({ "error": { "message": "You exceeded your current quota" } }),
+            json!({ "error": { "code": "insufficient_quota", "message": "You exceeded your current quota" } }),
             Trouble::No(Reason::NoCredit),
             Trouble::No(Reason::RateLimited),
         ),

@@ -1,5 +1,5 @@
 //! What powers a run: the trait every provider's adapter implements, what an adapter answers, and the choice of
-//! adapter for a run. HTTP to a provider is in `powers/`, nothing else.
+//! adapter for a run. Only `powers/` talks to a provider.
 
 use crate::config::facedive::Facedive;
 use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, Run};
@@ -11,12 +11,19 @@ use crate::runs::reason::Reason;
 /// What went wrong with a call, as far as we can tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
-    /// Refused for good: the run fails with this reason.
+    /// Refused, with the reason. It ends a run whose work was not sent; it says nothing about one that was.
     No(Reason),
     /// Certainly not done: try again later.
     Later,
     /// Cannot tell whether it was done.
     Unknown,
+}
+
+/// Our own database failed, not the provider: reported here, because the run only hears "try again later".
+pub fn later(error: laravel::Error) -> Trouble {
+    laravel::report(error);
+
+    Trouble::Later
 }
 
 /// What a session looks like now. `cost_cents` is absent when the provider has not said.
@@ -126,13 +133,8 @@ pub async fn choose(run: &Run) -> Result<Way, Trouble> {
             })))
         }
         PowerKind::ClaudeApp => {
-            // The routine is the person's own: another person's id is as good as none.
             let routine = match run.routine_id {
-                Some(id) => ClaudeRoutine::query()
-                    .filter(ClaudeRoutine::id.eq(id) & ClaudeRoutine::user_id.eq(run.user_id))
-                    .first()
-                    .await
-                    .map_err(|_| Trouble::Later)?,
+                Some(id) => ClaudeRoutine::owned(run.user_id, id).await.map_err(later)?,
                 None => None,
             };
             let routine = routine.ok_or(Trouble::No(Reason::NoRoutine))?;
@@ -149,7 +151,7 @@ pub async fn choose(run: &Run) -> Result<Way, Trouble> {
 async fn key_of(run: &Run, provider: Provider) -> Result<String, Trouble> {
     let key = AiKey::of(run.user_id, provider)
         .await
-        .map_err(|_| Trouble::Later)?
+        .map_err(later)?
         .ok_or(Trouble::No(Reason::NoKey))?;
 
     Ok(key.secret.as_str().to_owned())

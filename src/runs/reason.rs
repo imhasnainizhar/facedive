@@ -25,7 +25,7 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// What happened and what to do about it, in one sentence.
+    /// What happened and what to do about it.
     pub fn message(self) -> &'static str {
         match self {
             Self::Missed => "Facedive was not running at this time. Press Run again to start it now.",
@@ -36,7 +36,9 @@ impl Reason {
             Self::NoRoutine => {
                 "The routine for this run was removed. Choose another one in the plan, or add it again in Settings > Agent runs."
             }
-            Self::KeyRefused => "The provider refused your key. Check it in Settings > AI models, then run it again.",
+            Self::KeyRefused => {
+                "The provider refused your key or token. Check a key in Settings > AI models and a routine's token in Settings > Agent runs, then run it again."
+            }
             Self::NoCredit => {
                 "Your provider account is out of credit. Add credit with the provider, then run it again."
             }
@@ -49,11 +51,11 @@ impl Reason {
             }
             Self::TimeLimit => "The run took longer than one hour and was stopped. Split the work into smaller runs.",
             Self::UnknownStart => {
-                "We could not tell whether this run started, so it was not started again. Look at the provider's page before you run it again."
+                "We could not tell whether this run started, so it was not started again. It may be working and costing money, so look at the provider's page before you run it again."
             }
             Self::EndedEarly => "The provider ended the session before the work was done. Run it again.",
             Self::StopUnconfirmed => {
-                "You asked it to stop, but the provider did not confirm. It may still be running and costing money, so look at the provider's page."
+                "The provider did not confirm that this run stopped. It may still be working and costing money, so look at the provider's page."
             }
             Self::Other => "Something went wrong. Run it again.",
         }
