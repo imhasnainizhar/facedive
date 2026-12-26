@@ -1,0 +1,86 @@
+// The earlier chats: open one, delete one (asked once, in place) or start a new one (BH-AGT-23).
+
+import { useState } from 'react';
+import { Button } from '@/components/ui/Button';
+import { Icon } from '@/components/ui/Icon';
+import { cx } from '@/components/ui/cx';
+import type { Chat } from '@/types';
+
+type Props = {
+    chats: readonly Chat[];
+    openId: string | null;
+    onOpen: (id: string) => void;
+    onDelete: (id: string) => Promise<void>;
+    onNew: () => void;
+};
+
+const DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+const ROW =
+    'flex min-h-8 items-center gap-2 rounded-row px-2 text-left text-ui hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:min-h-11';
+
+export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
+    const [asking, setAsking] = useState<string | null>(null);
+    const [deleting, setDeleting] = useState<string | null>(null);
+
+    async function remove(id: string) {
+        setDeleting(id);
+        await onDelete(id);
+        setDeleting(null);
+        setAsking(null);
+    }
+
+    return (
+        <div className="flex flex-col gap-1">
+            <button type="button" onClick={onNew} className={cx(ROW, 'w-full font-medium')}>
+                <Icon name="compose" size={16} className="flex-none text-secondary" />
+                New chat
+            </button>
+            {chats.length === 0 ? <p className="px-2 py-1 text-ui text-secondary">No earlier chats.</p> : null}
+            <ul className="flex flex-col gap-0.5">
+                {chats.map((chat) =>
+                    asking === chat.id ? (
+                        <li
+                            key={chat.id}
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1"
+                        >
+                            <p className="min-w-0 flex-1 basis-40 break-words text-ui">
+                                Delete &ldquo;{chat.title}&rdquo;? Its tasks and events stay.
+                            </p>
+                            <div className="flex gap-1">
+                                <Button loading={deleting === chat.id} onClick={() => void remove(chat.id)}>
+                                    Delete
+                                </Button>
+                                <Button variant="text" disabled={deleting === chat.id} onClick={() => setAsking(null)}>
+                                    Cancel
+                                </Button>
+                            </div>
+                        </li>
+                    ) : (
+                        <li key={chat.id} className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => onOpen(chat.id)}
+                                aria-current={chat.id === openId ? 'true' : undefined}
+                                className={cx(ROW, 'min-w-0 flex-1', chat.id === openId && 'bg-selected')}
+                            >
+                                <span className="min-w-0 flex-1 truncate">{chat.title}</span>
+                                <span className="flex-none text-small tabular-nums text-secondary">
+                                    {DAY.format(new Date(chat.updatedAt))}
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                aria-label={`Delete chat: ${chat.title}`}
+                                onClick={() => setAsking(chat.id)}
+                                className="grid size-8 flex-none place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:size-11"
+                            >
+                                <Icon name="trash" size={16} />
+                            </button>
+                        </li>
+                    ),
+                )}
+            </ul>
+        </div>
+    );
+}
