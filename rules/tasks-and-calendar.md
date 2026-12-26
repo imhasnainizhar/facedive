@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # Tasks and calendar
 
@@ -20,6 +20,7 @@ Rev: 2 | Updated: 2026-12-26
 - BH-TSK-15 The list groups unfinished tasks as Overdue, Today, This week, Later and No date. Empty groups are hidden, except Today. `ASSUMED 2026-12-26`
 - BH-TSK-16 Done tasks stay on the calendar, greyed and struck through, and sit under Done in the list. `ASSUMED 2026-12-26`
 - BH-TSK-17 Making the same change twice, such as a double click on Add, never makes two tasks.
+- BH-TSK-18 Done holds every finished task, latest first, 50 at a time with Show more. `ASSUMED 2026-12-26`
 - Repeating tasks. `DEFERRED 2026-12-26`
 
 ## Events
