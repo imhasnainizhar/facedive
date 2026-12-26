@@ -16,7 +16,7 @@ export function AuthLayout({ title, heading, intro, children, footer }: Props) {
                 <Link
                     href="/"
                     aria-label={`${BRAND_NAME}, home`}
-                    className="rounded-row text-[22px] font-bold leading-7 -tracking-[0.03em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                 >
                     {BRAND_NAME}
                 </Link>
@@ -37,4 +37,4 @@ export function AuthLayout({ title, heading, intro, children, footer }: Props) {
 }
 
 export const authLink =
-    'rounded-row text-accent-text underline underline-offset-2 hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text';
+    'rounded-row text-accent-text underline underline-offset-2 hover:brightness-125 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text';
