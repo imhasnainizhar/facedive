@@ -17,7 +17,7 @@ export type Event = { id: string; title: string; startsAt: string; endsAt: strin
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
-// Shared props on every page: `mode`, `user` and `flash`.
+// Shared props on every page: `mode`, `user`, `agent`, `runs`, `connections` and `flash`.
 export type Mode = 'platform' | 'self-host';
 export type Plan = 'basic' | 'pro';
 export type User = {
@@ -33,11 +33,14 @@ export type Flash = { status: string | null };
 export type AgentState = { ready: boolean; model: Model | null };
 /** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved. */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
+/** Null on the platform: connected apps are not shown there. `waiting` counts the delete questions apps asked. */
+export type ConnectionsState = { waiting: number };
 export type SharedProps = {
     mode: Mode;
     user: User | null;
     agent: AgentState | null;
     runs: RunsState | null;
+    connections: ConnectionsState | null;
     flash: Flash;
 };
 
@@ -139,3 +142,16 @@ export type RunPlan = {
 };
 export type Routine = { id: string; name: string; routineId: string; lastFour: string };
 export type RunSettingsProps = { routines: Routine[] };
+
+// Connected apps (docs/architecture/connector.md), word for word. Mirrored by src/http/payloads/connect.rs.
+/** `host` is the site the app's answers go to. */
+export type Connection = { id: string; name: string; host: string; connectedAt: string; lastUsedAt: string | null };
+/** A change an app made or a delete it asked about: a `Change` with the app's name and when it happened. */
+export type AppChange = Change & { app: string; at: string };
+export type AppSettingsProps = {
+    address: string;
+    connections: Connection[];
+    asked: AppChange[];
+    changes: AppChange[];
+    more: string | null;
+};

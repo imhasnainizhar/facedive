@@ -54,7 +54,7 @@ export function isChat(value: unknown): value is Chat {
     );
 }
 
-function isChange(value: unknown): value is Change {
+export function isChange(value: unknown): value is Change {
     if (!isRecord(value)) return false;
     const { item } = value;
     return (
