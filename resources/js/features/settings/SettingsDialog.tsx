@@ -4,26 +4,34 @@ import { Icon } from '@/components/ui/Icon';
 import type { IconName } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
 import type { SharedProps } from '@/types';
+import { AiPane } from './AiPane';
 import { AccountPane } from './AccountPane';
 import { AppearancePane } from './AppearancePane';
 
-export type SettingsSection = 'appearance' | 'account';
+export type SettingsSection = 'appearance' | 'account' | 'ai';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
+    { id: 'ai', label: 'AI models', icon: 'cpu' },
 ];
+
+const TITLES: Record<SettingsSection, string> = { appearance: 'Appearance', account: 'Account', ai: 'AI models' };
 
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
-    return url.split('?')[0]?.split('/').pop() === 'account' ? 'account' : 'appearance';
+    const last = url.split('?')[0]?.split('/').pop();
+    return last === 'account' || last === 'ai' ? last : 'appearance';
 }
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
-/** The settings over whatever page is behind it. Both panes stay mounted, so a save in flight and an edit survive a switch. */
+/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the AI pane does not, so a typed key never outlives the section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
-    const user = usePage<SharedProps>().props.user;
+    const { user, agent } = usePage<SharedProps>().props;
+    // Nothing about the agent is shown on the platform (BR-AGT-34), whatever the address says.
+    const sections = SECTIONS.filter((item) => item.id !== 'ai' || agent !== null);
+    const current = section === 'ai' && agent === null ? 'appearance' : section;
 
     if (user === null) return null;
 
@@ -49,16 +57,16 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                             <span className="block truncate text-small text-secondary">{user.email}</span>
                         </span>
                     </div>
-                    {SECTIONS.map((item) => (
+                    {sections.map((item) => (
                         <button
                             key={item.id}
                             type="button"
                             onClick={() => onSection(item.id)}
-                            aria-current={item.id === section ? 'page' : undefined}
+                            aria-current={item.id === current ? 'page' : undefined}
                             className={cx(
                                 'flex h-[30px] flex-none items-center gap-2 whitespace-nowrap rounded-row px-2 text-left text-ui font-medium hover:bg-hover pointer-coarse:min-h-11',
                                 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
-                                item.id === section ? 'bg-selected text-text' : 'text-secondary',
+                                item.id === current ? 'bg-selected text-text' : 'text-secondary',
                             )}
                         >
                             <Icon name={item.icon} />
@@ -72,14 +80,15 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                 >
                     <CloseButton onClose={onClose} className="absolute right-3 top-3" />
                     <h2 id="settings-heading" className="text-heading">
-                        {section === 'appearance' ? 'Appearance' : 'Account'}
+                        {TITLES[current]}
                     </h2>
-                    <div hidden={section !== 'appearance'}>
+                    <div hidden={current !== 'appearance'}>
                         <AppearancePane />
                     </div>
-                    <div hidden={section !== 'account'}>
+                    <div hidden={current !== 'account'}>
                         <AccountPane key={user.id} user={user} />
                     </div>
+                    {current === 'ai' ? <AiPane /> : null}
                 </section>
             </div>
         </Dialog>

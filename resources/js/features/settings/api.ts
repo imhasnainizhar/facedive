@@ -1,15 +1,12 @@
 // A JSON request to one of the settings actions in docs/architecture/interface-contract.md. The CSRF token travels
 // in the XSRF-TOKEN cookie that the server sets; fetch does not send it by itself.
 
+import { xsrfToken } from '@/lib/http';
+
 export type FieldErrors = Record<string, string>;
 export type Saved<T> = { ok: true; body: T } | { ok: false; message: string; errors: FieldErrors };
 
 const GENERIC = 'Something went wrong. Please try again.';
-
-function xsrfToken(): string {
-    const match = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie);
-    return match?.[1] === undefined ? '' : decodeURIComponent(match[1]);
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;

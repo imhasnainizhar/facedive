@@ -37,6 +37,14 @@ export function settle<T extends { id: string }>(
     };
 }
 
+/**
+ * The server has told us, not the person's own request, what an item is now: the row, or null once it is gone. Whatever
+ * the person has still pending stays on top of it, so an edit not yet saved is not lost.
+ */
+export function learn<T>(overlay: Overlay<T>, { id, row, at }: { id: string; row: T | null; at: number }): Overlay<T> {
+    return { ...overlay, known: new Map(overlay.known).set(id, { row, at }) };
+}
+
 /** The rows to show over `rows`, which the page asked for at `askedAt`. */
 export function rowsWith<T extends { id: string }>(
     { rows, askedAt }: { rows: readonly T[]; askedAt: number },

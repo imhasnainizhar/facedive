@@ -1,0 +1,144 @@
+// The agent routes of docs/architecture/agent.md. Every reply is checked before the rest of the page sees it.
+
+import { isEvent, isTask } from '../calendar/api';
+import { GENERIC, GONE, OFFLINE, isRecord, isString, send } from '@/lib/http';
+import type { Failure, Outcome } from '@/lib/http';
+import type { Change, Chat, Model, NoticeCode, Part, Provider, Turn } from '@/types';
+
+export { GONE, OFFLINE };
+export type { Failure, Outcome };
+
+const PROVIDERS: readonly string[] = ['anthropic', 'openai', 'google', 'local'];
+const NOTICES: readonly NoticeCode[] = [
+    'key_refused',
+    'no_credit',
+    'rate_limited',
+    'unavailable',
+    'declined',
+    'too_long',
+    'model_gone',
+    'no_key',
+    'step_limit',
+    'interrupted',
+    'other',
+];
+
+export function isModel(value: unknown): value is Model {
+    return (
+        isRecord(value) && isString(value.id) && isString(value.name) && PROVIDERS.includes(value.provider as Provider)
+    );
+}
+
+export function isChat(value: unknown): value is Chat {
+    return (
+        isRecord(value) &&
+        isString(value.id) &&
+        isString(value.title) &&
+        isModel(value.model) &&
+        isString(value.updatedAt)
+    );
+}
+
+function isChange(value: unknown): value is Change {
+    if (!isRecord(value)) return false;
+    const { item } = value;
+    return (
+        isString(value.id) &&
+        (value.action === 'add' || value.action === 'edit' || value.action === 'delete') &&
+        (value.itemKind === 'task' || value.itemKind === 'event') &&
+        isString(value.itemId) &&
+        isString(value.title) &&
+        isString(value.detail) &&
+        (value.state === 'asked' || value.state === 'applied' || value.state === 'undone' || value.state === 'kept') &&
+        typeof value.undoable === 'boolean' &&
+        (item === null || (value.itemKind === 'task' ? isTask(item) : isEvent(item)))
+    );
+}
+
+function isPart(value: unknown): value is Part {
+    if (!isRecord(value)) return false;
+    return value.kind === 'text' ? isString(value.text) : value.kind === 'change' && isChange(value.change);
+}
+
+export function isTurn(value: unknown): value is Turn {
+    if (!isRecord(value)) return false;
+    const { notice } = value;
+    return (
+        isString(value.id) &&
+        isString(value.chatId) &&
+        isString(value.message) &&
+        (value.status === 'running' ||
+            value.status === 'done' ||
+            value.status === 'stopped' ||
+            value.status === 'failed') &&
+        (value.activity === null || isString(value.activity)) &&
+        Array.isArray(value.parts) &&
+        value.parts.every(isPart) &&
+        (notice === null ||
+            (isRecord(notice) && NOTICES.includes(notice.code as NoticeCode) && isString(notice.message))) &&
+        isString(value.createdAt)
+    );
+}
+
+const unexpected: Failure = { ok: false, message: GENERIC, code: null };
+
+/** The reply's body when it is an object that `holds` approves, else a failure. */
+async function checked<T>(
+    sending: Promise<Outcome<unknown>>,
+    holds: (body: Record<string, unknown>) => T | null,
+): Promise<Outcome<T>> {
+    const result = await sending;
+    if (!result.ok) return result;
+    const value = isRecord(result.value) ? holds(result.value) : null;
+    return value === null ? unexpected : { ok: true, value };
+}
+
+export type Sent = { chat: Chat; turn: Turn };
+export type Opened = { chat: Chat; turns: Turn[] };
+export type Undone = { changes: Change[]; left: number };
+export type NewTurn = { key: string; chatId: string | null; message: string; model: Model | null };
+
+export type AgentApi = {
+    sendTurn: (turn: NewTurn) => Promise<Outcome<Sent>>;
+    stopTurn: (id: string) => Promise<Outcome<Turn>>;
+    undoTurn: (id: string) => Promise<Outcome<Undone>>;
+    undoChange: (id: string) => Promise<Outcome<Change>>;
+    answerChange: (id: string, remove: boolean) => Promise<Outcome<Change>>;
+    listChats: () => Promise<Outcome<Chat[]>>;
+    openChat: (id: string) => Promise<Outcome<Opened>>;
+    deleteChat: (id: string) => Promise<Outcome>;
+};
+
+const oneChange = (body: Record<string, unknown>) => (isChange(body.change) ? body.change : null);
+
+export const agentApi: AgentApi = {
+    sendTurn: ({ key, chatId, message, model }) =>
+        checked(
+            send('POST', '/agent/turns', { key, chatId: chatId ?? undefined, message, model: model ?? undefined }),
+            (body) => (isChat(body.chat) && isTurn(body.turn) ? { chat: body.chat, turn: body.turn } : null),
+        ),
+    stopTurn: (id) =>
+        checked(send('POST', `/agent/turns/${id}/stop`), (body) => (isTurn(body.turn) ? body.turn : null)),
+    undoTurn: (id) =>
+        checked(send('POST', `/agent/turns/${id}/undo`), (body) =>
+            Array.isArray(body.changes) && body.changes.every(isChange) && typeof body.left === 'number'
+                ? { changes: body.changes, left: body.left }
+                : null,
+        ),
+    undoChange: (id) => checked(send('POST', `/agent/changes/${id}/undo`), oneChange),
+    answerChange: (id, remove) => checked(send('POST', `/agent/changes/${id}/answer`, { delete: remove }), oneChange),
+    listChats: () =>
+        checked(send('GET', '/agent/chats'), (body) =>
+            Array.isArray(body.chats) && body.chats.every(isChat) ? body.chats : null,
+        ),
+    openChat: (id) =>
+        checked(send('GET', `/agent/chats/${id}`), (body) =>
+            isChat(body.chat) && Array.isArray(body.turns) && body.turns.every(isTurn)
+                ? { chat: body.chat, turns: body.turns }
+                : null,
+        ),
+    deleteChat: async (id) => {
+        const result = await send('DELETE', `/agent/chats/${id}`);
+        return result.ok ? { ok: true, value: undefined } : result;
+    },
+};
