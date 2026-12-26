@@ -11,6 +11,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
+        .with_config(|_, env| Facedive::check_env(env))
         .with_schema(laravel::db::schema!("database/schema"))
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();

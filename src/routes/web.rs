@@ -1,7 +1,8 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{auth, done_tasks, events, pages, settings, tasks};
+use crate::http::handlers::{agent, ai_settings, auth, done_tasks, events, pages, settings, tasks};
+use crate::http::middleware::agent_gate;
 
 /// Every route of docs/architecture/interface-contract.md. Handlers that answer 501 are not built yet.
 pub fn routes(route: &mut Router) {
@@ -40,6 +41,27 @@ pub fn routes(route: &mut Router) {
 
         route.patch("/settings/appearance", settings::update_appearance);
         route.patch("/settings/account", settings::update_account);
+    });
+
+    // Nothing about the agent exists on the platform: the gate answers 404 before anything else, signed in or not.
+    route.middleware(agent_gate).group(|route| {
+        route.middleware(Authenticate).group(|route| {
+            route.post("/agent/turns", agent::store_turn);
+            route.get("/agent/turns/{id}/events", agent::watch_turn);
+            route.post("/agent/turns/{id}/stop", agent::stop_turn);
+            route.post("/agent/turns/{id}/undo", agent::undo_turn);
+            route.post("/agent/changes/{id}/undo", agent::undo_change);
+            route.post("/agent/changes/{id}/answer", agent::answer_change);
+            route.get("/agent/chats", agent::index_chats);
+            route.get("/agent/chats/{id}", agent::show_chat);
+            route.delete("/agent/chats/{id}", agent::destroy_chat);
+            route.get("/agent/models", agent::index_models);
+
+            route.get("/settings/ai", ai_settings::show);
+            route.put("/settings/ai/keys/{provider}", ai_settings::save_key);
+            route.delete("/settings/ai/keys/{provider}", ai_settings::remove_key);
+            route.patch("/settings/ai", ai_settings::choose_model);
+        });
     });
 
     route.fallback(async || laravel::abort(404));

@@ -58,6 +58,7 @@ laravel schedule:work    # runs due scheduled tasks every minute, for developmen
 - **Use HTTPS on any computer that people share.** The browser keeps the pages you visited for its Back button. Facedive encrypts them and throws the key away when you sign out, but browsers only offer that encryption over HTTPS and on `localhost`. Over plain HTTP, the next person can press Back and see your calendar after you have signed out.
 - **For a public installation, set `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL` to the public address,** such as `APP_URL=https://calendar.example.com`. The links in password-reset mail start with `APP_URL`. `.env.example` is made for your own computer, so change these three lines. In production Facedive also answers only requests for the host in `APP_URL`.
 - **Behind a reverse proxy, set `FACEDIVE_TRUSTED_PROXIES`** to its address or network, comma-separated for several: `FACEDIVE_TRUSTED_PROXIES=10.0.0.0/8`. Without it every visitor seems to come from the proxy: they share one sign-in limit, so a stranger's wrong passwords can lock you out. List only proxies you run, because their word on who is visiting is believed.
+- **To offer a local model to everyone on your installation, set `FACEDIVE_LOCAL_AI_URL`** to the address of an OpenAI-compatible server, such as `FACEDIVE_LOCAL_AI_URL=http://localhost:11434/v1`. It must start with `http://` or `https://`, and the server refuses to start with it on the platform. People cannot type an address themselves.
 
 ## Check it
 

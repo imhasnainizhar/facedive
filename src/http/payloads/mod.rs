@@ -1,6 +1,10 @@
 //! The JSON shapes the contract promises (docs/architecture/interface-contract.md), mirrored by
 //! `resources/js/types.ts`. Models never go to the browser directly: they carry columns the contract leaves out.
 
+mod agent;
+
+pub use agent::*;
+
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
@@ -9,7 +13,7 @@ use serde::Serialize;
 use crate::config::facedive::Facedive;
 use crate::models::{Accent, Event, EventSource, Plan, Tag, Task, TaskStatus, User};
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskPayload {
     pub id: Uuid,
@@ -37,7 +41,7 @@ impl From<&Task> for TaskPayload {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EventPayload {
     pub id: Uuid,
