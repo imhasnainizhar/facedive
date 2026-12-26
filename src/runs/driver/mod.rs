@@ -1,5 +1,7 @@
-//! Claim and step: the only code that starts, follows and stops a run. Everything it knows is in the database, so a
-//! server that is killed at any point goes on from there (docs/architecture/runs.md, "Decisions").
+//! Claims the slots that have come and moves every live run on, one step at a time, until its end is known
+//! (BR-RUN-31). Runs started by hand get their row in `runs::plans` and are moved on from here too. Everything the
+//! driver knows is in the database, so a server that is killed at any point goes on from there
+//! (docs/architecture/runs.md, "Decisions").
 
 mod claim;
 mod step;
@@ -11,18 +13,28 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::config::facedive::Facedive;
 use crate::models::{Run, RunState, User};
+use crate::runs::now;
 use crate::runs::power::{self, Way};
 
-/// Shorter than a lease, so no call of a step is still under way when another step may take the run over.
-const STEP_SECONDS: i64 = 55;
+/// How late a slot may still start (BR-RUN-16).
+const LATE_MINUTES: i64 = 60;
+/// How long the start is tried, and how long we ask whether the work arrived (BR-RUN-03).
+const START_MINUTES: i64 = 10;
+/// How long a run may take (BR-RUN-18).
 const TIME_LIMIT_MINUTES: i64 = 60;
+/// How long the provider may take to confirm a stop (BR-RUN-31).
+const STOP_MINUTES: i64 = 2;
+
+const STEP_SECONDS: i64 = 55;
 
 /// How many runs this process moves at once.
 static WORKERS: Semaphore = Semaphore::const_new(8);
+/// How many of them may be runs whose work was sent, so a provider that hangs never holds up every start (NF-RUN-15).
+static FOLLOWING: Semaphore = Semaphore::const_new(5);
 
 /// One tick: claims the plans whose `next_at` has passed, then moves every live run whose `check_at` has passed. The
 /// steps run in the background, so a slow provider does not hold up the next claim.
@@ -37,16 +49,17 @@ pub async fn tick() -> laravel::Result<()> {
     }
 
     while let Ok(worker) = WORKERS.try_acquire() {
-        let Some(run) = lease_next().await? else {
+        let Some(turn) = next_turn().await? else {
             break;
         };
 
         task::background(async move {
             let _worker = worker;
-            let mut next = Some(run);
-            while let Some(run) = next {
+            let mut next = Some(turn);
+            while let Some((run, following)) = next {
                 task::timeout(STEP_SECONDS.seconds(), step(run)).await??;
-                next = lease_next().await?;
+                drop(following);
+                next = next_turn().await?;
             }
 
             Ok(())
@@ -54,6 +67,20 @@ pub async fn tick() -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+/// The run that has waited longest, with its place among the followed ones when it needs one. Without a free place, only
+/// a run that has yet to start.
+async fn next_turn() -> laravel::Result<Option<(Run, Option<SemaphorePermit<'static>>)>> {
+    let Ok(place) = FOLLOWING.try_acquire() else {
+        return Ok(step::lease_next_start().await?.map(|run| (run, None)));
+    };
+
+    Ok(lease_next().await?.map(|run| {
+        let place = run.sent_at.is_some().then_some(place);
+
+        (run, place)
+    }))
 }
 
 async fn step(run: Run) -> laravel::Result<()> {
@@ -68,14 +95,13 @@ async fn step(run: Run) -> laravel::Result<()> {
 pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
     let run = Run::find_own(user, id).await?;
 
-    // While a run is being stopped, `check_at` stays the moment that was asked for (see `step::release`).
     update!(Run::query().filter(
         Run::id.eq(run.id)
-            & Run::state.is_in([RunState::Starting, RunState::Running, RunState::Waiting])
-            & Run::stop_requested.eq(false)
+            & Run::state.is_in(RunState::LIVE)
+            & Run::stop_requested_at.is_null()
     ) {
-        stop_requested: true,
-        check_at: Some(laravel::now().timestamp()),
+        stop_requested_at: Some(now()),
+        check_at: Some(now()),
         tries: 0,
     })
     .await?;
@@ -83,7 +109,6 @@ pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
     Run::find_own(user, id).await
 }
 
-/// When a run has taken its hour (BR-RUN-18).
 fn time_limit_of(run: &Run) -> Timestamp {
     run.started_at.unwrap_or(run.created_at) + TIME_LIMIT_MINUTES.minutes()
 }
