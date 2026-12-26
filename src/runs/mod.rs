@@ -1,5 +1,5 @@
-//! Agent runs on the calendar (docs/architecture/runs.md). The driver is the only code that starts, follows and stops
-//! a run; plans are the only code that creates and changes what a person planned.
+//! Agent runs on the calendar (docs/architecture/runs.md). The driver claims slots and talks to the providers; `plans`
+//! writes what a person planned and starts a run by hand; `routines` holds the tokens of their own Claude app.
 
 pub mod clock;
 pub mod driver;
@@ -7,10 +7,24 @@ pub mod plans;
 pub mod power;
 pub mod powers;
 pub mod reason;
+pub mod routines;
+
+use laravel::time::Timestamp;
 
 use crate::config::facedive::Facedive;
 use crate::http::payloads::{PowerStatePayload, RoutineNamePayload, RunsStatePayload};
 use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, User};
+
+/// What a run through an API key may spend unless the person sets another limit (BR-RUN-30).
+pub const DEFAULT_SPEND_LIMIT_CENTS: i32 = 200;
+
+/// The longest a title may be, and the longest instructions, after surrounding spaces are removed (BR-RUN-09).
+pub const TITLE_MAX: usize = 200;
+pub const INSTRUCTIONS_MAX: usize = 10_000;
+
+pub fn now() -> Timestamp {
+    laravel::now().timestamp()
+}
 
 /// The shared prop `runs`: `None` on the platform, where runs are not shown (BR-RUN-29).
 pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
@@ -19,7 +33,7 @@ pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
         return Ok(None);
     }
 
-    let routines = routines_of(user).await?;
+    let routines = ClaudeRoutine::of(user).await?;
     let powers = vec![
         PowerStatePayload {
             id: PowerKind::Claude,
@@ -39,13 +53,4 @@ pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
         powers,
         routines: routines.iter().map(RoutineNamePayload::from).collect(),
     }))
-}
-
-/// The person's routines, by name.
-pub async fn routines_of(user: &User) -> laravel::Result<Vec<ClaudeRoutine>> {
-    ClaudeRoutine::query()
-        .filter(ClaudeRoutine::user_id.eq(user.id))
-        .order_by(ClaudeRoutine::name)
-        .get()
-        .await
 }

@@ -4,14 +4,24 @@ use laravel::time::civil::Date;
 use laravel::time::tz::{AmbiguousOffset, TimeZone};
 use laravel::time::{Timestamp, ToSpan, Weekday};
 
-use crate::models::Repeats;
+use crate::models::{Repeats, RunPlan};
 
 /// What a plan's days are worked out from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub first_on: Date,
     pub start_minute: i16,
     pub repeats: Repeats,
+}
+
+impl From<&RunPlan> for Schedule {
+    fn from(plan: &RunPlan) -> Self {
+        Self {
+            first_on: plan.first_on,
+            start_minute: plan.start_minute,
+            repeats: plan.repeats,
+        }
+    }
 }
 
 /// One start of a plan: the person's local day and the instant it falls on.
@@ -58,7 +68,6 @@ pub fn slots_between(schedule: &Schedule, zone: &TimeZone, from: Date, to: Date)
     Ok(slots)
 }
 
-/// Whether `day` is one of the plan's days.
 pub fn falls_on(schedule: &Schedule, day: Date) -> laravel::Result<bool> {
     Ok(day_on_or_after(schedule, day)? == Some(day))
 }
