@@ -23,7 +23,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             session_id text,
             url text,
             sent_at timestamptz,
-            stop_requested boolean NOT NULL DEFAULT false,
+            stop_requested_at timestamptz,
+            interrupts smallint NOT NULL DEFAULT 0,
             result text,
             reason text,
             cost_cents integer,
@@ -67,6 +68,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 (check_at IS NOT NULL) = (state IN ('starting', 'running', 'waiting'))
             ),
             CONSTRAINT runs_tries_not_negative CHECK (tries >= 0),
+            CONSTRAINT runs_interrupts_only_after_a_stop CHECK (
+                interrupts = 0 OR (interrupts > 0 AND stop_requested_at IS NOT NULL)
+            ),
             CONSTRAINT runs_cost_not_negative CHECK (cost_cents IS NULL OR cost_cents >= 0)
         )",
     )

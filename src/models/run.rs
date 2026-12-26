@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{PowerKind, RunPlan, User};
+use crate::models::{PowerKind, Provider, RunPlan, User};
 use crate::planner::parse_id;
 use crate::runs::reason::Reason;
 
@@ -26,9 +26,11 @@ pub enum RunState {
 }
 
 impl RunState {
-    /// A live run is followed by the driver: it has a `check_at` and no `finished_at`.
+    /// The driver follows a run in these states: it has a `check_at` and no `finished_at`.
+    pub const LIVE: [RunState; 3] = [Self::Starting, Self::Running, Self::Waiting];
+
     pub fn is_live(self) -> bool {
-        matches!(self, Self::Starting | Self::Running | Self::Waiting)
+        Self::LIVE.contains(&self)
     }
 }
 
@@ -54,8 +56,11 @@ pub struct Run {
     pub url: Option<String>,
     /// Written before the work is sent, so a lost answer is never taken for "not sent".
     pub sent_at: Option<Timestamp>,
+    /// When the person pressed Stop or the time limit was reached; the 2 minutes to confirm it count from here.
+    pub stop_requested_at: Option<Timestamp>,
+    /// How many times the provider was asked to stop. An interrupted session can end like one that finished.
     #[default]
-    pub stop_requested: bool,
+    pub interrupts: i16,
     pub result: Option<String>,
     pub reason: Option<Reason>,
     pub cost_cents: Option<i32>,
@@ -64,6 +69,7 @@ pub struct Run {
     /// When the driver looks at the run next; set exactly while the run is live.
     pub check_at: Option<Timestamp>,
     pub lease_until: Option<Timestamp>,
+    /// How often in a row the provider gave no usable answer.
     #[default]
     pub tries: i16,
     pub created_at: Timestamp,
@@ -83,5 +89,20 @@ impl Run {
             .first()
             .await?
             .or_abort(404)
+    }
+
+    /// A live run of this person that needs their key for `provider` to be followed and stopped (BR-RUN-32).
+    pub async fn live_with_key(user: &User, provider: Provider) -> laravel::Result<Option<Run>> {
+        let power = match provider {
+            Provider::Anthropic => PowerKind::Claude,
+            Provider::Openai => PowerKind::Openai,
+            Provider::Google | Provider::Local => return Ok(None),
+        };
+
+        Run::query()
+            .filter(Run::user_id.eq(user.id) & Run::power.eq(power) & Run::state.is_in(RunState::LIVE))
+            .order_by(Run::starts_at)
+            .first()
+            .await
     }
 }
