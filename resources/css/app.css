@@ -34,3 +34,14 @@ body {
         opacity: 1;
     }
 }
+
+/* The Inertia progress bar follows the person's accent. */
+#nprogress .bar {
+    background: var(--accent-text) !important;
+}
+
+#nprogress .peg {
+    box-shadow:
+        0 0 10px var(--accent-text),
+        0 0 5px var(--accent-text) !important;
+}

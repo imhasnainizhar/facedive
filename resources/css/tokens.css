@@ -11,17 +11,19 @@
     --hover: rgb(255 255 255 / 0.055);
     --selected: rgb(255 255 255 / 0.08);
     --hairline: rgb(255 255 255 / 0.094);
+    /* The edge of an input or select: 3.5:1 on the page, sidebar and popover (NF-CAL-07). Hairlines elsewhere stay quiet. */
+    --field-line: rgb(255 255 255 / 0.38);
 
     --text: #e3e2e0;
     --secondary: #9b9a97;
-    /* Icons and large text only, never small text. */
-    --faint: #7f7e7b;
+    /* Icons, large text and placeholders: 5.2:1 on the page. */
+    --faint: #8d8c89;
 
     /* Tags and event tints. Text on them is --text. */
     --tint-grey: #373737;
     --tint-brown: #603b2c;
     --tint-orange: #854c1d;
-    --tint-yellow: #89632a;
+    --tint-yellow: #765724;
     --tint-green: #2b593f;
     --tint-blue: #28456c;
     --tint-purple: #492f64;
@@ -64,7 +66,7 @@
 
 [data-accent='green'] {
     --accent-fill: #2b835c;
-    --accent-text: #499a76;
+    --accent-text: #4d9f7b;
 }
 
 [data-accent='purple'] {
@@ -86,6 +88,7 @@
     --color-hover: var(--hover);
     --color-selected: var(--selected);
     --color-hairline: var(--hairline);
+    --color-field: var(--field-line);
     --color-text: var(--text);
     --color-secondary: var(--secondary);
     --color-faint: var(--faint);
@@ -123,4 +126,11 @@
     --text-ui--line-height: 20px;
     --text-small: 12px;
     --text-small--line-height: 16px;
+    --text-panel-title: 32px;
+    --text-panel-title--line-height: 40px;
+    --text-panel-title--font-weight: 700;
+    --text-wordmark: 22px;
+    --text-wordmark--line-height: 28px;
+    --text-wordmark--font-weight: 700;
+    --text-wordmark--letter-spacing: -0.03em;
 }

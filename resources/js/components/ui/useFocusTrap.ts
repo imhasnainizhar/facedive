@@ -9,8 +9,8 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 }
 
 /**
- * Keeps Tab and Shift+Tab inside `ref` while `active`, moves focus in when it starts, and gives it back to
- * whatever had it before when it ends.
+ * Keeps Tab and Shift+Tab inside `ref` while `active`, moves focus in when it starts (to the `[data-autofocus]`
+ * element, else to `ref` itself), and gives it back to whatever had it before when it ends.
  */
 export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean): void {
     useEffect(() => {
@@ -19,7 +19,8 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean
 
         const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         if (!root.contains(document.activeElement)) {
-            (focusableIn(root)[0] ?? root).focus();
+            // The panel itself, so no link shows a ring nobody asked for; the first Tab then reaches the first control.
+            (root.querySelector<HTMLElement>('[data-autofocus]') ?? root).focus();
         }
 
         function onKeyDown(event: KeyboardEvent) {

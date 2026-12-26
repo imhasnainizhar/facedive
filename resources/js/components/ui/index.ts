@@ -1,7 +1,7 @@
 export { Button, buttonClasses } from './Button';
 export type { ButtonSize, ButtonVariant } from './Button';
 export { TextField } from './TextField';
-export { Select } from './Select';
+export { Select, SelectControl } from './Select';
 export type { SelectOption } from './Select';
 export { Switch } from './Switch';
 export { Menu } from './Menu';
