@@ -5,33 +5,41 @@ import type { IconName } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
 import type { SharedProps } from '@/types';
 import { AiPane } from './AiPane';
+import { RunsPane } from './RunsPane';
 import { AccountPane } from './AccountPane';
 import { AppearancePane } from './AppearancePane';
 
-export type SettingsSection = 'appearance' | 'account' | 'ai';
+export type SettingsSection = 'appearance' | 'account' | 'ai' | 'runs';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
     { id: 'ai', label: 'AI models', icon: 'cpu' },
+    { id: 'runs', label: 'Agent runs', icon: 'refresh' },
 ];
 
-const TITLES: Record<SettingsSection, string> = { appearance: 'Appearance', account: 'Account', ai: 'AI models' };
+const TITLES: Record<SettingsSection, string> = {
+    appearance: 'Appearance',
+    account: 'Account',
+    ai: 'AI models',
+    runs: 'Agent runs',
+};
 
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
     const last = url.split('?')[0]?.split('/').pop();
-    return last === 'account' || last === 'ai' ? last : 'appearance';
+    return last === 'account' || last === 'ai' || last === 'runs' ? last : 'appearance';
 }
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
-/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the AI pane does not, so a typed key never outlives the section. */
+/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the AI and runs panes do not, so a typed key never outlives the section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
-    const { user, agent } = usePage<SharedProps>().props;
+    const { user, agent, runs } = usePage<SharedProps>().props;
     // Nothing about the agent is shown on the platform (BR-AGT-34), whatever the address says.
-    const sections = SECTIONS.filter((item) => item.id !== 'ai' || agent !== null);
-    const current = section === 'ai' && agent === null ? 'appearance' : section;
+    const shown = (item: SettingsSection) => (item === 'ai' ? agent !== null : item === 'runs' ? runs !== null : true);
+    const sections = SECTIONS.filter((item) => shown(item.id));
+    const current = shown(section) ? section : 'appearance';
 
     if (user === null) return null;
 
@@ -89,6 +97,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                         <AccountPane key={user.id} user={user} />
                     </div>
                     {current === 'ai' ? <AiPane /> : null}
+                    {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
                 </section>
             </div>
         </Dialog>
