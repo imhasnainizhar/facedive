@@ -20,3 +20,7 @@ the project uses them), constraint (scope, limits).
 | U-11 | "basic(free, for basic calender and no ai use no mcp, limit on task creation)" | business | active | |
 | U-12 | "pro(30usd, for calender and tasks and ai use and tasks, limits applies for 30 usd with extra usage credits option)" | business | active | |
 | U-13 | "update: no desktop. preferences can be tracked by user online time and other stuff on online on web app" | business | active, supersedes the desktop part of U-09 | |
+| U-14 | "yes ok." (accepts the four defaults: AI adds/moves/edits with undo and asks before deleting, inviting or posting to Slack; Basic 50 new tasks a month; Pro $15 of AI usage at cost then pauses until credits are bought; two-way Google Calendar sync on Pro; order tasks+calendar, AI, memory, MCP, billing, Slack; no docs, databases or team workspaces for now) | business | active | |
+| U-15 | "we will develop this using laravel rust framework" | constraint | active | |
+| U-16 | "we will have two modes: self host and platform. for platform, billings gets enabled and for self host, user use byok with no billings like things" | business | active | |
+| U-17 | "now design ui interface. with main page when user is not signed in inspired by roverfab.com and just copy first two sections and footer area. not between xtwo spilit sections. we will have non-boder radius grid of features" | business | active | |
