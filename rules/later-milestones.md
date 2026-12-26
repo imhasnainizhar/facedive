@@ -1,14 +1,8 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 4 | Updated: 2026-12-26
 
 # Agreed for later milestones
 
-Each becomes its own area file, in full, when its milestone starts.
-
-## Agent
-- BR-AGT-01 The agent may add, move and edit tasks and events without asking. Every such change can be undone.
-- BR-AGT-02 The agent must ask before it deletes anything, invites anyone or posts to Slack.
-- BR-AGT-03 A person can choose which model the agent uses.
-- BR-AGT-04 In self-host the agent uses the person's own AI keys. Once saved, a key is never shown again in full.
+Each becomes its own area file, in full, when its milestone starts. The agent has moved to ai-agent.md.
 
 ## Agent runs on the calendar (core milestone, U-28)
 - BR-RUN-01 A person can put an agent run on the calendar: what to do, Claude or ChatGPT's maker as provider, a start time, and whether it repeats.
