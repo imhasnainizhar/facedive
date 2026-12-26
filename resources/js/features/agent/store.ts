@@ -58,7 +58,7 @@ const STEP: Record<Change['state'], number> = { asked: 0, applied: 1, kept: 1, u
 
 /** A refusal the server gave about this change (409), as against a request that never got through. */
 function isRefusal(failed: Failure): boolean {
-    return failed.status === 409 || (failed.status === undefined && !mayBeStored(failed));
+    return failed.status === 409;
 }
 
 /** The answer of a turn the server no longer knows: it ended, as far as this tab can tell. */
