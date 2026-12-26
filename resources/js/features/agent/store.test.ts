@@ -3,7 +3,7 @@ import { rowsWith } from '../calendar/changes';
 import { createStore } from '../calendar/store';
 import type { ItemApi } from '../calendar/api';
 import type { AgentApi, Outcome } from './api';
-import { closeAgent, createAgent } from './store';
+import { canSendFrom, closeAgent, createAgent, isBusy } from './store';
 import type { Follow } from './live';
 import { change, task, turn } from './fixtures';
 import type { Chat, Task, Turn } from '@/types';
@@ -18,7 +18,7 @@ function setup(held: Task[] = []) {
     const replies: ((reply: Outcome<{ chat: Chat; turn: Turn }>) => void)[] = [];
     const opened = new Map<string, Turn[]>();
     const undone = new Map<string, ReturnType<typeof change>>();
-    const told: string[] = [];
+    const stopped: string[] = [];
     const followed: Follow[] = [];
 
     const api: AgentApi = {
@@ -26,7 +26,10 @@ function setup(held: Task[] = []) {
             sent.push({ key, message });
             return new Promise((resolve) => replies.push(resolve));
         },
-        stopTurn: () => never(),
+        stopTurn: (id) => {
+            stopped.push(id);
+            return Promise.resolve({ ok: true, value: turn({ id, status: 'stopped' }) });
+        },
         undoTurn: () => never(),
         undoChange: (id) => {
             const back = undone.get(id);
@@ -73,10 +76,9 @@ function setup(held: Task[] = []) {
             return () => {};
         },
     });
-    agent.onProblem((message) => told.push(message));
     const shown = () => [...rowsWith({ rows: held, askedAt: 0 }, calendar.read().changes.task).values()];
     const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
-    return { agent, calendar, sent, replies, opened, undone, told, followed, shown, settled };
+    return { agent, calendar, sent, replies, opened, undone, stopped, followed, shown, settled };
 }
 
 describe('sending a message', () => {
@@ -106,10 +108,82 @@ describe('sending a message', () => {
         await page.settled();
 
         expect(page.agent.read().draft).toBe('Move my call');
-        expect(page.told).toEqual(['Wait for it to finish.']);
+        expect(page.agent.read().problem).toBe('Wait for it to finish.');
         void page.agent.actions.send();
         await page.settled();
         expect(page.sent.map(({ key }) => key)).toEqual(['key-1', 'key-2']);
+    });
+});
+
+describe('a message whose outcome is unknown', () => {
+    it('keeps its key after a 5xx or an unreadable reply, and drops it after a 4xx or in another chat', async () => {
+        const page = setup();
+        const press = async (reply: Parameters<(typeof page.replies)[number]>[0]) => {
+            void page.agent.actions.send();
+            await page.settled();
+            page.replies.shift()?.(reply);
+            await page.settled();
+        };
+        page.agent.actions.setDraft('Move my call');
+        await press({ ok: false, message: 'Bad gateway', code: null, status: 502 });
+        await press({ ok: false, message: 'Something went wrong.', code: 'unreadable' });
+        await press({ ok: false, message: 'Too long', code: null, status: 422 });
+        await press({ ok: false, message: 'Bad gateway', code: null, status: 504 });
+        await page.agent.actions.openChat('c1');
+        await press({ ok: false, message: 'Bad gateway', code: null, status: 502 });
+
+        expect(page.sent.map(({ key }) => key)).toEqual(['key-1', 'key-1', 'key-1', 'key-2', 'key-3']);
+    });
+});
+
+describe('an answer that runs while another chat is open', () => {
+    it('blocks sending and can be stopped from the chat that does not hold it', async () => {
+        const page = setup();
+        page.opened.set('c1', [turn({ id: 't1' })]);
+        await page.agent.start();
+        page.agent.actions.newChat();
+        page.agent.actions.setDraft('Another');
+
+        expect(isBusy(page.agent.read())).toBe(true);
+        expect(canSendFrom(page.agent.read())).toBe(false);
+        await page.agent.actions.stop();
+        expect(page.stopped).toEqual(['t1']);
+        expect(isBusy(page.agent.read())).toBe(false);
+    });
+
+    it('learns which answer runs when the server says busy about one this tab never saw', async () => {
+        const page = setup();
+        page.opened.set('c1', [turn({ id: 't9' })]);
+        page.agent.actions.setDraft('Move my call');
+        void page.agent.actions.send();
+        await page.settled();
+        page.replies.shift()?.({ ok: false, message: 'Wait for it to finish.', code: 'busy' });
+        await page.settled();
+
+        expect(isBusy(page.agent.read())).toBe(true);
+        await page.agent.actions.stop();
+        expect(page.stopped).toEqual(['t9']);
+    });
+});
+
+describe('a snapshot that is older than what the person just did', () => {
+    it('does not bring back an undone change, nor make an ended turn run again', async () => {
+        const page = setup([task({ id: 'a', title: 'Mine' })]);
+        const applied = change({ id: 'x' });
+        const running = turn({ id: 't1' }, applied);
+        page.opened.set('c1', [running]);
+        await page.agent.start();
+        const undone = change({ id: 'x', state: 'undone', undoable: false });
+        page.undone.set('x', undone);
+        await page.agent.actions.undo(applied);
+
+        page.followed[0]?.onTurn(turn({ id: 't1', status: 'done' }, applied));
+        expect(page.agent.read().turns[0]?.parts[0]).toEqual({ kind: 'change', change: undone });
+        expect(page.agent.read().turns[0]?.status).toBe('done');
+
+        page.followed[0]?.onTurn(turn({ id: 't1' }, applied));
+        expect(page.agent.read().turns[0]?.status).toBe('done');
+        expect(page.agent.read().turns[0]?.parts[0]).toEqual({ kind: 'change', change: undone });
     });
 });
 
@@ -160,7 +234,7 @@ describe('the agent changing the calendar', () => {
         await page.agent.start();
         await page.agent.actions.undo(applied);
 
-        expect(page.told).toEqual(['This was changed again since, so it was left as it is']);
+        expect(page.agent.read().refused).toEqual({ x: 'This was changed again since, so it was left as it is' });
         expect(page.shown().map(({ title }) => title)).toEqual(['Mine']);
         expect(page.agent.read().turns[0]?.parts[0]).toEqual({ kind: 'change', change: applied });
     });

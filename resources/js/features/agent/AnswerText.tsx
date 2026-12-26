@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 const INLINE =
     /!\[([^\]]*)\]\(([^)\s]*)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>()[\]]+)/g;
 const BULLET = /^\s*[-*]\s+(.*)$/;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 
 /** The address when it is a web address, else null. */
 function webAddress(target: string): string | null {
@@ -81,7 +81,10 @@ function inline(text: string): ReactNode[] {
     return nodes;
 }
 
-type Block = { kind: 'p'; lines: string[] } | { kind: 'ul' | 'ol'; items: string[] };
+type Block =
+    | { kind: 'p'; lines: string[] }
+    | { kind: 'ul'; items: string[] }
+    | { kind: 'ol'; items: string[]; start: number };
 
 function blocksOf(text: string): Block[] {
     const blocks: Block[] = [];
@@ -93,15 +96,16 @@ function blocksOf(text: string): Block[] {
         }
         const bullet = BULLET.exec(line);
         const numbered = NUMBERED.exec(line);
-        const kind = bullet ? 'ul' : numbered ? 'ol' : 'p';
-        const content = (bullet ?? numbered)?.[1];
-        if (kind === 'p') {
+        if (bullet === null && numbered === null) {
             if (last?.kind === 'p') last.lines.push(line);
             else blocks.push({ kind: 'p', lines: [line] });
-        } else if (last?.kind === kind) {
-            last.items.push(content ?? '');
-        } else {
-            blocks.push({ kind, items: [content ?? ''] });
+        } else if (bullet !== null) {
+            if (last?.kind === 'ul') last.items.push(bullet[1] ?? '');
+            else blocks.push({ kind: 'ul', items: [bullet[1] ?? ''] });
+        } else if (numbered !== null) {
+            // A blank line ends the list, so the next one starts at the number the text gives it.
+            if (last?.kind === 'ol') last.items.push(numbered[2] ?? '');
+            else blocks.push({ kind: 'ol', items: [numbered[2] ?? ''], start: Number(numbered[1]) });
         }
     }
     return blocks.filter((block) => (block.kind === 'p' ? block.lines.length > 0 : true));
@@ -120,13 +124,15 @@ export function AnswerText({ text }: { text: string }) {
                         </p>
                     );
                 }
-                const List = block.kind;
-                return (
-                    <List key={at} className={block.kind === 'ul' ? 'list-disc pl-5' : 'list-decimal pl-5'}>
-                        {block.items.map((item, row) => (
-                            <li key={row}>{inline(item)}</li>
-                        ))}
-                    </List>
+                const items = block.items.map((item, row) => <li key={row}>{inline(item)}</li>);
+                return block.kind === 'ul' ? (
+                    <ul key={at} className="list-disc pl-5">
+                        {items}
+                    </ul>
+                ) : (
+                    <ol key={at} start={block.start} className="list-decimal pl-5">
+                        {items}
+                    </ol>
                 );
             })}
         </div>

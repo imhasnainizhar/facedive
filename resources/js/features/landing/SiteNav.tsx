@@ -26,7 +26,7 @@ export function SiteNav({ mode }: { mode: Mode }) {
                 <Link
                     href="/"
                     aria-label={`${BRAND_NAME}, home`}
-                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-[700px]:flex-1"
+                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-[700px]:flex-1 pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
                 >
                     {BRAND_NAME}
                 </Link>

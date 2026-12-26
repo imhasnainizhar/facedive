@@ -34,8 +34,11 @@ function isReadOnly<K extends ItemKind>(kind: K, item: ItemOf[K]): boolean {
     return KINDS[kind].readOnly(item);
 }
 
+/** The page's `data-item-panel` flag while the panel is open; the agent stands beside it by it (--agent-right). */
+export const ITEM_PANEL_FLAG = 'itemPanel';
+
 /** An input method is still turning keys into text; Enter and Escape are for it. Safari only says so by code 229. */
-function isComposing(event: KeyboardEvent): boolean {
+export function isComposing(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>): boolean {
     return event.isComposing || event.keyCode === 229;
 }
 
@@ -96,11 +99,10 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
             open.current = false;
         };
     }, []);
-    // The agent's button and panel read this to stand beside this panel instead of under it.
     useEffect(() => {
-        document.documentElement.dataset.itemPanel = 'open';
+        document.documentElement.dataset[ITEM_PANEL_FLAG] = 'open';
         return () => {
-            delete document.documentElement.dataset.itemPanel;
+            delete document.documentElement.dataset[ITEM_PANEL_FLAG];
         };
     }, []);
 

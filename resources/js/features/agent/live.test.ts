@@ -48,6 +48,15 @@ describe('following a turn', () => {
         expect(page.streams[0]?.closed).toBe(true);
     });
 
+    it('reads the chat instead when an event cannot be read as a turn', async () => {
+        const page = setup([turn({ id: 't1', status: 'done' })]);
+        page.streams[0]?.say({ ...turn({ id: 't1' }), status: 'paused' } as unknown as Turn);
+        expect(page.streams[0]?.closed).toBe(true);
+        await page.tick();
+
+        expect(page.seen.map(({ status }) => status)).toEqual(['done']);
+    });
+
     it('reads the chat again with growing pauses when it cannot connect, and stops once the turn has ended', async () => {
         const page = setup([turn({ id: 't1' }), turn({ id: 't1' }), turn({ id: 't1', status: 'failed' })]);
         page.streams[0]?.fail();

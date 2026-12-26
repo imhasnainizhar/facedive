@@ -16,7 +16,7 @@ export function AuthLayout({ title, heading, intro, children, footer }: Props) {
                 <Link
                     href="/"
                     aria-label={`${BRAND_NAME}, home`}
-                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
                 >
                     {BRAND_NAME}
                 </Link>
