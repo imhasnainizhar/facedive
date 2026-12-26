@@ -26,3 +26,5 @@ the project uses them), constraint (scope, limits).
 | U-17 | "now design ui interface. with main page when user is not signed in inspired by roverfab.com and just copy first two sections and footer area. not between xtwo spilit sections. we will have non-boder radius grid of features" | business | active | |
 | U-18 | "use my chrome browser" (to view roverfab.com for the landing page reference) | working | not possible in this cloud session: no Chrome tools | |
 | U-19 | "amke ui modern and dark. with multiple accent option in artifact for my choosing" | constraint | active; accent not picked yet | docs/design-system/ once picked |
+| U-20 | "take inspration from notion" (its look and calm; U-01 still rules out its complexity) | constraint | active | docs/design-system/ once picked |
+| U-21 | "use chromme or browser in your cloud anyway" (to view the reference site) | working | active, supersedes U-18 | |
