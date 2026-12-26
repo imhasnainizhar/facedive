@@ -200,7 +200,7 @@ impl Power for OpenAi {
         }] });
         let path = format!("/agents/sessions/{}/events", session_of(run)?);
         let request = self.post(&path, events).header("Idempotency-Key", run.id.to_string());
-        call(request).await?.into_body(Kind::Plain)?;
+        call(request).await?.into_body(Kind::Send)?;
 
         Ok(())
     }

@@ -44,6 +44,8 @@ pub enum Kind {
     Model,
     /// The routine's one call, which is never repeated: a 5xx is not a certain "no".
     Routine,
+    /// The call that hands over the work: a 5xx may have been acted on, so it is not a certain "no".
+    Send,
 }
 
 /// Sends `request` with the time limit of 15 seconds. A failure to get an answer is `Later` only when nothing can
@@ -98,7 +100,7 @@ fn trouble_of(status: u16, body: &Value, kind: Kind) -> Trouble {
         404 if kind == Kind::Routine => Trouble::No(Reason::NoRoutine),
         429 if routine_limited => Trouble::No(Reason::RateLimited),
         429 => Trouble::Later,
-        500..=599 if kind == Kind::Routine => Trouble::Unknown,
+        500..=599 if matches!(kind, Kind::Routine | Kind::Send) => Trouble::Unknown,
         500..=599 => Trouble::Later,
         400..=499 => Trouble::No(Reason::Other),
         _ => Trouble::Unknown,
