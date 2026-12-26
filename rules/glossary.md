@@ -1,0 +1,16 @@
+Rev: 1 | Updated: 2026-12-26
+
+# Glossary
+
+- **Platform**: Facedive as hosted by its owner, with plans and billing.
+- **Self-host**: Facedive run by someone on their own server, with their own AI keys.
+- **Person**: someone with an account.
+- **Task**: something to do. It can be ticked done. It may have a date, a start time and a length.
+- **Event**: something that happens at a time and is not ticked done, such as a meeting.
+- **Unscheduled**: a task with no date.
+- **Suggestion**: a time the agent proposes for a task, shown but not yet kept.
+- **Agent**: the AI inside Facedive.
+- **Memory**: something Facedive has learned about a person. A *preference* lasts; an *episode* is one dated moment.
+- **Accent**: the highlight colour a person picks.
+- **Allowance**: AI usage included in Pro each month, counted at what it costs Facedive.
+- **Credits**: extra AI usage a person buys.

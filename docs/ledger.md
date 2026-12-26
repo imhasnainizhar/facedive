@@ -8,24 +8,26 @@ the project uses them), constraint (scope, limits).
 | id | said (verbatim) | kind | status | lives in |
 |---|---|---|---|---|
 | U-01 | "i m tired of notion bcz it is so complex. I want a great, simple and good productivity features" | constraint | active | |
-| U-02 | "agents integration like linking my app with claude(and its products), chatgpt(and its products)" | business | active | |
-| U-03 | "i want calendar, ai agent to work for me" | business | active | |
-| U-04 | "a todo viewer where i can add task and i i set time for task with calender, it comes to my calender" | business | active | |
-| U-05 | "facedive mcp for claude and chatgpt working" | business | active | |
+| U-02 | "agents integration like linking my app with claude(and its products), chatgpt(and its products)" | business | active | rules/later-milestones.md |
+| U-03 | "i want calendar, ai agent to work for me" | business | active | rules/tasks-and-calendar.md |
+| U-04 | "a todo viewer where i can add task and i i set time for task with calender, it comes to my calender" | business | active | rules/tasks-and-calendar.md |
+| U-05 | "facedive mcp for claude and chatgpt working" | business | active | rules/later-milestones.md |
 | U-06 | "this is gonna be a whole platform" | constraint | active | |
-| U-07 | "slack integration" | business | active | |
-| U-08 | "we will have an integrated ai and any model can be selected" | business | active | |
-| U-09 | "when the app installed on desktop, and user working on web, it creates memories, espsodic and updating memories and checks user preferences and schedules through chats and calender making and tasks" | business | desktop part superseded by U-13; memory part active | |
-| U-10 | "then it can make a calender for user based on personalization" | business | active | |
-| U-11 | "basic(free, for basic calender and no ai use no mcp, limit on task creation)" | business | active | |
-| U-12 | "pro(30usd, for calender and tasks and ai use and tasks, limits applies for 30 usd with extra usage credits option)" | business | active | |
-| U-13 | "update: no desktop. preferences can be tracked by user online time and other stuff on online on web app" | business | active, supersedes the desktop part of U-09 | |
-| U-14 | "yes ok." (accepts the four defaults: AI adds/moves/edits with undo and asks before deleting, inviting or posting to Slack; Basic 50 new tasks a month; Pro $15 of AI usage at cost then pauses until credits are bought; two-way Google Calendar sync on Pro; order tasks+calendar, AI, memory, MCP, billing, Slack; no docs, databases or team workspaces for now) | business | active | |
-| U-15 | "we will develop this using laravel rust framework" | constraint | active | |
-| U-16 | "we will have two modes: self host and platform. for platform, billings gets enabled and for self host, user use byok with no billings like things" | business | active | |
-| U-17 | "now design ui interface. with main page when user is not signed in inspired by roverfab.com and just copy first two sections and footer area. not between xtwo spilit sections. we will have non-boder radius grid of features" | business | active | |
+| U-07 | "slack integration" | business | active | rules/later-milestones.md |
+| U-08 | "we will have an integrated ai and any model can be selected" | business | active | rules/later-milestones.md |
+| U-09 | "when the app installed on desktop, and user working on web, it creates memories, espsodic and updating memories and checks user preferences and schedules through chats and calender making and tasks" | business | desktop part superseded by U-13; memory part active | rules/later-milestones.md |
+| U-10 | "then it can make a calender for user based on personalization" | business | active | rules/later-milestones.md |
+| U-11 | "basic(free, for basic calender and no ai use no mcp, limit on task creation)" | business | active | rules/later-milestones.md |
+| U-12 | "pro(30usd, for calender and tasks and ai use and tasks, limits applies for 30 usd with extra usage credits option)" | business | active | rules/later-milestones.md |
+| U-13 | "update: no desktop. preferences can be tracked by user online time and other stuff on online on web app" | business | active, supersedes the desktop part of U-09 | rules/later-milestones.md |
+| U-14 | "yes ok." (accepts the four defaults: AI adds/moves/edits with undo and asks before deleting, inviting or posting to Slack; Basic 50 new tasks a month; Pro $15 of AI usage at cost then pauses until credits are bought; two-way Google Calendar sync on Pro; order tasks+calendar, AI, memory, MCP, billing, Slack; no docs, databases or team workspaces for now) | business | active | rules/later-milestones.md |
+| U-15 | "we will develop this using laravel rust framework" | constraint | active | docs/architecture/interface-contract.md |
+| U-16 | "we will have two modes: self host and platform. for platform, billings gets enabled and for self host, user use byok with no billings like things" | business | active | rules/accounts-and-modes.md |
+| U-17 | "now design ui interface. with main page when user is not signed in inspired by roverfab.com and just copy first two sections and footer area. not between xtwo spilit sections. we will have non-boder radius grid of features" | business | active | rules/appearance.md |
 | U-18 | "use my chrome browser" (to view roverfab.com for the landing page reference) | working | not possible in this cloud session: no Chrome tools | |
-| U-19 | "amke ui modern and dark. with multiple accent option in artifact for my choosing" | constraint | active; accent not picked yet | docs/design-system/ once picked |
+| U-19 | "amke ui modern and dark. with multiple accent option in artifact for my choosing" | constraint | active; default accent picked in U-24 | docs/design-system/ once picked |
 | U-20 | "take inspration from notion" (its look and calm; U-01 still rules out its complexity) | constraint | active | docs/design-system/ once picked |
 | U-21 | "use chromme or browser in your cloud anyway" (to view the reference site) | working | active, supersedes U-18 | |
 | U-22 | "ufffffff. make ui inspired completely from notion" | constraint | active; strengthens U-20: Notion's look and interaction patterns throughout, dark (U-19). Square corners stay only on the landing feature grid (U-17). No Notion logo, artwork or wording | docs/design-system/ once picked |
+| U-23 | "start building" (the go for the design and scope agreed so far) | working | active | |
+| U-24 | "use blue and accent will be choosable when user signedin, from settings > appearences" | business | active | rules/appearance.md |
