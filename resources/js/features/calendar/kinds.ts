@@ -9,6 +9,8 @@ import type { KindForm } from './form';
 import { TAG_TINT } from './tints';
 import type { Event, Run, Task } from '@/types';
 
+export { runKey } from '@/features/runs/state';
+
 export type ItemOf = { task: Task; event: Event };
 export type ItemKind = keyof ItemOf;
 /** What a block on the calendar can be: a run is shown beside the items but is not one (it is not edited or dragged). */
@@ -65,6 +67,3 @@ export const RUN_KIND = {
             ? 'border border-dashed border-white/30 bg-white/[.02]'
             : 'border border-white/20 bg-white/[.04]',
 };
-
-/** A run's own id, or for a coming slot the plan and the day. */
-export const runKey = (run: Run): string => run.id ?? `${run.planId}@${run.slotOn ?? ''}`;

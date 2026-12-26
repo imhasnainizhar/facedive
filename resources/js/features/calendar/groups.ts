@@ -115,7 +115,7 @@ const SOON_MINUTES = 5;
 const SLOT_MINUTES = 15;
 const LAST_SLOT = 1440 - SLOT_MINUTES;
 
-/** Where a new run starts when nothing says: the next quarter hour from now on today, 09:00 on another day. */
+/** Where a new run starts when nothing says: 09:00, or later today the first quarter hour that is far enough ahead. */
 export function suggestedRunMinute(date: IsoDate, now: Wall | null): number {
     if (now === null || now.date !== date) return DEFAULT_START_MINUTE;
     return Math.min(LAST_SLOT, Math.ceil((now.minute + SOON_MINUTES) / SLOT_MINUTES) * SLOT_MINUTES);
