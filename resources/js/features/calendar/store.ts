@@ -3,7 +3,7 @@
 
 import { GONE, itemApi } from './api';
 import type { Failure, FieldsOf, ItemApi, Outcome, PatchOf } from './api';
-import { begin, isGone, settle } from './changes';
+import { begin, isGone, learn, settle } from './changes';
 import type { Change, Overlay } from './changes';
 import type { Draft } from './form';
 import { KINDS } from './kinds';
@@ -128,6 +128,12 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
         });
     }
 
+    /** The agent changed an item, or removed it (row null): shown at once, under whatever the person has not saved. */
+    function applyFromAgent<K extends ItemKind>(kind: K, id: string, row: ItemOf[K] | null): void {
+        if (closed) return;
+        setChanges(kind, learn<ItemOf[K]>(state.changes[kind], { id: realId(id), row, at: tick() }));
+    }
+
     return {
         read: () => state,
         subscribe: (listener: () => void) => {
@@ -139,6 +145,7 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
         update,
         remove,
         restore,
+        applyFromAgent,
         isGone: (kind: ItemKind, id: string) => isGone<ItemOf[ItemKind]>(state.changes[kind], realId(id)),
         /** Keeps what a person typed until they have seen it again. */
         keepDraft: (draft: Draft) => set({ unsaved: [...state.unsaved.filter(({ key }) => key !== draft.key), draft] }),
