@@ -6,6 +6,8 @@ import type { IsoDate } from './dates';
 
 export type Wall = { date: IsoDate; minute: number };
 
+const DAY_MS = MINUTES_PER_DAY * 60_000;
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatterFor(timeZone: string): Intl.DateTimeFormat {
@@ -55,14 +57,16 @@ function offsetMinutes(ms: number, timeZone: string): number {
     return Math.round((asUtc - Math.floor(ms / 1000) * 1000) / 60_000);
 }
 
-/** The moment the wall in `timeZone` shows `minute` on `date`. A time skipped by a clock change moves forward. */
+/**
+ * The moment the wall in `timeZone` shows `minute` on `date`. A time skipped by a clock change moves forward by what
+ * was skipped; a time shown twice is the first of the two.
+ */
 export function instantAt({ date, minute }: Wall, timeZone: string): number {
-    const civil = parseDate(date);
-    if (civil === null) throw new RangeError(`Not a date: ${date}`);
-    const wallAsUtc = Date.UTC(civil.year, civil.month - 1, civil.day, 0, minute);
-    const first = wallAsUtc - offsetMinutes(wallAsUtc, timeZone) * 60_000;
-    const second = wallAsUtc - offsetMinutes(first, timeZone) * 60_000;
-    return second;
+    const asUtc = wallLine({ date, minute }) * 60_000;
+    const before = asUtc - offsetMinutes(asUtc - DAY_MS, timeZone) * 60_000;
+    const after = asUtc - offsetMinutes(asUtc + DAY_MS, timeZone) * 60_000;
+    const shown = [before, after].filter((ms) => wallLine(wallAt(ms, timeZone)) * 60_000 === asUtc);
+    return shown.length > 0 ? Math.min(...shown) : Math.max(before, after);
 }
 
 export function isoOfInstant(ms: number): string {
