@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 4 | Updated: 2026-12-26
 
 # The AI agent: contract, data and design
 
@@ -44,7 +44,7 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 `detail` is a short sentence in the person's own clock, made by the server: "Tue 29 Dec, 09:00 to 10:00", "Moved from Mon 28 Dec, 14:00 to Tue 29 Dec, 09:00". `item` is the item as it is now, null when it is deleted.
 
 ## Shared prop
-`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null on the platform: nothing about the agent is shown (AGT-34), and every route below answers 404. `ready` means at least one key or the local server; `model` is the default model.
+`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null on the platform: nothing about the agent is shown (AGT-34), and every route below answers 404 to a signed-in person (without a session or token the general checks answer first). `ready` means at least one key or the local server; `model` is the default model.
 
 ## Routes
 | Method and path | Body | Success | Failure |
