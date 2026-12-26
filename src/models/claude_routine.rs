@@ -26,12 +26,25 @@ pub struct ClaudeRoutine {
 }
 
 impl ClaudeRoutine {
+    /// The person's routines, by name.
+    pub async fn of(user: &User) -> laravel::Result<Vec<ClaudeRoutine>> {
+        ClaudeRoutine::query()
+            .filter(ClaudeRoutine::user_id.eq(user.id))
+            .order_by(ClaudeRoutine::name)
+            .get()
+            .await
+    }
+
+    /// The routine, only when it is the person's own: another person's id is as good as none.
+    pub async fn owned(user_id: Uuid, id: Uuid) -> laravel::Result<Option<ClaudeRoutine>> {
+        ClaudeRoutine::query()
+            .filter(ClaudeRoutine::user_id.eq(user_id) & ClaudeRoutine::id.eq(id))
+            .first()
+            .await
+    }
+
     /// Another person's routine and a malformed id answer the same 404 (BR-ACC-08).
     pub async fn find_own(user: &User, id: &str) -> laravel::Result<ClaudeRoutine> {
-        ClaudeRoutine::query()
-            .filter(ClaudeRoutine::user_id.eq(user.id) & ClaudeRoutine::id.eq(parse_id(id)?))
-            .first()
-            .await?
-            .or_abort(404)
+        ClaudeRoutine::owned(user.id, parse_id(id)?).await?.or_abort(404)
     }
 }

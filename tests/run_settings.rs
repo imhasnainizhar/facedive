@@ -1,7 +1,11 @@
-use app::models::{ClaudeRoutine, User};
+use app::models::{ClaudeRoutine, PowerKind, Repeats, Run, RunPlan, RunState, User};
 use laravel::db;
+use laravel::model::{create, update};
+use laravel::str::uuid7;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::date;
 
 const TOKEN: &str = "sk-ant-oat01-SECRET-TOKEN-9z8y";
 
@@ -110,6 +114,79 @@ async fn removing_a_routine_answers_404_on_the_platform(app: Application) -> lar
         .acting_as(&user)
         .await
         .assert_not_found();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_that_a_working_run_uses_cannot_be_removed_until_the_run_is_handed_over(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    save(&app, &user, "Digest", "trig_01AbC9").await.assert_created();
+    let routine = ClaudeRoutine::query().first().await?.expect("saved");
+    let plan = create!(RunPlan {
+        user: &user,
+        idempotency_key: uuid7(),
+        title: "Weekly digest",
+        instructions: "Go.",
+        power: PowerKind::ClaudeApp,
+        routine_id: Some(routine.id),
+        first_on: date(2027, 1, 4),
+        start_minute: 540,
+        repeats: Repeats::Never,
+    })
+    .await?;
+    let now = laravel::now().timestamp();
+    let mut run = create!(Run {
+        user_id: user.id,
+        plan_id: plan.id,
+        idempotency_key: Some(uuid7()),
+        starts_at: now,
+        title: "Weekly digest",
+        instructions: "Go.",
+        power: PowerKind::ClaudeApp,
+        routine_id: Some(routine.id),
+        state: RunState::Running,
+        check_at: now,
+    })
+    .await?;
+    let path = format!("/settings/runs/routines/{}", routine.id);
+
+    let refused = app.delete(&path).acting_as(&user).await;
+
+    refused.assert_status(409).assert_json_path("code", "routine_in_use");
+    assert!(
+        refused.json()["message"].as_str().unwrap().contains("Weekly digest"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(ClaudeRoutine::query().get().await?.len(), 1);
+
+    update!(run {
+        state: RunState::HandedOver,
+        finished_at: Some(now),
+        check_at: None::<Timestamp>
+    })
+    .await?;
+    app.delete(&path).acting_as(&user).await.assert_no_content();
+    assert!(ClaudeRoutine::query().first().await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_token_of_four_characters_or_fewer_is_not_shown(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    let created = app
+        .post("/settings/runs/routines")
+        .acting_as(&user)
+        .json(json!({ "name": "Digest", "routineId": "trig_01AbC9", "token": "abcd" }))
+        .await;
+
+    created.assert_created().assert_json_path("routine.lastFour", "****");
+    assert!(!created.text().contains("abcd"), "{}", created.text());
 
     Ok(())
 }
