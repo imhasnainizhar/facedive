@@ -1,6 +1,10 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+mod common;
+
+use common::chat_of;
+
 use app::agent::run;
 use app::agent::tools::PlannerAgent;
 use app::models::{AiChat, AiKey, AiTurn, NoticeCode, Provider, Task, TurnStatus, User};
@@ -120,17 +124,6 @@ async fn person(email: &str) -> laravel::Result<User> {
     .await?;
 
     Ok(user)
-}
-
-async fn chat_of(owner: &User) -> laravel::Result<AiChat> {
-    create!(AiChat {
-        user: owner,
-        title: "Plan my week",
-        provider: Provider::Anthropic,
-        model: "claude-sonnet-5-5",
-        model_name: "Claude Sonnet 5.5",
-    })
-    .await
 }
 
 async fn running_turn(chat: &AiChat, provider: Provider) -> laravel::Result<AiTurn> {

@@ -8,6 +8,10 @@ use laravel::stream::{self, StreamExt};
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+mod common;
+
+use common::{chat_of, person};
+
 /// A provider that never answers.
 struct Silent;
 
@@ -15,16 +19,6 @@ impl TextProvider for Silent {
     async fn stream_step(&self, _request: &StepRequest) -> laravel::Result<StepStream> {
         Ok(stream::once(std::future::pending()).boxed())
     }
-}
-
-async fn person(email: &str) -> laravel::Result<User> {
-    create!(User {
-        name: "Ada",
-        email,
-        password: "a-long-password",
-        timezone: "UTC"
-    })
-    .await
 }
 
 async fn key_of(user: &User) -> laravel::Result<AiKey> {
@@ -38,14 +32,7 @@ async fn key_of(user: &User) -> laravel::Result<AiKey> {
 }
 
 async fn chat_with_a_running_turn(owner: &User) -> laravel::Result<(AiChat, AiTurn)> {
-    let chat = create!(AiChat {
-        user: owner,
-        title: "Plan my week",
-        provider: Provider::Anthropic,
-        model: "claude-sonnet-5-5",
-        model_name: "Claude Sonnet 5.5",
-    })
-    .await?;
+    let chat = chat_of(owner).await?;
     let turn = create!(AiTurn {
         chat_id: chat.id,
         user_id: owner.id,

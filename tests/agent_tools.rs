@@ -1,44 +1,13 @@
 use app::agent::tools::{self, ItemRef, PlannerAgent};
-use app::models::{
-    AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, EventSource, ItemKind, Provider, Task, TaskStatus, User,
-};
+use app::models::{AiChange, ChangeAction, ChangeState, Event, EventSource, ItemKind, Task, TaskStatus, User};
 use laravel::model::{create, update};
 use laravel::str::{Uuid, uuid7};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 
-async fn agent_for(email: &str) -> laravel::Result<(User, PlannerAgent)> {
-    let user = create!(User {
-        name: "Ada",
-        email,
-        password: "a-long-password",
-        timezone: "UTC"
-    })
-    .await?;
-    let chat = create!(AiChat {
-        user: &user,
-        title: "Plan my week",
-        provider: Provider::Anthropic,
-        model: "claude-sonnet-5-5",
-        model_name: "Claude Sonnet 5.5",
-    })
-    .await?;
-    let turn = create!(AiTurn {
-        chat_id: chat.id,
-        user_id: user.id,
-        idempotency_key: uuid7(),
-        message: "Plan my week",
-        provider: Provider::Anthropic,
-        model: "claude-sonnet-5-5",
-    })
-    .await?;
-    let agent = PlannerAgent {
-        user_id: user.id,
-        turn_id: turn.id,
-    };
+mod common;
 
-    Ok((user, agent))
-}
+use common::{agent_for, id_of};
 
 async fn changes_of(user: &User) -> laravel::Result<Vec<AiChange>> {
     AiChange::query()
@@ -46,10 +15,6 @@ async fn changes_of(user: &User) -> laravel::Result<Vec<AiChange>> {
         .order_by(AiChange::position.asc())
         .get()
         .await
-}
-
-fn id_of(result: &serde_json::Value) -> String {
-    result["id"].as_str().expect("the result names the id").to_owned()
 }
 
 fn text(result: laravel::Result<serde_json::Value>) -> String {
