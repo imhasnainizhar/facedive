@@ -4,9 +4,9 @@ import { cx } from './cx';
 
 export const FIELD_CLASSES = [
     'w-full rounded-row border bg-page px-3 text-ui text-text placeholder:text-secondary',
-    'h-9 pointer-coarse:h-11 border-white/15 hover:border-white/25',
+    'h-9 pointer-coarse:h-11 border-field hover:border-white/[.55]',
     'focus-visible:border-accent-text focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent-text',
-    'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-white/15',
+    'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-field',
     'aria-invalid:border-danger-line aria-invalid:focus-visible:border-danger-line aria-invalid:focus-visible:outline-danger-line',
 ].join(' ');
 
@@ -22,7 +22,8 @@ export function TextField({ label, error, hint, className, ...props }: Props) {
     const id = useId();
     const errorId = `${id}-error`;
     const hintId = `${id}-hint`;
-    const describedBy = [error ? errorId : null, hint ? hintId : null].filter(Boolean).join(' ') || undefined;
+    const showHint = hint && !error;
+    const describedBy = [error ? errorId : null, showHint ? hintId : null].filter(Boolean).join(' ') || undefined;
 
     return (
         <div className={cx('flex flex-col gap-1.5', className)}>
@@ -36,7 +37,7 @@ export function TextField({ label, error, hint, className, ...props }: Props) {
                 aria-describedby={describedBy}
                 className={FIELD_CLASSES}
             />
-            {hint ? (
+            {showHint ? (
                 <p id={hintId} className="text-small text-secondary">
                     {hint}
                 </p>
