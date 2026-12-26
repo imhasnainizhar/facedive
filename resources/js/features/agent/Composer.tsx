@@ -5,7 +5,7 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
 import { cx } from '@/components/ui/cx';
-import { entersMessage, stopIsLive } from './composer';
+import { entersMessage, stopIsLive } from './sendingRules';
 import { ModelPicker } from './ModelPicker';
 import { useModels } from './models';
 import { isBusy } from './store';

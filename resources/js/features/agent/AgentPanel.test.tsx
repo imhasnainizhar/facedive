@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { announcementOf } from './announcement';
-import { entersMessage, stopIsLive } from './composer';
+import { entersMessage, stopIsLive } from './sendingRules';
 import { change, turn } from './fixtures';
 import { isOpening, wasClosed } from './opening';
 import { settledFocus } from './status';
