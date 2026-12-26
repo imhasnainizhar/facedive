@@ -2,25 +2,19 @@
 // the page sees it.
 
 import type { ItemKind, ItemOf } from './kinds';
+import { GENERIC, GONE, isRecord, isString, send as request } from '@/lib/http';
+import type { Failure, Outcome } from '@/lib/http';
 import type { Event, Limit, Tag, Task } from '@/types';
 
-export type Failure = { ok: false; message: string; code: string | null };
-export type Outcome<T = undefined> = { ok: true; value: T } | Failure;
-
-/** The code of a failure that says the item is no longer there. */
-export const GONE = 'gone';
+export { GONE };
+export type { Failure, Outcome };
 
 const TAGS: readonly string[] = ['work', 'personal', 'admin', 'health'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null;
-}
 
 function isNullable<T>(value: unknown, test: (item: unknown) => item is T): value is T | null {
     return value === null || test(value);
 }
 
-const isString = (value: unknown): value is string => typeof value === 'string';
 const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isTag = (value: unknown): value is Tag => isString(value) && TAGS.includes(value);
 
@@ -53,52 +47,8 @@ function isLimit(value: unknown): value is Limit {
     return isRecord(value) && isNumber(value.used) && isNumber(value.max);
 }
 
-function xsrfToken(): string {
-    const match = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie);
-    return match?.[1] === undefined ? '' : decodeURIComponent(match[1]);
-}
-
-const GENERIC = 'Something went wrong. Please try again.';
-
-function failure(status: number, body: unknown): Failure {
-    if (status === 404) return { ok: false, message: 'That item no longer exists.', code: GONE };
-    if (isRecord(body) && isString(body.message) && body.message !== '') {
-        return { ok: false, message: body.message, code: isString(body.code) ? body.code : null };
-    }
-    if (status === 403) return { ok: false, message: 'You cannot change this item.', code: null };
-    return { ok: false, message: GENERIC, code: null };
-}
-
-async function send(method: string, path: string, body?: unknown): Promise<Outcome<unknown>> {
-    let response: Response;
-    let text: string;
-    try {
-        response = await fetch(path, {
-            method,
-            credentials: 'same-origin',
-            headers: {
-                Accept: 'application/json',
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-                'X-XSRF-TOKEN': xsrfToken(),
-            },
-            body: body === undefined ? null : JSON.stringify(body),
-        });
-        text = await response.text();
-    } catch {
-        return { ok: false, message: 'Could not reach the server. Check your connection and try again.', code: null };
-    }
-
-    let parsed: unknown = null;
-    if (text !== '') {
-        try {
-            parsed = JSON.parse(text);
-        } catch {
-            parsed = null;
-        }
-    }
-    return response.ok ? { ok: true, value: parsed } : failure(response.status, parsed);
-}
+const send = (method: string, path: string, body?: unknown) =>
+    request(method, path, body, 'That item no longer exists.');
 
 function unexpected(): Failure {
     return { ok: false, message: GENERIC, code: null };
