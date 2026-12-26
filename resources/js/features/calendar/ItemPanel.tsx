@@ -143,7 +143,7 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
             tabIndex={-1}
             className="fixed inset-y-0 right-0 z-30 flex w-full flex-col overflow-y-auto bg-popover shadow-float outline-none sm:w-[420px]"
         >
-            <div className="flex h-11 shrink-0 items-center gap-1 pl-2.5 pr-2">
+            <div className="flex h-11 shrink-0 items-center gap-1 pl-2.5 pr-2 pointer-coarse:h-14">
                 <button
                     type="button"
                     aria-label="Close"
@@ -208,7 +208,7 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                             void submit();
                         }
                     }}
-                    className="mb-2 block min-h-11 w-full resize-none rounded-row border-0 bg-transparent px-2 text-panel-title text-text [field-sizing:content] placeholder:text-faint focus-visible:outline-1 focus-visible:outline-offset-0 focus-visible:outline-accent-text max-sm:py-[9px] max-sm:text-heading"
+                    className="mb-2 block min-h-11 w-full resize-none rounded-row border-0 bg-transparent px-2 text-panel-title text-text [field-sizing:content] placeholder:text-faint focus-visible:outline-none focus-visible:shadow-[inset_0_-2px_0_var(--accent-text)] max-sm:py-[9px] max-sm:text-heading"
                 />
                 {errors.title ? (
                     <p id={titleErrorId} className="mb-2 px-2 text-small text-danger">
@@ -230,7 +230,7 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                 ) : null}
 
                 {readOnly ? null : (
-                    <div className="mt-6 px-2">
+                    <div className="mt-6">
                         <Button type="submit" variant="primary" loading={pending}>
                             {creating ? `Add ${label.toLowerCase()}` : 'Save'}
                         </Button>

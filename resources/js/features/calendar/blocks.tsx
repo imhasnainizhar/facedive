@@ -1,6 +1,6 @@
 // How an item is drawn on the week: a block in the hours, a chip in the all-day row, or a row behind "+N".
 
-import type { CSSProperties, FocusEvent } from 'react';
+import type { CSSProperties } from 'react';
 import { Icon, Menu, cx } from '@/components/ui';
 import type { MenuItem } from '@/components/ui';
 import { TaskCheckbox } from './Checkbox';
@@ -12,6 +12,7 @@ import type { DayItem, Placed } from './placement';
 
 export const HOUR_PX = 56;
 const LINE_PX = 16;
+const MAX_LANE_TITLE_LINES = 3;
 
 export type ItemActions = {
     selected: ItemRef | null;
@@ -42,8 +43,10 @@ function isSelected(item: ItemRef, selected: ItemRef | null): boolean {
 export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Placed & { besideMore: boolean }>) {
     const height = (Math.max(item.endMinute - item.startMinute, MIN_DRAWN_MINUTES) / 60) * HOUR_PX - 2;
     const padding = height < LINE_PX + 6 ? 0 : 3;
-    const lines = Math.max(1, Math.floor((height - 2 * padding) / LINE_PX));
-    const showTime = lines >= 3;
+    const fits = Math.max(1, Math.floor((height - 2 * padding) / LINE_PX));
+    // Side by side, a long title would wrap in a narrow lane for a dozen lines; the hover title has all of it.
+    const lines = item.lanes > 1 ? Math.min(fits, MAX_LANE_TITLE_LINES) : fits;
+    const showTime = fits >= 3;
     const room = item.besideMore ? '(100% - var(--more-width))' : '100%';
     const style: CSSProperties & Record<`--${string}`, number> = {
         top: (item.startMinute / 60) * HOUR_PX + 1,
@@ -51,7 +54,7 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
         left: `calc(${room} * ${item.lane / item.lanes} + 2px)`,
         width: `calc(${room} / ${item.lanes} - 4px)`,
         paddingBlock: padding,
-        '--lines': showTime ? lines - 1 : lines,
+        '--lines': showTime ? Math.min(lines, fits - 1) : lines,
         '--narrow-lines': lines,
     };
 
@@ -167,10 +170,6 @@ function menuRows(items: readonly DayItem[], onOpen: ItemActions['onOpen']): Men
     });
 }
 
-function showWholeMenu(event: FocusEvent) {
-    event.target.closest('[role="menu"]')?.scrollIntoView({ block: 'nearest' });
-}
-
 /** "+N": the items with no room of their own, one press away. */
 export function MoreItems({
     items,
@@ -187,20 +186,13 @@ export function MoreItems({
     onOpen: ItemActions['onOpen'];
 }) {
     return (
-        <div
-            onFocus={showWholeMenu}
-            className="*:block [&_[role=menu]]:max-h-72 [&_[role=menu]]:w-72 [&_[role=menu]]:overflow-y-auto [&_[role=menuitem]]:block [&_[role=menuitem]]:truncate [&_[role=menuitem]>svg]:mr-2 [&_[role=menuitem]>svg]:inline"
-        >
-            <Menu
-                label={`+${items.length} more, ${where}`}
-                align={align}
-                triggerClassName={cx(
-                    'h-6! w-full text-small! tabular-nums',
-                    wide ? 'px-1.5! text-secondary!' : 'justify-center px-0! bg-selected',
-                )}
-                trigger={wide ? `+${items.length} more` : `+${items.length}`}
-                items={menuRows(items, onOpen)}
-            />
-        </div>
+        <Menu
+            compact
+            label={`+${items.length} more, ${where}`}
+            align={align}
+            triggerClassName={wide ? 'px-1.5 text-secondary' : 'justify-center bg-selected text-text'}
+            trigger={wide ? `+${items.length} more` : `+${items.length}`}
+            items={menuRows(items, onOpen)}
+        />
     );
 }
