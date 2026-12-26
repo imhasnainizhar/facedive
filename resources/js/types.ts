@@ -64,6 +64,7 @@ export type Change = {
     id: string;
     action: 'add' | 'edit' | 'delete';
     itemKind: 'task' | 'event';
+    itemId: string;
     title: string;
     detail: string;
     state: 'asked' | 'applied' | 'undone' | 'kept';

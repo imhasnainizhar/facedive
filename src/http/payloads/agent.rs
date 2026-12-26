@@ -85,6 +85,8 @@ pub struct ChangePayload {
     pub id: Uuid,
     pub action: ChangeAction,
     pub item_kind: ItemKind,
+    /// Always present, so the browser knows which item vanished when `item` is `None`.
+    pub item_id: Uuid,
     pub title: String,
     pub detail: String,
     pub state: ChangeState,
@@ -100,6 +102,7 @@ impl ChangePayload {
             id: change.id,
             action: change.action,
             item_kind: change.item_kind,
+            item_id: change.item_id,
             title: change.title.clone(),
             detail: change.detail.clone(),
             state: change.state,
@@ -200,7 +203,7 @@ pub struct ChangeEnvelope {
 #[derive(Debug, Serialize)]
 pub struct UndoAllPayload {
     pub changes: Vec<ChangePayload>,
-    /// How many could not be undone, because they were changed again or already undone.
+    /// How many could not be undone, because the item was changed again since or the change is too old.
     pub left: u32,
 }
 
