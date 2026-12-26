@@ -20,7 +20,7 @@ use crate::config::facedive::Facedive;
 use crate::http::payloads::{
     FailedProviderPayload, KeyChangedPayload, ModelPayload, ModelsPayload, ProviderStatePayload,
 };
-use crate::models::{AiKey, Provider, User};
+use crate::models::{AiKey, Provider, Run, User};
 use catalog::{AskError, ProviderModel};
 
 /// The provider a turn talks to, built for this person only: their own key for a hosted provider, or the
@@ -121,7 +121,8 @@ pub async fn save_key(user: &mut User, provider: Provider, key: &str) -> laravel
     })
 }
 
-/// Removes the key. When it served the default model, the default moves to another connected provider or to none.
+/// Removes the key. When it served the default model, the default moves to another connected provider or to none. 409
+/// `key_in_use` while a run needs the key: without it nobody could follow that run or stop it (BR-RUN-32).
 pub async fn remove_key(user: &mut User, provider: Provider) -> laravel::Result<KeyChangedPayload> {
     let default_goes = user.ai_provider == Some(provider);
     let next = if default_goes {
@@ -131,6 +132,16 @@ pub async fn remove_key(user: &mut User, provider: Provider) -> laravel::Result<
     };
 
     db::transaction(async |_| {
+        // Looked up as late as possible: a run can start while the other providers are asked for a default model.
+        if let Some(run) = Run::live_with_key(user, provider).await? {
+            return Err(refusal::conflict(
+                "key_in_use",
+                format!(
+                    "The run \"{}\" is using this key. Stop it or wait until it has ended, then remove the key.",
+                    run.title
+                ),
+            ));
+        }
         AiKey::query()
             .filter(AiKey::user_id.eq(user.id) & AiKey::provider.eq(provider))
             .delete()
