@@ -1,0 +1,31 @@
+use laravel::inertia::{self, Props, props};
+use laravel::prelude::*;
+use serde_json::json;
+
+use crate::config::facedive::Facedive;
+use crate::http::payloads::UserPayload;
+use crate::models::User;
+
+pub struct HandleInertiaRequests;
+
+impl inertia::Middleware for HandleInertiaRequests {
+    /// The shared props of the contract: `mode`, `user` and `flash`, on every page.
+    async fn share(&self, request: &Request) -> laravel::Result<Props> {
+        let user: Option<User> = request.user().await?;
+        let mode = laravel::config().section::<Facedive>().mode;
+        let status = request
+            .session()
+            .ok()
+            .and_then(|session| session.get::<String>("status"));
+
+        Ok(props! {
+            mode,
+            user => user.as_ref().map(UserPayload::from),
+            flash => json!({ "status": status }),
+        })
+    }
+
+    fn error_page(&self) -> Option<&str> {
+        Some("Error")
+    }
+}
