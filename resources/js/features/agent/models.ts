@@ -1,7 +1,8 @@
 // One load of GET /agent/models, shared by every model picker on the page (docs/architecture/agent.md).
 import { usePage } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
-import { isModel, isProvider, isRecord } from '@/features/settings/aiApi';
+import { send, isRecord } from '@/lib/http';
+import { isModel, isProvider } from './api';
 import type { Model, Provider, SharedProps } from '@/types';
 
 export type FailedProvider = { provider: Provider; message: string };
@@ -56,21 +57,13 @@ export function loadModels({ force = false }: { force?: boolean } = {}): Promise
     const mine = generation;
     publish({ ...snapshot, loading: true });
     const request = (async () => {
-        let next: ModelList = { ...EMPTY, unreachable: true };
-        try {
-            const response = await fetch('/agent/models', {
-                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-                credentials: 'same-origin',
-            });
-            const parsed = response.ok ? parse(await response.json().catch(() => null)) : null;
-            if (parsed !== null) next = { ...parsed, loading: false, unreachable: false };
-        } catch {
-            // Offline: the picker says the list could not be loaded.
-        }
+        const result = await send('GET', '/agent/models');
+        const parsed = result.ok ? parse(result.value) : null;
         if (mine !== generation) return;
-        loaded = true;
         inFlight = null;
-        publish(next);
+        // A list that could not be had is not remembered: the next ask goes to the server again.
+        loaded = parsed !== null;
+        publish(parsed === null ? { ...EMPTY, unreachable: true } : { ...parsed, loading: false, unreachable: false });
     })();
     inFlight = request;
     return request;

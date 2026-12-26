@@ -1,14 +1,23 @@
 // The agent routes of docs/architecture/agent.md. Every reply is checked before the rest of the page sees it.
 
 import { isEvent, isTask } from '../calendar/api';
-import { GENERIC, GONE, OFFLINE, isRecord, isString, send } from '@/lib/http';
+import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, send } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type { Change, Chat, Model, NoticeCode, Part, Provider, Turn } from '@/types';
 
-export { GONE, OFFLINE };
+export { GONE, OFFLINE, mayBeStored };
 export type { Failure, Outcome };
 
-const PROVIDERS: readonly string[] = ['anthropic', 'openai', 'google', 'local'];
+/** Every provider, in the order a picker shows them. `Provider` in types.ts is derived from this list. */
+export const PROVIDERS = ['anthropic', 'openai', 'google', 'local'] as const;
+
+export const PROVIDER_NAMES: Record<Provider, string> = {
+    anthropic: 'Anthropic',
+    openai: 'OpenAI',
+    google: 'Google',
+    local: 'Local models',
+};
+
 const NOTICES: readonly NoticeCode[] = [
     'key_refused',
     'no_credit',
@@ -19,15 +28,21 @@ const NOTICES: readonly NoticeCode[] = [
     'model_gone',
     'no_key',
     'step_limit',
+    'length_limit',
     'interrupted',
     'other',
 ];
 
-export function isModel(value: unknown): value is Model {
-    return (
-        isRecord(value) && isString(value.id) && isString(value.name) && PROVIDERS.includes(value.provider as Provider)
-    );
+export function isProvider(value: unknown): value is Provider {
+    return PROVIDERS.some((provider) => provider === value);
 }
+
+export function isModel(value: unknown): value is Model {
+    return isRecord(value) && isString(value.id) && isString(value.name) && isProvider(value.provider);
+}
+
+/** A date the browser can read; one it cannot would break whatever formats it. */
+const isDate = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
 
 export function isChat(value: unknown): value is Chat {
     return (
@@ -35,7 +50,7 @@ export function isChat(value: unknown): value is Chat {
         isString(value.id) &&
         isString(value.title) &&
         isModel(value.model) &&
-        isString(value.updatedAt)
+        isDate(value.updatedAt)
     );
 }
 
@@ -76,11 +91,11 @@ export function isTurn(value: unknown): value is Turn {
         value.parts.every(isPart) &&
         (notice === null ||
             (isRecord(notice) && NOTICES.includes(notice.code as NoticeCode) && isString(notice.message))) &&
-        isString(value.createdAt)
+        isDate(value.createdAt)
     );
 }
 
-const unexpected: Failure = { ok: false, message: GENERIC, code: null };
+const unexpected: Failure = { ok: false, message: GENERIC, code: UNREADABLE };
 
 /** The reply's body when it is an object that `holds` approves, else a failure. */
 async function checked<T>(
@@ -128,13 +143,11 @@ export const agentApi: AgentApi = {
     undoChange: (id) => checked(send('POST', `/agent/changes/${id}/undo`), oneChange),
     answerChange: (id, remove) => checked(send('POST', `/agent/changes/${id}/answer`, { delete: remove }), oneChange),
     listChats: () =>
-        checked(send('GET', '/agent/chats'), (body) =>
-            Array.isArray(body.chats) && body.chats.every(isChat) ? body.chats : null,
-        ),
+        checked(send('GET', '/agent/chats'), (body) => (Array.isArray(body.chats) ? body.chats.filter(isChat) : null)),
     openChat: (id) =>
         checked(send('GET', `/agent/chats/${id}`), (body) =>
-            isChat(body.chat) && Array.isArray(body.turns) && body.turns.every(isTurn)
-                ? { chat: body.chat, turns: body.turns }
+            isChat(body.chat) && Array.isArray(body.turns)
+                ? { chat: body.chat, turns: body.turns.filter(isTurn) }
                 : null,
         ),
     deleteChat: async (id) => {
