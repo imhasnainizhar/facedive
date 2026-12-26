@@ -8,6 +8,7 @@ export type Task = {
     startMinute: number | null;
     durationMinutes: number | null;
     tag: Tag | null;
+    doneAt: string | null;
 };
 export type Event = { id: string; title: string; startsAt: string; endsAt: string; source: 'own' | 'google' };
 export type Limit = { used: number; max: number };
@@ -35,5 +36,6 @@ export type CalendarProps = {
     tasks: Task[];
     events: Event[];
     listTasks: Task[];
+    moreDone: string | null;
     limit: Limit | null;
 };

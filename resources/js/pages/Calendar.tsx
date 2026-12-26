@@ -12,7 +12,8 @@ function viewOf(url: string): CalendarMode {
 export default function Calendar(props: CalendarProps) {
     const page = usePage<SharedProps>();
     const view = viewOf(page.url);
-    const zone = page.props.user?.timezone ?? 'UTC';
+    const { user } = page.props;
+    const zone = user?.timezone ?? 'UTC';
     const timeZone = isValidTimeZone(zone) ? zone : 'UTC';
 
     return (
@@ -21,7 +22,7 @@ export default function Calendar(props: CalendarProps) {
             title={view === 'list' ? 'Tasks' : 'Calendar'}
             icon={view === 'list' ? 'check-square' : 'calendar'}
         >
-            <CalendarView {...props} view={view} timeZone={timeZone} />
+            <CalendarView {...props} view={view} timeZone={timeZone} owner={user?.id ?? ''} />
         </AppShell>
     );
 }

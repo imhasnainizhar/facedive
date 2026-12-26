@@ -1,0 +1,65 @@
+// The person's changes, kept apart from the rows the page was loaded with. What shows is always worked out as
+// loaded rows, then what the server has confirmed since, then what is still being saved. So a refusal takes back
+// exactly its own change, a late reply cannot revive anything, and an old page never hides a newer change.
+
+export type Change<T> = { seq: number; id: string } & (
+    | { type: 'put'; row: T }
+    | { type: 'patch'; patch: Partial<T> }
+    | { type: 'drop' }
+);
+
+export type Overlay<T> = {
+    /** Not answered yet, oldest first. */
+    pending: readonly Change<T>[];
+    /** The last answer per id: the row as saved, or null once it is gone. `at` is when it came. */
+    known: ReadonlyMap<string, { row: T | null; at: number }>;
+};
+
+export function begin<T>(overlay: Overlay<T>, change: Change<T>): Overlay<T> {
+    return { ...overlay, pending: [...overlay.pending, change] };
+}
+
+/**
+ * The server has answered `change`. `row` is what it now holds, null when the item is gone, undefined when the answer
+ * said nothing about it. A new item gets its real id here, and later changes made to it before that follow.
+ */
+export function settle<T extends { id: string }>(
+    overlay: Overlay<T>,
+    { seq, id, row, at }: { seq: number; id: string; row: T | null | undefined; at: number },
+): Overlay<T> {
+    const pending = overlay.pending.filter((change) => change.seq !== seq);
+    if (row === undefined) return { ...overlay, pending };
+
+    const realId = row?.id ?? id;
+    return {
+        pending: pending.map((change) => (change.id === id ? { ...change, id: realId } : change)),
+        known: new Map(overlay.known).set(realId, { row, at }),
+    };
+}
+
+/** The rows to show over `rows`, which the page asked for at `askedAt`. */
+export function rowsWith<T extends { id: string }>(
+    { rows, askedAt }: { rows: readonly T[]; askedAt: number },
+    overlay: Overlay<T>,
+): ReadonlyMap<string, T> {
+    const shown = new Map(rows.map((row) => [row.id, row]));
+    for (const [id, { row, at }] of overlay.known) {
+        if (at < askedAt) continue;
+        if (row === null) shown.delete(id);
+        else shown.set(id, row);
+    }
+    for (const change of overlay.pending) {
+        if (change.type === 'drop') shown.delete(change.id);
+        else if (change.type === 'put') shown.set(change.id, change.row);
+        else {
+            const row = shown.get(change.id);
+            if (row !== undefined) shown.set(change.id, { ...row, ...change.patch });
+        }
+    }
+    return shown;
+}
+
+export function isGone<T>(overlay: Overlay<T>, id: string): boolean {
+    const last = overlay.pending.findLast((change) => change.id === id && change.type !== 'patch');
+    return last === undefined ? overlay.known.get(id)?.row === null : last.type === 'drop';
+}
