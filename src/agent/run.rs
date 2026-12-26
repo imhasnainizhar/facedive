@@ -7,12 +7,13 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use laravel::ai::ProviderError;
-use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, StoppedBy};
+use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, Stop, StoppedBy};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::stream::StreamExt;
 use laravel::task;
+use laravel::time::Timestamp;
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
@@ -129,9 +130,9 @@ pub struct TurnWatch {
     runner: Option<watch::Receiver<AiTurn>>,
     begun: bool,
     ended: bool,
-    /// The changes as last read, and how many the turn named then: they are read again only when a change was made.
+    /// The changes as last read, with their count and newest `updated_at` then: read again only when those differ.
     changes: Vec<ChangePayload>,
-    read_at: Option<usize>,
+    read_at: Option<(u64, Option<Timestamp>)>,
 }
 
 pub fn watch(turn: &AiTurn) -> TurnWatch {
@@ -168,14 +169,12 @@ impl TurnWatch {
         let Some(turn) = turn else {
             return Ok(None);
         };
-        let made = turn
-            .parts
-            .iter()
-            .filter(|part| matches!(part, StoredPart::Change { .. }))
-            .count();
-        if self.ended || self.read_at != Some(made) {
+        // What the changes say, not only how many: an Undo in another tab alters one and adds none.
+        let written = AiChange::query().filter(AiChange::turn_id.eq(turn.id));
+        let mark = (written.count().await?, written.max(AiChange::updated_at).await?);
+        if self.ended || self.read_at != Some(mark) {
             self.changes = changes::for_turn(turn.id).await?;
-            self.read_at = Some(made);
+            self.read_at = Some(mark);
         }
 
         Ok(Some(payload_of(&turn, &self.changes)))
@@ -322,6 +321,7 @@ impl Runner {
             .max_tokens(MAX_STEP_TOKENS)
             .max_steps(MAX_STEPS)
             .repair_unknown_tools(true)
+            .stop_when(Stop::when(|so_far| so_far.steps.last().is_some_and(cut_in_a_call)))
             .cache_instructions(true)
             .cache_tool_definitions(true)
             .stream();
@@ -479,6 +479,12 @@ impl Runner {
 
         notice
     }
+}
+
+/// A step the token limit ended in the middle of a call. Its arguments are no object, and every provider answers 400 to
+/// the next request that carries them (BH-AGT-35); whole calls of the step have run and stay.
+fn cut_in_a_call(step: &Step) -> bool {
+    step.finish_reason == FinishReason::Length && step.tool_calls.iter().any(|call| !call.arguments.is_object())
 }
 
 /// PostgreSQL stores no NUL character, in text or in a key of `jsonb`; a model can send one in a tool's arguments.

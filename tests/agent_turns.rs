@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 mod common;
 
@@ -42,6 +43,27 @@ struct Script(Mutex<VecDeque<Vec<Say>>>);
 
 fn script(steps: Vec<Vec<Say>>) -> ProviderTarget {
     ProviderTarget::custom_named("anthropic", Script(Mutex::new(steps.into())))
+}
+
+/// A script that fails the test when a second request arrives, or when a request carries a call whose arguments are no
+/// object: Anthropic answers 400 to that.
+struct Once(Script, Arc<AtomicUsize>);
+
+impl TextProvider for Once {
+    async fn stream_step(&self, request: &StepRequest) -> laravel::Result<StepStream> {
+        assert_eq!(self.1.fetch_add(1, Ordering::SeqCst), 0, "a second request was sent");
+        assert_sendable_calls(&request.messages);
+
+        self.0.stream_step(request).await
+    }
+}
+
+fn assert_sendable_calls(asked: &[Message]) {
+    for part in asked.iter().flat_map(|message| &message.content) {
+        if let ContentPart::ToolCall(call) = part {
+            assert!(call.arguments.is_object(), "{call:?}");
+        }
+    }
 }
 
 impl TextProvider for Script {
@@ -95,7 +117,7 @@ impl TextProvider for Script {
                 Say::Limit(message) => return Err(RateLimited::new("openai", message, None).into()),
             }
         }
-        if !answer.tool_calls.is_empty() {
+        if !answer.tool_calls.is_empty() && answer.finish_reason != laravel::ai::FinishReason::Length {
             answer.finish_reason = laravel::ai::FinishReason::ToolCalls;
         }
         events.push(Ok(StepEvent::Finish(answer)));
@@ -739,6 +761,28 @@ async fn an_answer_that_reached_the_token_limit_says_so(_app: Application) -> la
         cut["notice"]["message"],
         "The answer reached its longest length and stopped there. Ask it to go on."
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_call_cut_by_the_token_limit_ends_the_turn_without_another_request(_app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let turn = running_turn(&chat_of(&user).await?, Provider::Anthropic).await?;
+    let requests = Arc::new(AtomicUsize::new(0));
+    let steps = vec![
+        vec![Say::AddTask("Report"), Say::CutCall, Say::Length],
+        vec![Say::Words("Done.")],
+    ];
+    let provider = ProviderTarget::custom_named("anthropic", Once(Script(Mutex::new(steps.into())), requests.clone()));
+    run::start(turn.clone(), provider).await?;
+
+    let cut = ended(&turn).await?;
+
+    assert_eq!(cut["status"], "stopped");
+    assert_eq!(cut["notice"]["code"], "length_limit");
+    assert_eq!(parts(&cut), ["change: Report"]);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
 
     Ok(())
 }
