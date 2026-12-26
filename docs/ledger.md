@@ -31,3 +31,10 @@ the project uses them), constraint (scope, limits).
 | U-22 | "ufffffff. make ui inspired completely from notion" | constraint | active; strengthens U-20: Notion's look and interaction patterns throughout, dark (U-19). Square corners stay only on the landing feature grid (U-17). No Notion logo, artwork or wording | docs/design-system/ once picked |
 | U-23 | "start building" (the go for the design and scope agreed so far) | working | active | |
 | U-24 | "use blue and accent will be choosable when user signedin, from settings > appearences" | business | active | rules/appearance.md |
+| U-25 | "suggst me some other names, complete rename options" | working | open: options given, no name chosen; stays Facedive until then | |
+| U-26 | "we will have claude and chatgpt native connectors in their apps for connecting to our platform" | business | active, details U-05 | rules/later-milestones.md |
+| U-27 | "and slack integration in our app, and google calendar and google drive integration" | business | active; Google Drive is new scope | rules/later-milestones.md |
+| U-28 | "see that can we connect form this side to spin sessions and agents on claude and chatgpt as per schedules in our calender and can we list agent schedules and routines in those platforms in our calender? this will be our core milestone if possible technically and relibaly" | business | active; feasibility being checked | rules/later-milestones.md |
+| U-29 | "give me list of 30 names" | working | open: 30 given, no name chosen | |
+| U-30 | "can we not run it using chatgpt subscription account?" | business | active: wanted; possible through Sign in with ChatGPT, see docs/architecture/agent-runs.md | rules/later-milestones.md |
+| U-31 | "can we not set schedules for those platforms from this platform?" | business | active: wanted; no API creates them inside the apps, a one-time runner is the way round | rules/later-milestones.md |
