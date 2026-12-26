@@ -11,7 +11,7 @@ pub fn routes(route: &mut Router) {
         route.get("/login", auth::show_login);
         route.get("/register", auth::show_register);
         route.get("/forgot-password", auth::show_forgot);
-        route.get("/reset-password/{token}", auth::show_reset);
+        route.get("/reset-password", auth::show_reset);
 
         route.post("/login", auth::login);
         route.post("/register", auth::register);
@@ -23,7 +23,7 @@ pub fn routes(route: &mut Router) {
         route.post("/logout", auth::logout);
 
         route.get("/calendar", pages::calendar);
-        route.get("/settings/{section}", pages::settings);
+        route.get("/settings/{section}", settings::show);
 
         route.post("/tasks", tasks::store);
         route.patch("/tasks/{id}", tasks::update);

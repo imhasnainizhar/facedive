@@ -63,6 +63,30 @@ pub struct LimitPayload {
     pub max: u32,
 }
 
+/// `{ task, limit }` of POST /tasks; `limit` is `null` when limits are off for the person.
+#[derive(Debug, Serialize)]
+pub struct TaskCreatedPayload {
+    pub task: TaskPayload,
+    pub limit: Option<LimitPayload>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskEnvelope {
+    pub task: TaskPayload,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EventEnvelope {
+    pub event: EventPayload,
+}
+
+/// The 409 of POST /tasks at the limit (BH-TSK-10).
+#[derive(Debug, Serialize)]
+pub struct TaskLimitPayload {
+    pub code: &'static str,
+    pub message: String,
+}
+
 /// The signed-in person as every page sees them. `plan` is `null` outside the platform (BR-ACC-02).
 #[derive(Debug, Serialize)]
 pub struct UserPayload {

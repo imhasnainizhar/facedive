@@ -41,6 +41,10 @@
     /* Accent: Blue until a person picks another. --accent-fill carries white text; --accent-text is text on --page. */
     --accent-fill: #2076cb;
     --accent-text: #398fe5;
+
+    /* Form errors: text on --page and the field outline. Not an accent. */
+    --danger-text: #f08a8d;
+    --danger-line: #e85e62;
 }
 
 [data-accent='blue'] {
@@ -87,6 +91,8 @@
     --color-faint: var(--faint);
     --color-accent-fill: var(--accent-fill);
     --color-accent-text: var(--accent-text);
+    --color-danger: var(--danger-text);
+    --color-danger-line: var(--danger-line);
 
     --color-tint-grey: var(--tint-grey);
     --color-tint-brown: var(--tint-brown);
