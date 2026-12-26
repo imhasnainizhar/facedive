@@ -109,7 +109,7 @@ export function FeatureGrid() {
             >
                 Simple on purpose.
             </h2>
-            <div className="mt-16 grid grid-cols-1 gap-px rounded-none border border-[#2f2f2f] bg-[#2f2f2f] min-[561px]:grid-cols-2 min-[901px]:grid-cols-12 min-[901px]:grid-rows-[repeat(6,172px)]">
+            <div className="mt-16 grid grid-cols-1 gap-px rounded-none border border-hairline bg-hairline bg-clip-padding min-[561px]:grid-cols-2 min-[901px]:grid-cols-12 min-[901px]:grid-rows-[repeat(6,172px)]">
                 {FEATURES.map((feature) => (
                     <div
                         key={feature.id}
@@ -119,7 +119,7 @@ export function FeatureGrid() {
                         <span className="mb-3 flex h-5 text-secondary">
                             <Icon name={feature.icon} size={20} />
                         </span>
-                        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[18px] font-semibold leading-6 -tracking-[0.01em]">
+                        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-body font-semibold -tracking-[0.01em]">
                             {feature.title}
                             {feature.soon ? (
                                 <span className="rounded-tag border border-hairline px-1.5 text-small font-medium tracking-normal text-secondary">
@@ -164,7 +164,7 @@ function TasksPreview() {
                     <span className="flex-1" />
                     {row.when ? (
                         <span className="inline-flex h-6 flex-none items-center gap-1.5 whitespace-nowrap rounded-tag bg-tint-grey px-2 text-small font-medium">
-                            <Icon name="calendar" size={12} className="text-[#c9c8c5]" />
+                            <Icon name="calendar" size={12} className="text-text/80" />
                             {row.when}
                         </span>
                     ) : (
@@ -188,12 +188,12 @@ function ChatPreview() {
             <div className="flex items-center gap-1.5 rounded-row border-[1.5px] border-dashed border-accent-text py-2 pl-3 pr-2">
                 <div className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium">Focus: Q1 plan</span>
-                    <span className="truncate text-small text-[#c9c8c5]">Tue 10:00–12:00</span>
+                    <span className="truncate text-small text-text/80">Tue 10:00–12:00</span>
                 </div>
                 <span className="flex h-6 items-center rounded-row border border-white/20 px-[7px] text-small font-medium">
                     Accept
                 </span>
-                <span className="flex h-6 items-center px-[7px] text-small font-medium text-[#c9c8c5]">Dismiss</span>
+                <span className="flex h-6 items-center px-[7px] text-small font-medium text-text/80">Dismiss</span>
             </div>
         </div>
     );

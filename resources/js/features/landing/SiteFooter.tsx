@@ -16,7 +16,7 @@ export function SiteFooter({ mode }: { mode: Mode }) {
                         <Link
                             href="/"
                             aria-label={`${BRAND_NAME}, home`}
-                            className="self-start rounded-row text-[22px] font-bold leading-7 -tracking-[0.03em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                            className="self-start rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                         >
                             {BRAND_NAME}
                         </Link>

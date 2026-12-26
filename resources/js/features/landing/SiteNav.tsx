@@ -4,7 +4,7 @@ import type { Mode } from '@/types';
 import { BRAND_NAME } from '@/brand';
 
 const navLink =
-    'inline-flex min-h-9 items-center whitespace-nowrap rounded-row px-3 text-[15px] font-medium text-text hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:min-h-11';
+    'inline-flex min-h-9 items-center whitespace-nowrap rounded-row px-3 text-ui font-medium text-text hover:bg-hover active:bg-selected focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:min-h-11';
 
 /** The label of the sign-up button: self-host has no plans, so it never says "free". */
 export function signUpLabel(mode: Mode): string {
@@ -26,7 +26,7 @@ export function SiteNav({ mode }: { mode: Mode }) {
                 <Link
                     href="/"
                     aria-label={`${BRAND_NAME}, home`}
-                    className="rounded-row text-[22px] font-bold leading-7 -tracking-[0.03em] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-[700px]:flex-1"
+                    className="rounded-row text-wordmark focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-[700px]:flex-1"
                 >
                     {BRAND_NAME}
                 </Link>

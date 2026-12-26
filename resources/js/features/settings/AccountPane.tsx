@@ -44,38 +44,36 @@ export function AccountPane({ user }: { user: User }) {
 
     return (
         <div>
-            <form
-                onSubmit={(event) => void save(event)}
-                noValidate
-                className="mt-3 flex max-w-[420px] flex-col gap-4 border-t border-hairline pt-5"
-            >
-                <TextField
-                    label="Name"
-                    name="name"
-                    autoComplete="name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    error={errors.name}
-                />
-                <div className="flex flex-col gap-1.5">
-                    <span className="text-ui font-medium">Email</span>
-                    <p className="flex h-9 items-center text-ui text-secondary">{user.email}</p>
-                    <span className="text-small text-secondary">Your email cannot be changed here.</span>
-                </div>
-                <Select
-                    label="Time zone"
-                    name="timezone"
-                    options={zones}
-                    value={timezone}
-                    onChange={(event) => setTimezone(event.target.value)}
-                    error={errors.timezone}
-                />
-                <div>
-                    <Button type="submit" variant="primary" loading={saving} disabled={!changed}>
-                        Save changes
-                    </Button>
-                </div>
-            </form>
+            <div className="mt-3 border-t border-hairline pt-5">
+                <form onSubmit={(event) => void save(event)} noValidate className="flex max-w-[420px] flex-col gap-4">
+                    <TextField
+                        label="Name"
+                        name="name"
+                        autoComplete="name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        error={errors.name}
+                    />
+                    <div className="flex flex-col gap-1.5">
+                        <span className="text-ui font-medium">Email</span>
+                        <p className="flex h-9 items-center text-ui text-secondary">{user.email}</p>
+                        <span className="text-small text-secondary">Your email cannot be changed here.</span>
+                    </div>
+                    <Select
+                        label="Time zone"
+                        name="timezone"
+                        options={zones}
+                        value={timezone}
+                        onChange={(event) => setTimezone(event.target.value)}
+                        error={errors.timezone}
+                    />
+                    <div>
+                        <Button type="submit" variant="primary" loading={saving} disabled={!changed}>
+                            Save changes
+                        </Button>
+                    </div>
+                </form>
+            </div>
             <div className="mt-8 border-t border-hairline pt-5">
                 <Button onClick={() => router.post('/logout')}>Sign out</Button>
             </div>

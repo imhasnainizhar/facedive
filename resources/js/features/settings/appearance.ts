@@ -3,7 +3,6 @@ import type { Accent } from '@/types';
 type Change = {
     previous: Accent;
     next: Accent;
-    /** Shows an accent on the page. */
     apply: (accent: Accent) => void;
     /** Sends the choice to the server; false when it was not kept. */
     save: (accent: Accent) => Promise<boolean>;
@@ -30,3 +29,56 @@ export const ACCENT_NAMES: Record<Accent, string> = {
     purple: 'Purple',
     pink: 'Pink',
 };
+
+type Picker = {
+    initial: Accent;
+    apply: (accent: Accent) => void;
+    save: (accent: Accent) => Promise<boolean>;
+};
+
+/**
+ * Picks that come faster than the server answers. One save is in flight at a time, in the order picked; a pick that
+ * another one has replaced before its turn is never sent, and the outcome of any but the latest pick does not touch
+ * the page. What the page shows ends as the latest pick the server kept, or the last accent it did keep.
+ */
+export function accentPicker({ initial, apply, save }: Picker) {
+    let confirmed = initial;
+    let latest = initial;
+    let turn: Promise<unknown> = Promise.resolve();
+
+    async function settle(next: Accent): Promise<'saved' | 'reverted' | 'superseded'> {
+        if (next !== latest) return 'superseded';
+
+        const outcome = await changeAccent({
+            previous: confirmed,
+            next,
+            apply: (accent) => {
+                if (next === latest) apply(accent);
+            },
+            save,
+        });
+
+        if (outcome === 'saved') {
+            confirmed = next;
+            return 'saved';
+        }
+        if (next !== latest) return 'superseded';
+        latest = confirmed;
+        return 'reverted';
+    }
+
+    return {
+        /** The accent the server has. */
+        get confirmed(): Accent {
+            return confirmed;
+        },
+        pick(next: Accent): Promise<'saved' | 'reverted' | 'superseded'> {
+            if (next === latest) return Promise.resolve('superseded');
+            latest = next;
+            apply(next);
+            const result = turn.then(() => settle(next));
+            turn = result;
+            return result;
+        },
+    };
+}

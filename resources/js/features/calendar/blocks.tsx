@@ -1,0 +1,206 @@
+// How an item is drawn on the week: a block in the hours, a chip in the all-day row, or a row behind "+N".
+
+import type { CSSProperties, FocusEvent } from 'react';
+import { Icon, Menu, cx } from '@/components/ui';
+import type { MenuItem } from '@/components/ui';
+import { TaskCheckbox } from './Checkbox';
+import { clock, MINUTES_PER_DAY, shortDate } from './dates';
+import type { IsoDate } from './dates';
+import type { ItemRef } from './kinds';
+import { MIN_DRAWN_MINUTES } from './placement';
+import type { DayItem, Placed } from './placement';
+
+export const HOUR_PX = 56;
+const LINE_PX = 16;
+
+export type ItemActions = {
+    selected: ItemRef | null;
+    onOpen: (item: ItemRef) => void;
+    onToggle: (id: string) => void;
+};
+
+type ItemProps<T extends DayItem> = ItemActions & { item: T; date: IsoDate };
+
+// The ring is around the item, on the page: the accent on a tag's tint is under 3:1 (NF-CAL-07).
+const SURFACE =
+    'text-small hover:brightness-[1.14] rounded-row has-[>button:first-child:focus-visible]:outline-2 has-[>button:first-child:focus-visible]:outline-offset-1 has-[>button:first-child:focus-visible]:outline-accent-text';
+const OPEN_AREA = 'absolute inset-0 rounded-[inherit] outline-none';
+// A finger gets 44 pixels without the box moving: the negative margins give the extra back.
+const CHECKBOX =
+    'pointer-events-auto size-5 -mx-[3px] focus-visible:outline-text! focus-visible:outline-offset-[-1px]! pointer-coarse:-mx-[15px]';
+
+function describe(item: DayItem, date: IsoDate): string {
+    const whole = item.startMinute === 0 && item.endMinute === MINUTES_PER_DAY;
+    const when = whole ? 'all day' : `${clock(item.startMinute)} to ${clock(item.endMinute)}`;
+    return `${item.kindName}: ${item.title}${item.done ? ', done' : ''}, ${shortDate(date)}, ${when}`;
+}
+
+function isSelected(item: ItemRef, selected: ItemRef | null): boolean {
+    return selected !== null && selected.kind === item.kind && selected.id === item.id;
+}
+
+export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Placed & { besideMore: boolean }>) {
+    const height = (Math.max(item.endMinute - item.startMinute, MIN_DRAWN_MINUTES) / 60) * HOUR_PX - 2;
+    const padding = height < LINE_PX + 6 ? 0 : 3;
+    const lines = Math.max(1, Math.floor((height - 2 * padding) / LINE_PX));
+    const showTime = lines >= 3;
+    const room = item.besideMore ? '(100% - var(--more-width))' : '100%';
+    const style: CSSProperties & Record<`--${string}`, number> = {
+        top: (item.startMinute / 60) * HOUR_PX + 1,
+        height,
+        left: `calc(${room} * ${item.lane / item.lanes} + 2px)`,
+        width: `calc(${room} / ${item.lanes} - 4px)`,
+        paddingBlock: padding,
+        '--lines': showTime ? lines - 1 : lines,
+        '--narrow-lines': lines,
+    };
+
+    return (
+        <div
+            className={cx(
+                'absolute z-[1] overflow-hidden @container',
+                SURFACE,
+                item.look,
+                isSelected(item, selected) && 'ring-[1.5px] ring-white/40',
+            )}
+            style={style}
+        >
+            <button
+                type="button"
+                aria-label={describe(item, date)}
+                title={describe(item, date)}
+                onClick={() => onOpen(item)}
+                className={OPEN_AREA}
+            />
+            <div className="pointer-events-none flex items-start gap-1.5 px-1.5 @max-[96px]:px-1">
+                <span className="contents @max-[96px]:hidden">
+                    {item.icon === null ? (
+                        <TaskCheckbox
+                            done={item.done}
+                            title={item.title}
+                            onToggle={() => onToggle(item.id)}
+                            className={cx(CHECKBOX, '-my-0.5 pointer-coarse:-my-3.5')}
+                        />
+                    ) : (
+                        <Icon name={item.icon} size={13} className="mt-px shrink-0 text-text/80" />
+                    )}
+                </span>
+                <div className="min-w-0 flex-1">
+                    <div
+                        className={cx(
+                            'overflow-hidden font-medium wrap-anywhere [-webkit-box-orient:vertical] [-webkit-line-clamp:var(--lines)] [display:-webkit-box] @max-[120px]:[-webkit-line-clamp:var(--narrow-lines)]',
+                            item.done ? 'text-secondary line-through' : 'text-text',
+                        )}
+                    >
+                        {item.icon === null ? null : (
+                            <Icon name={item.icon} size={11} className="mr-1 hidden align-[-1px] @max-[96px]:inline" />
+                        )}
+                        {item.title}
+                    </div>
+                    {showTime ? (
+                        <div
+                            className={cx(
+                                'truncate tabular-nums @max-[120px]:hidden',
+                                item.done ? 'text-secondary' : 'text-text',
+                            )}
+                        >
+                            {clock(item.startMinute)}–{clock(item.endMinute)}
+                        </div>
+                    ) : null}
+                </div>
+            </div>
+        </div>
+    );
+}
+
+export function AllDayChip({ item, date, selected, onOpen, onToggle }: ItemProps<DayItem>) {
+    return (
+        <li
+            className={cx(
+                'relative flex h-6 items-center gap-1.5 px-1.5 pointer-coarse:h-11',
+                SURFACE,
+                item.look,
+                isSelected(item, selected) && 'ring-[1.5px] ring-white/40',
+            )}
+        >
+            <button
+                type="button"
+                aria-label={describe(item, date)}
+                title={describe(item, date)}
+                onClick={() => onOpen(item)}
+                className={OPEN_AREA}
+            />
+            {item.icon === null ? (
+                <TaskCheckbox
+                    done={item.done}
+                    title={item.title}
+                    onToggle={() => onToggle(item.id)}
+                    className={CHECKBOX}
+                />
+            ) : (
+                <Icon name={item.icon} size={13} className="shrink-0 text-text/80" />
+            )}
+            <span className={cx('truncate font-medium', item.done ? 'text-secondary line-through' : 'text-text')}>
+                {item.title}
+            </span>
+            {item.startMinute > 0 ? (
+                <span className="shrink-0 tabular-nums text-text">{clock(item.startMinute)}</span>
+            ) : null}
+        </li>
+    );
+}
+
+/** One row per item. Two that read the same get a number: the menu tells its rows apart by their words. */
+function menuRows(items: readonly DayItem[], onOpen: ItemActions['onOpen']): MenuItem[] {
+    const seen = new Map<string, number>();
+    return items.map((item) => {
+        const time = item.startMinute > 0 ? `${clock(item.startMinute)} ` : '';
+        const words = `${time}${item.title}${item.done ? ' (done)' : ''}`;
+        const count = (seen.get(words) ?? 0) + 1;
+        seen.set(words, count);
+        const icon = item.icon ?? (item.done ? 'check' : null);
+        return {
+            label: count === 1 ? words : `${words} (${count})`,
+            ...(icon === null ? {} : { icon }),
+            onSelect: () => onOpen(item),
+        };
+    });
+}
+
+function showWholeMenu(event: FocusEvent) {
+    event.target.closest('[role="menu"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+/** "+N": the items with no room of their own, one press away. */
+export function MoreItems({
+    items,
+    where,
+    align,
+    wide = false,
+    onOpen,
+}: {
+    items: readonly DayItem[];
+    /** The day, and the time if it has one, for screen readers. */
+    where: string;
+    align: 'start' | 'end';
+    wide?: boolean;
+    onOpen: ItemActions['onOpen'];
+}) {
+    return (
+        <div
+            onFocus={showWholeMenu}
+            className="*:block [&_[role=menu]]:max-h-72 [&_[role=menu]]:w-72 [&_[role=menu]]:overflow-y-auto [&_[role=menuitem]]:block [&_[role=menuitem]]:truncate [&_[role=menuitem]>svg]:mr-2 [&_[role=menuitem]>svg]:inline"
+        >
+            <Menu
+                label={`+${items.length} more, ${where}`}
+                align={align}
+                triggerClassName={cx(
+                    'h-6! w-full text-small! tabular-nums',
+                    wide ? 'px-1.5! text-secondary!' : 'justify-center px-0! bg-selected',
+                )}
+                trigger={wide ? `+${items.length} more` : `+${items.length}`}
+                items={menuRows(items, onOpen)}
+            />
+        </div>
+    );
+}

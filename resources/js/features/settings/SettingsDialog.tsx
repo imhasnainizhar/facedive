@@ -1,4 +1,4 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { CloseButton, Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import type { IconName } from '@/components/ui/Icon';
@@ -9,7 +9,6 @@ import { AppearancePane } from './AppearancePane';
 
 export type SettingsSection = 'appearance' | 'account';
 
-// The rest (connections, AI, plan) arrive with their milestones: no dead rows here.
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
@@ -20,15 +19,16 @@ export function sectionOf(url: string): SettingsSection {
     return url.split('?')[0]?.split('/').pop() === 'account' ? 'account' : 'appearance';
 }
 
-export function SettingsDialog() {
-    const page = usePage<SharedProps>();
-    const user = page.props.user;
-    const section = sectionOf(page.url);
+type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
+
+/** The settings over whatever page is behind it. Both panes stay mounted, so a save in flight and an edit survive a switch. */
+export function SettingsDialog({ section, onSection, onClose }: Props) {
+    const user = usePage<SharedProps>().props.user;
 
     if (user === null) return null;
 
     return (
-        <Dialog open onClose={() => router.visit('/calendar')} title="Settings" showTitle={false} size="lg">
+        <Dialog open onClose={onClose} title="Settings" showTitle={false} size="lg">
             <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
                 <nav
                     aria-label="Settings"
@@ -50,31 +50,36 @@ export function SettingsDialog() {
                         </span>
                     </div>
                     {SECTIONS.map((item) => (
-                        <Link
+                        <button
                             key={item.id}
-                            href={`/settings/${item.id}`}
-                            preserveState
+                            type="button"
+                            onClick={() => onSection(item.id)}
                             aria-current={item.id === section ? 'page' : undefined}
                             className={cx(
-                                'flex h-[30px] flex-none items-center gap-2 whitespace-nowrap rounded-row px-2 text-ui font-medium hover:bg-hover pointer-coarse:min-h-11',
+                                'flex h-[30px] flex-none items-center gap-2 whitespace-nowrap rounded-row px-2 text-left text-ui font-medium hover:bg-hover pointer-coarse:min-h-11',
                                 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
                                 item.id === section ? 'bg-selected text-text' : 'text-secondary',
                             )}
                         >
                             <Icon name={item.icon} />
                             {item.label}
-                        </Link>
+                        </button>
                     ))}
                 </nav>
                 <section
                     aria-labelledby="settings-heading"
                     className="relative min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-5 sm:px-10 sm:pt-7"
                 >
-                    <CloseButton onClose={() => router.visit('/calendar')} className="absolute right-3 top-3" />
+                    <CloseButton onClose={onClose} className="absolute right-3 top-3" />
                     <h2 id="settings-heading" className="text-heading">
                         {section === 'appearance' ? 'Appearance' : 'Account'}
                     </h2>
-                    {section === 'appearance' ? <AppearancePane /> : <AccountPane key={user.id} user={user} />}
+                    <div hidden={section !== 'appearance'}>
+                        <AppearancePane />
+                    </div>
+                    <div hidden={section !== 'account'}>
+                        <AccountPane key={user.id} user={user} />
+                    </div>
                 </section>
             </div>
         </Dialog>
