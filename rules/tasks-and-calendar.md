@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # Tasks and calendar
 
@@ -20,6 +20,7 @@ Rev: 1 | Updated: 2026-12-26
 - BH-TSK-15 The list groups unfinished tasks as Overdue, Today, This week, Later and No date. Empty groups are hidden, except Today. `ASSUMED 2026-12-26`
 - BH-TSK-16 Done tasks stay on the calendar, greyed and struck through, and sit under Done in the list. `ASSUMED 2026-12-26`
 - BH-TSK-17 Making the same change twice, such as a double click on Add, never makes two tasks.
+- BH-TSK-18 Done holds every finished task, latest first, 50 at a time with Show more. `ASSUMED 2026-12-26`
 - Repeating tasks. `DEFERRED 2026-12-26`
 
 ## Events
@@ -37,3 +38,5 @@ Rev: 1 | Updated: 2026-12-26
 - NF-CAL-06 With 200 items in a week, the week is ready to use within 1 second on a mid-range laptop. `ASSUMED 2026-12-26`
 - NF-CAL-07 Everything can be done with a keyboard alone, and meets WCAG 2.2 AA contrast.
 - BH-CAL-08 At 390 pixels wide nothing is cut off, and the page does not scroll sideways except inside the week grid.
+- BH-CAL-09 On a phone the calendar shows one day at a time, with the seven days of the week above it to tap and the month and week in words. Previous, next and Today still work. `ASSUMED 2026-12-26`
+- BH-CAL-10 On a phone the list still shows a task's time, length and tag. `ASSUMED 2026-12-26`

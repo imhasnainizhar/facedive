@@ -9,6 +9,11 @@ use crate::models::User;
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
+    /// Inertia keeps visited pages for Back. With the key dropped at sign-out, it cannot show a signed-out person's pages (BR-ACC-08).
+    fn configure(&self, config: inertia::Config) -> inertia::Config {
+        config.encrypt_history(true)
+    }
+
     /// The shared props of the contract: `mode`, `user` and `flash`, on every page.
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;

@@ -151,6 +151,7 @@ async fn the_week_is_the_persons_own_and_shows_exactly_what_the_contract_says(ap
         titles(&props["listTasks"]),
         [
             "Overdue",
+            "Done 8 days ago",
             "Done 3 days ago",
             "Monday",
             "Sunday, done",
@@ -160,7 +161,7 @@ async fn the_week_is_the_persons_own_and_shows_exactly_what_the_contract_says(ap
     );
     assert_eq!(
         props["tasks"][0],
-        json!({ "id": props["tasks"][0]["id"], "title": "Monday", "status": "todo", "dueOn": "2026-12-21", "startMinute": null, "durationMinutes": null, "tag": null })
+        json!({ "id": props["tasks"][0]["id"], "title": "Monday", "status": "todo", "dueOn": "2026-12-21", "startMinute": null, "durationMinutes": null, "tag": null, "doneAt": null })
     );
     assert_eq!(
         props["events"][1],

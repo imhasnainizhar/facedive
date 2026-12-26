@@ -1,3 +1,4 @@
+use laravel::db::Builder;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -33,16 +34,22 @@ pub struct Event {
 }
 
 impl Event {
-    /// Another person's event, a deleted one and a malformed id all answer the same 404 (BR-ACC-08).
     pub async fn find_live(user: &User, id: &str) -> laravel::Result<Event> {
-        Event::query()
-            .filter(Event::user_id.eq(user.id) & Event::id.eq(parse_id(id)?) & Event::deleted_at.is_null())
-            .first()
-            .await?
-            .or_abort(404)
+        Self::live(user, id)?.first().await?.or_abort(404)
     }
 
-    /// An event that is live, or deleted less than 30 days ago (BR-TSK-12).
+    /// Held against other edits until the transaction ends, so a change is checked against the latest row.
+    pub async fn lock_live(user: &User, id: &str) -> laravel::Result<Event> {
+        Self::live(user, id)?.lock_for_update().first().await?.or_abort(404)
+    }
+
+    /// Another person's event, a deleted one and a malformed id all answer the same 404 (BR-ACC-08).
+    fn live(user: &User, id: &str) -> laravel::Result<Builder<Event>> {
+        Ok(Event::query()
+            .filter(Event::user_id.eq(user.id) & Event::id.eq(parse_id(id)?) & Event::deleted_at.is_null()))
+    }
+
+    /// An event that is live or still within the trash window (BR-TSK-12).
     pub async fn find_restorable(user: &User, id: &str) -> laravel::Result<Event> {
         Event::query()
             .filter(Event::user_id.eq(user.id) & Event::id.eq(parse_id(id)?))

@@ -26,7 +26,7 @@ pub struct UpdateAppearance {
 #[laravel::input(fills = User)]
 #[validate(authenticated)]
 pub struct UpdateAccount {
-    #[validate(required, max_length(100))]
+    #[validate(required, max_length(100).message("Use at most :max characters."))]
     pub name: Sometimes<String>,
     #[validate(required)]
     pub timezone: Sometimes<String>,

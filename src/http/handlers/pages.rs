@@ -2,11 +2,10 @@ use laravel::auth::{Auth, Authenticated};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
-use laravel::time::{Dates, ToSpan};
 
 use crate::http::payloads::{EventPayload, TaskPayload};
 use crate::models::{Event, Task, TaskStatus, User};
-use crate::planner;
+use crate::planner::{self, DonePage};
 
 /// Signed out: the landing page. Signed in: the calendar (BH-ACC-12).
 pub async fn landing(auth: Auth<User>) -> laravel::Result<Response> {
@@ -17,7 +16,7 @@ pub async fn landing(auth: Auth<User>) -> laravel::Result<Response> {
     Ok(inertia::render("Landing", props! {}).into_response())
 }
 
-/// `week` is any date in the week to show; one that does not parse falls back to this week.
+/// `week` is any date in the week to show; one that does not parse or is outside the calendar falls back to this week.
 #[laravel::query]
 pub struct CalendarQuery {
     week: Option<Date>,
@@ -29,10 +28,10 @@ pub async fn calendar(
     Query(query): Query<CalendarQuery>,
 ) -> laravel::Result<Page> {
     let zone = planner::zone(&user);
-    let now = planner::local_now(&user);
-    let today = now.date();
+    let today = planner::local_now(&user).date();
 
-    let week = planner::Week::containing(query.week.unwrap_or(today))?;
+    let asked = query.week.filter(|week| planner::in_calendar(*week));
+    let week = planner::Week::containing(asked.unwrap_or(today))?;
     let (week_starts_at, week_ends_at) = week.instants(&zone)?;
 
     let tasks = Task::query()
@@ -51,10 +50,10 @@ pub async fn calendar(
         .get()
         .await?;
 
-    let recently_done = now.timestamp().minus(7.days());
+    let done = DonePage::load(&user, None).await?;
     let list_tasks = Task::query()
         .filter(Task::user_id.eq(user.id) & Task::deleted_at.is_null())
-        .filter(Task::status.eq(TaskStatus::Todo) | Task::done_at.ge(recently_done))
+        .filter(Task::status.eq(TaskStatus::Todo) | Task::id.is_in(done.tasks.iter().map(|task| task.id)))
         .order_by(Task::due_on)
         .order_by(Task::start_minute)
         .order_by(Task::created_at)
@@ -69,6 +68,7 @@ pub async fn calendar(
             tasks => tasks.iter().map(TaskPayload::from).collect::<Vec<_>>(),
             events => events.iter().map(EventPayload::from).collect::<Vec<_>>(),
             listTasks => list_tasks.iter().map(TaskPayload::from).collect::<Vec<_>>(),
+            moreDone => done.more.map(|more| more.to_string()),
             limit => planner::limit_for(&user).await?,
         },
     ))

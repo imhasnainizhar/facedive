@@ -1,7 +1,8 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia, model};
 
-use crate::http::middleware::HandleInertiaRequests;
+use crate::config::facedive::{BRAND, Facedive};
+use crate::http::middleware::{HandleInertiaRequests, keep_out_of_browser_cache};
 use crate::models::User;
 use crate::routes;
 
@@ -21,8 +22,13 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
-        .with_middleware(|middleware, _| {
+        .with_views(|views, _| {
+            views.share("brand", BRAND);
+        })
+        .with_middleware(|middleware, config| {
+            config.section::<Facedive>().trusted_proxies.trust_in(middleware);
             middleware.web(|web| {
+                web.append(keep_out_of_browser_cache);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })

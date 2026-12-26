@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # Data model
 
@@ -32,5 +32,6 @@ erDiagram
 | a person's unfinished tasks for the list | tasks (user_id, status, due_on) where deleted_at is null |
 | a person's events overlapping a week | events (user_id, starts_at) where deleted_at is null |
 | this month's count | task_creations (user_id, created_on_local_month) |
+| done tasks, latest first | tasks (user_id, done_at desc, id desc) where deleted_at is null and status = done |
 
 Enforced outside the database, by code and a test: ACC-07, ACC-08, TSK-08, TSK-10, TSK-11.
