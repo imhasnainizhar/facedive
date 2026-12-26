@@ -1,5 +1,5 @@
-import { PlaceholderPage } from '@/components/shell/PlaceholderPage';
+import { LoginForm } from '@/features/auth/forms';
 
 export default function Login() {
-    return <PlaceholderPage name="Login" />;
+    return <LoginForm />;
 }

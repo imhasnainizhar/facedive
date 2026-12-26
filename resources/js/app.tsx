@@ -1,5 +1,6 @@
 import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
+import { ToastProvider } from '@/components/ui/Toast';
 import { accentOfProps, applyAccent } from '@/features/settings/accent';
 
 void createInertiaApp({
@@ -7,6 +8,7 @@ void createInertiaApp({
     progress: {
         color: '#398FE5',
     },
+    withApp: (app) => <ToastProvider>{app}</ToastProvider>,
 });
 
 // The server sets data-accent on the first load; this keeps it right as people navigate and change it.

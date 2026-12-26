@@ -20,3 +20,17 @@ body {
     line-height: 24px;
     -webkit-font-smoothing: antialiased;
 }
+
+/* A task that has just landed on the demo week: a brief outline that fades. */
+@keyframes land {
+    from {
+        outline: 2px solid var(--text);
+        outline-offset: 1px;
+        opacity: 0.2;
+    }
+    to {
+        outline: 2px solid transparent;
+        outline-offset: 1px;
+        opacity: 1;
+    }
+}

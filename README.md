@@ -29,6 +29,17 @@ scripts/dev.sh self-host      # same, in self-host mode
 
 Without Vite running, `npm run build` then `cargo run` serves the built assets.
 
+### Queue worker and scheduler
+
+Password-reset mail is queued, and the daily clean-up that removes tasks and events deleted more than 30 days ago is scheduled. Neither happens unless a queue worker and the scheduler are running:
+
+```sh
+laravel queue:work       # sends queued mail; `cargo run -- queue:work` without the laravel CLI
+laravel schedule:work    # runs due scheduled tasks every minute, for development
+```
+
+`scripts/dev.sh` starts both. In production, keep `queue:work` running and call `schedule:run` from cron every minute (`* * * * * cd /path/to/facedive && ./facedive schedule:run >> /dev/null 2>&1`).
+
 ## Check it
 
 ```sh

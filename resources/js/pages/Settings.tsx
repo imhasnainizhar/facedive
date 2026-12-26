@@ -1,5 +1,13 @@
-import { PlaceholderPage } from '@/components/shell/PlaceholderPage';
+import { AppShell } from '@/components/shell/AppShell';
+import { SettingsDialog } from '@/features/settings/SettingsDialog';
 
 export default function Settings() {
-    return <PlaceholderPage name="Settings" />;
+    return (
+        <>
+            <AppShell current="settings" title="Settings" icon="settings">
+                <div />
+            </AppShell>
+            <SettingsDialog />
+        </>
+    );
 }

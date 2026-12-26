@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Everything that must pass before a change is done: format, lint, types, build, tests. Stops at the first failure.
-# Needs the local database from scripts/dev-setup.sh. There are no frontend tests yet; only Rust has tests.
+# Needs the local database from scripts/dev-setup.sh. Frontend tests are Vitest unit tests next to the code; Rust tests are in tests/.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -51,10 +51,11 @@ step "rust format" cargo fmt --check
 step "rust lint (clippy)" cargo clippy --all-targets --all-features -- -D warnings
 step "typescript types" npm run --silent types:check
 step "frontend lint and format" npm run --silent check
+step "frontend unit tests" npm run --silent test:unit
 step "frontend build" npm run --silent build
 step "rust tests" cargo test
 
 echo
 echo "ALL PASSED (${#passed[@]} steps):"
 printf '  - %s\n' "${passed[@]}"
-echo "Not covered: there are no frontend tests yet."
+echo "Not covered: pages are not driven in a browser here."

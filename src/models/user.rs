@@ -1,9 +1,11 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
+use laravel::mail::Address;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::config::facedive::Facedive;
@@ -55,6 +57,17 @@ impl User {
 
     pub async fn find_by_email(email: &str) -> laravel::Result<Option<User>> {
         User::query().filter(User::email.eq(email.to_lowercase())).first().await
+    }
+
+    /// The IANA time zone called `name`, spelled as the database spells it, or `None` when there is no such zone.
+    pub fn known_timezone(name: &str) -> Option<String> {
+        TimeZone::get(name).ok()?.iana_name().map(str::to_owned)
+    }
+}
+
+impl From<&User> for Address {
+    fn from(user: &User) -> Self {
+        Address::new(&user.email).with_name(&user.name)
     }
 }
 

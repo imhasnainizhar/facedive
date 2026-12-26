@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the app for development: Rust server (rebuilds on change), queue worker and Vite.
+# Runs the app for development: Rust server (rebuilds on change), queue worker, scheduler and Vite.
 #
 #   scripts/dev.sh                 mode from .env (FACEDIVE_MODE)
 #   scripts/dev.sh platform        billing and limits on
@@ -20,4 +20,11 @@ if [ ! -f .env ] || ! "$PG_BIN/pg_isready" -q -h 127.0.0.1 -p "$PG_PORT"; then
     scripts/dev-setup.sh
 fi
 
-exec npm run dev
+# package.json's `dev` already runs the server, the queue worker and Vite; the scheduler runs beside it.
+npm exec -- nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock \
+    --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM \
+    --exec "cargo run --quiet -- schedule:work" &
+scheduler=$!
+trap 'kill "$scheduler" 2>/dev/null || true' EXIT
+
+npm run dev

@@ -1,5 +1,5 @@
-import { PlaceholderPage } from '@/components/shell/PlaceholderPage';
+import { ForgotForm } from '@/features/auth/forms';
 
 export default function Forgot() {
-    return <PlaceholderPage name="Forgot" />;
+    return <ForgotForm />;
 }

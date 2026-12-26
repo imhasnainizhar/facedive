@@ -1,5 +1,5 @@
-import { PlaceholderPage } from '@/components/shell/PlaceholderPage';
+import { ResetForm } from '@/features/auth/forms';
 
 export default function Reset() {
-    return <PlaceholderPage name="Reset" />;
+    return <ResetForm />;
 }
