@@ -219,6 +219,8 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
 
     function onKeyDown(event: KeyboardEvent) {
         if (event.key === 'Escape' && !event.defaultPrevented) {
+            // The item panel closes on any Escape nobody has taken; this one is taken.
+            event.preventDefault();
             event.stopPropagation();
             agent.close();
         }
@@ -233,7 +235,8 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
             onKeyDown={onKeyDown}
             style={{ '--kb': `${inset}px` } as React.CSSProperties}
             className={cx(
-                'absolute bottom-20 right-6 z-20 flex w-[380px] max-w-[calc(100%-2rem)] flex-col rounded-panel bg-popover text-text shadow-float outline-none',
+                // Beside the item panel where there is room; elsewhere over it while the person is in this one.
+                'absolute bottom-20 right-6 z-20 focus-within:z-40 min-[1100px]:in-data-[item-panel]:right-[444px] flex w-[380px] max-w-[calc(100%-2rem)] flex-col rounded-panel bg-popover text-text shadow-float outline-none',
                 'max-h-[min(600px,calc(100%-6rem))]',
                 'max-md:inset-x-0 max-md:bottom-[var(--kb)] max-md:top-[var(--topbar-height)] max-md:w-auto max-md:max-w-none max-md:max-h-none max-md:rounded-none',
             )}

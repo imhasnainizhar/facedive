@@ -96,6 +96,13 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
             open.current = false;
         };
     }, []);
+    // The agent's button and panel read this to stand beside this panel instead of under it.
+    useEffect(() => {
+        document.documentElement.dataset.itemPanel = 'open';
+        return () => {
+            delete document.documentElement.dataset.itemPanel;
+        };
+    }, []);
 
     function change(patch: Partial<FormValues>) {
         setEdits((now) => ({ ...now, ...patch }));
