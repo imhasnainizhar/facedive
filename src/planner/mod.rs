@@ -1,19 +1,32 @@
-//! The person's own calendar: their zone, their month, their week, and the 30-day trash.
+//! The person's own calendar: their zone, their month, their week, and the trash.
 
+mod done;
 mod trash;
 
 use laravel::str::Uuid;
-use laravel::time::civil::Date;
+use laravel::time::civil::{Date, date};
 use laravel::time::tz::TimeZone;
 use laravel::time::{Dates, Timestamp, ToSpan, ZonedDateTime};
 
 use crate::http::payloads::LimitPayload;
 use crate::models::{TaskCreation, User};
 
+pub use done::{DoneCursor, DonePage};
 pub use trash::{purge_trash, trash_cutoff};
 
 /// New tasks a Basic person may create in one calendar month (BR-TSK-08).
 pub const MONTHLY_LIMIT: u32 = 50;
+
+/// The first and last day the calendar covers. Browsers read years below 100 as 19xx, and dates end at 9999.
+const FIRST_DAY: Date = date(1900, 1, 1);
+const LAST_DAY: Date = date(2199, 12, 31);
+
+/// What people read when a date is refused for lying outside the calendar.
+pub const OUTSIDE_CALENDAR: &str = "Choose a date from 1900 to 2199.";
+
+pub fn in_calendar(day: Date) -> bool {
+    (FIRST_DAY..=LAST_DAY).contains(&day)
+}
 
 /// A malformed id is the same 404 as an unknown one (BR-ACC-08).
 pub fn parse_id(id: &str) -> laravel::Result<Uuid> {
@@ -33,10 +46,10 @@ pub fn local_month(user: &User) -> String {
     local_now(user).format("%Y-%m")
 }
 
-pub async fn used_this_month(user: &User) -> laravel::Result<u32> {
+pub async fn used_in_month(user: &User, month: &str) -> laravel::Result<u32> {
     let used = TaskCreation::query()
         .filter(TaskCreation::user_id.eq(user.id))
-        .filter(TaskCreation::created_on_local_month.eq(local_month(user)))
+        .filter(TaskCreation::created_on_local_month.eq(month))
         .count()
         .await?;
 
@@ -50,7 +63,7 @@ pub async fn limit_for(user: &User) -> laravel::Result<Option<LimitPayload>> {
     }
 
     Ok(Some(LimitPayload {
-        used: used_this_month(user).await?,
+        used: used_in_month(user, &local_month(user)).await?,
         max: MONTHLY_LIMIT,
     }))
 }

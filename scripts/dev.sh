@@ -4,6 +4,7 @@
 #   scripts/dev.sh                 mode from .env (FACEDIVE_MODE)
 #   scripts/dev.sh platform        billing and limits on
 #   scripts/dev.sh self-host       bring your own keys, no billing
+#   PORT=8100 scripts/dev.sh       another port than 8000 for the app
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -13,6 +14,10 @@ PG_PORT="${FACEDIVE_PG_PORT:-5432}"
 
 if [ -n "${1:-}" ]; then
     export FACEDIVE_MODE="$1"
+fi
+
+if [ -n "${PORT:-}" ]; then
+    export SERVER_PORT="$PORT" APP_URL="http://localhost:$PORT"
 fi
 
 if [ ! -f .env ] || ! "$PG_BIN/pg_isready" -q -h 127.0.0.1 -p "$PG_PORT"; then

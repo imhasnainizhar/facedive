@@ -1,4 +1,4 @@
-//! Deleted tasks and events stay restorable for 30 days, then go for good (BR-TSK-12).
+//! Deleted tasks and events stay restorable for a while, then go for good (BR-TSK-12).
 
 use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
@@ -6,8 +6,11 @@ use laravel::time::{Timestamp, ToSpan};
 
 use crate::models::{Event, Task};
 
+/// How long something deleted can still be restored.
+const TRASH_DAYS: i64 = 30;
+
 pub fn trash_cutoff() -> Timestamp {
-    laravel::now().minus(30.days()).timestamp()
+    laravel::now().minus(TRASH_DAYS.days()).timestamp()
 }
 
 #[schedule::tasks]

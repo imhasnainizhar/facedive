@@ -8,7 +8,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::http::payloads::{TaskCreatedPayload, TaskEnvelope, TaskLimitPayload, TaskPayload};
 use crate::models::{Tag, Task, TaskCreation, TaskStatus, User};
-use crate::planner::{self, MONTHLY_LIMIT};
+use crate::planner::{self, MONTHLY_LIMIT, OUTSIDE_CALENDAR};
 
 const DEFAULT_LENGTH: i16 = 60;
 const MINUTES_PER_DAY: i16 = 1440;
@@ -86,49 +86,54 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<EditTask>,
 ) -> laravel::Result<Response> {
-    let mut task = Task::find_live(&user, &id).await?;
+    let task = db::transaction(async |_| {
+        let mut task = Task::lock_live(&user, &id).await?;
 
-    let due_on = match input.due_on {
-        Sometimes::Present(due_on) => due_on,
-        Sometimes::Missing => task.due_on,
-    };
-    let start_minute = match input.start_minute {
-        Sometimes::Present(start_minute) => start_minute,
-        Sometimes::Missing if input.due_on.is_null() => None,
-        Sometimes::Missing => task.start_minute,
-    };
-    let duration_minutes = match input.duration_minutes {
-        Sometimes::Present(duration_minutes) => duration_minutes,
-        Sometimes::Missing if start_minute.is_none() => None,
-        Sometimes::Missing => task.duration_minutes,
-    };
-    let slot = Slot {
-        due_on,
-        start_minute,
-        duration_minutes,
-    }
-    .checked()?;
+        let due_on = match input.due_on {
+            Sometimes::Present(due_on) => due_on,
+            Sometimes::Missing => task.due_on,
+        };
+        let start_minute = match input.start_minute {
+            Sometimes::Present(start_minute) => start_minute,
+            Sometimes::Missing if input.due_on.is_null() => None,
+            Sometimes::Missing => task.start_minute,
+        };
+        let duration_minutes = match input.duration_minutes {
+            Sometimes::Present(duration_minutes) => duration_minutes,
+            Sometimes::Missing if start_minute.is_none() => None,
+            Sometimes::Missing => task.duration_minutes,
+        };
+        let slot = Slot {
+            due_on,
+            start_minute,
+            duration_minutes,
+        }
+        .checked()?;
 
-    let status = input.status.present().copied().unwrap_or(task.status);
-    let done_at = match (task.status, status) {
-        (TaskStatus::Todo, TaskStatus::Done) => Some(laravel::now().timestamp()),
-        (TaskStatus::Done, TaskStatus::Todo) => None,
-        _ => task.done_at,
-    };
-    let title = input.title.present().cloned().unwrap_or_else(|| task.title.clone());
-    let tag = match input.tag {
-        Sometimes::Present(tag) => tag,
-        Sometimes::Missing => task.tag,
-    };
+        let status = input.status.present().copied().unwrap_or(task.status);
+        let done_at = match (task.status, status) {
+            (TaskStatus::Todo, TaskStatus::Done) => Some(laravel::now().timestamp()),
+            (TaskStatus::Done, TaskStatus::Todo) => None,
+            _ => task.done_at,
+        };
+        let title = input.title.present().cloned().unwrap_or_else(|| task.title.clone());
+        let tag = match input.tag {
+            Sometimes::Present(tag) => tag,
+            Sometimes::Missing => task.tag,
+        };
 
-    update!(task {
-        title,
-        status,
-        done_at,
-        due_on: slot.due_on,
-        start_minute: slot.start_minute,
-        duration_minutes: slot.duration_minutes,
-        tag,
+        update!(task {
+            title,
+            status,
+            done_at,
+            due_on: slot.due_on,
+            start_minute: slot.start_minute,
+            duration_minutes: slot.duration_minutes,
+            tag,
+        })
+        .await?;
+
+        Ok(task)
     })
     .await?;
 
@@ -181,6 +186,9 @@ impl Slot {
     fn checked(self) -> laravel::Result<Slot> {
         let mut errors = InvalidInput::new();
 
+        if self.due_on.is_some_and(|due_on| !planner::in_calendar(due_on)) {
+            errors.add("dueOn", OUTSIDE_CALENDAR);
+        }
         if self.start_minute.is_some() && self.due_on.is_none() {
             errors.add("startMinute", "A start time needs a date.");
         }
@@ -209,10 +217,8 @@ impl Slot {
     }
 }
 
-/// One transaction holding a lock on the person, so two requests at 49 cannot both pass (BR-TSK-08).
+/// One transaction holding a lock on the person, so two requests cannot both take the last place (BR-TSK-08).
 async fn create_once(user: &User, input: &NewTask, slot: Slot) -> laravel::Result<Creation> {
-    let month = planner::local_month(user);
-
     db::transaction(async |_| {
         User::query()
             .filter(User::id.eq(user.id))
@@ -224,7 +230,8 @@ async fn create_once(user: &User, input: &NewTask, slot: Slot) -> laravel::Resul
             return Ok(repeated);
         }
 
-        if user.limits_on() && planner::used_this_month(user).await? >= MONTHLY_LIMIT {
+        let month = planner::local_month(user);
+        if user.limits_on() && planner::used_in_month(user, &month).await? >= MONTHLY_LIMIT {
             return Ok(Creation::AtLimit);
         }
 
@@ -261,8 +268,12 @@ async fn repeat_of(user: &User, key: Uuid) -> laravel::Result<Option<Creation>> 
         return Ok(None);
     };
 
-    // The key stays used after the task is purged (BR-TSK-09), so it must not create another.
-    let task = Task::find(prior.task_id).await?.or_abort(404)?;
+    // The key stays used after the task is deleted or purged (BR-TSK-09), so it must not create another.
+    let task = Task::query()
+        .filter(Task::id.eq(prior.task_id) & Task::deleted_at.is_null())
+        .first()
+        .await?
+        .or_abort(404)?;
 
     Ok(Some(Creation::Repeated(task)))
 }

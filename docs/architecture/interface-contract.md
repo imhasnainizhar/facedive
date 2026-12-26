@@ -1,4 +1,4 @@
-Rev: 6 | Updated: 2026-12-26
+Rev: 7 | Updated: 2026-12-26
 
 # Interface contract, milestone 1
 
@@ -55,9 +55,9 @@ Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js
 - **Clearing a length while a start time stays sets it back to 60 minutes**, as TSK-04 says; it is not an error.
 - **A repeated create key whose task has been removed for good answers 404.** The key stays used. Events have no such record: after the 30 days their key is free again, which harms nobody because no limit counts events.
 - **`listTasks` is every unfinished task plus the 50 done last.** `moreDone` is an opaque cursor for the next 50, newest first, null when there are none (BH-TSK-18).
-- **A repeated create key answers with the stored task even when the content differs.** The page compares it with what it sent and saves the difference with a PATCH. A stored task that is deleted answers 404.
-- **Dates outside 1900-01-01 to 2199-12-31 are refused** in bodies (422); in `?week=` they fall back to this week.
-- **Inertia history is encrypted and cleared on sign-out**, so Back never shows a signed-out person's pages. Browsers only offer that encryption on HTTPS and localhost; the README says so for self-host.
+- **A repeated create key answers with the stored task even when the content differs.** The page compares it with what it sent and saves the difference with a PATCH. A stored task or event that is deleted answers 404.
+- **Dates outside 1900-01-01 to 2199-12-31 are refused** in bodies (422), for tasks and, by the person's local date, for events; in `?week=` they fall back to this week.
+- **Inertia history is encrypted and cleared on sign-out, and signed-in pages are sent `no-store`**, because the first page's data also sits in the page source. So Back never shows a signed-out person's pages. Browsers only offer that encryption on HTTPS and localhost; the README says so for self-host.
 - **/reset-password works while signed in**, so a link opened on a signed-in device still does its job.
 - **A change sends only the fields the person changed**, so an open panel never undoes a change made elsewhere.
 - **Restoring something that is not deleted answers 200 with it**, so a double click on Undo is harmless.

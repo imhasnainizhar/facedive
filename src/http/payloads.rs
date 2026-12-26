@@ -19,6 +19,7 @@ pub struct TaskPayload {
     pub start_minute: Option<i16>,
     pub duration_minutes: Option<i16>,
     pub tag: Option<Tag>,
+    pub done_at: Option<Timestamp>,
 }
 
 impl From<&Task> for TaskPayload {
@@ -31,6 +32,7 @@ impl From<&Task> for TaskPayload {
             start_minute: task.start_minute,
             duration_minutes: task.duration_minutes,
             tag: task.tag,
+            done_at: task.done_at,
         }
     }
 }
@@ -73,6 +75,14 @@ pub struct TaskCreatedPayload {
 #[derive(Debug, Serialize)]
 pub struct TaskEnvelope {
     pub task: TaskPayload,
+}
+
+/// One page of finished tasks; `more_done` asks for the next one and is `null` on the last.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoneTasksPayload {
+    pub tasks: Vec<TaskPayload>,
+    pub more_done: Option<String>,
 }
 
 #[derive(Debug, Serialize)]

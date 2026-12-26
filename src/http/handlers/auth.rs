@@ -5,10 +5,10 @@ use laravel::inertia::{self, Page, props};
 use laravel::mail::{self, Mailable};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::{ValidRequest, invalid};
+use laravel::validation::{Rule, ValidRequest, invalid};
 use laravel::{cache, db, task};
 
-use crate::config::facedive::{Facedive, Mode};
+use crate::config::facedive::{BRAND, Facedive, Mode};
 use crate::http::handlers::pages;
 use crate::models::User;
 
@@ -17,18 +17,23 @@ const SIGN_INS_A_MINUTE: i64 = 5;
 /// Where the framework's `Authenticate` keeps the page a guest first asked for.
 const INTENDED: &str = "url.intended";
 
-/// Any constant works, as long as nothing else locks it.
+/// Unique among the advisory locks taken in this database.
 const FIRST_OWNER_LOCK: i64 = 0x0FAC_ED1E;
 
-// Emails stop at 190 characters because the sign-in counter's cache key, a 255-character column, contains one.
+/// The sign-in counter's cache key, a 255-character column, contains an email.
+const EMAIL_MAX: usize = 190;
 
 #[laravel::input]
 #[validate(anyone)]
 pub struct Login {
     #[transform(lowercase)]
-    #[validate(required, max_length(190), email)]
+    #[validate(
+        required.message("Enter your email."),
+        Rule::max_length(EMAIL_MAX).message("Use at most :max characters."),
+        email.message("Enter a valid email address."),
+    )]
     pub email: String,
-    #[validate(required)]
+    #[validate(required.message("Enter your password."))]
     pub password: Password,
     #[serde(default)]
     pub remember: bool,
@@ -37,12 +42,19 @@ pub struct Login {
 #[laravel::input]
 #[validate(anyone)]
 pub struct Register {
-    #[validate(required, max_length(100))]
+    #[validate(required.message("Enter your name."), max_length(100).message("Use at most :max characters."))]
     pub name: String,
     #[transform(lowercase)]
-    #[validate(required, max_length(190), email)]
+    #[validate(
+        required.message("Enter your email."),
+        Rule::max_length(EMAIL_MAX).message("Use at most :max characters."),
+        email.message("Enter a valid email address."),
+    )]
     pub email: String,
-    #[validate(required, password(min = 10))]
+    #[validate(
+        required.message("Enter your password."),
+        password(min = 10).message("Use at least 10 characters."),
+    )]
     pub password: Password,
     pub timezone: Option<String>,
 }
@@ -51,7 +63,7 @@ pub struct Register {
 #[validate(anyone)]
 pub struct ForgotPassword {
     #[transform(lowercase)]
-    #[validate(required, email)]
+    #[validate(required.message("Enter your email."), email.message("Enter a valid email address."))]
     pub email: String,
 }
 
@@ -61,16 +73,25 @@ pub struct ResetPassword {
     #[validate(required)]
     pub token: String,
     #[transform(lowercase)]
-    #[validate(required, email)]
+    #[validate(required.message("Enter your email."), email.message("Enter a valid email address."))]
     pub email: String,
-    #[validate(required, password(min = 10))]
+    #[validate(
+        required.message("Enter your password."),
+        password(min = 10).message("Use at least 10 characters."),
+    )]
     pub password: Password,
 }
 
 #[derive(Mailable)]
-#[mail(subject = "Reset your Facedive password", text = "mail.reset-link")]
+#[mail(subject = Self::subject, text = "mail.reset-link")]
 pub struct ResetLink {
     pub url: String,
+}
+
+impl ResetLink {
+    fn subject(&self) -> String {
+        format!("Reset your {BRAND} password")
+    }
 }
 
 #[laravel::auth::page(login)]
@@ -159,6 +180,7 @@ pub async fn register(
 
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     auth.logout().await?;
+    inertia::clear_history()?;
 
     Ok(Redirect::to("/"))
 }
@@ -186,10 +208,18 @@ pub async fn forgot_password(
 }
 
 pub async fn reset_password(
+    auth: Auth<User>,
     passwords: Passwords<User>,
     Valid(form): Valid<ResetPassword>,
 ) -> laravel::Result<Redirect> {
-    passwords.reset(&form.email, &form.token, &form.password).await?;
+    let signed_in = auth.user().await?;
+    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+
+    // The reset ends this session too. Ending it here leaves one that can carry the message to the next page.
+    if signed_in.is_some_and(|signed_in| signed_in.id == user.id) {
+        auth.logout().await?;
+        inertia::clear_history()?;
+    }
 
     Ok(redirect!(show_login).with("status", "Your password has been changed. Sign in with the new one."))
 }
@@ -200,7 +230,6 @@ async fn signup_open(facedive: &Facedive) -> laravel::Result<bool> {
     Ok(facedive.mode == Mode::Platform || facedive.open_signup || !User::query().exists().await?)
 }
 
-/// Keep `Redirect::intended` on this site.
 fn forget_foreign_intended(request: &Request) -> laravel::Result<()> {
     let session = request.session()?;
     let foreign = session.get::<String>(INTENDED).is_some_and(|url| {

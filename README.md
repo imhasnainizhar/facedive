@@ -1,8 +1,16 @@
 # Facedive
 
-A calendar and to-do app with an AI agent that works for you. Built on [Laravel for Rust](https://laravel.com/rust) 0.5.0 (beta, pinned exactly), Inertia, React, TypeScript, Tailwind and PostgreSQL. Dark only.
+A calendar and to-do app, with an AI agent to come. Built on [Laravel for Rust](https://laravel.com/rust) 0.5.0 (beta, pinned exactly), Inertia, React, TypeScript, Tailwind and PostgreSQL. Dark only.
 
-This is the milestone 1 skeleton: typed configuration, the database, every route of the interface contract (unbuilt ones answer 501) and a placeholder for every page. Only the landing and sign-in pages are real routes so far.
+What works now (milestone 1):
+
+- Accounts: sign-up, sign-in, password reset by email, name and time zone.
+- Tasks with a date, time, length and tag; done and undone; delete with Undo.
+- A week calendar and a list that show the same tasks, and events of your own.
+- Six accent colours, and a landing page for people who are not signed in.
+- Both modes below. In platform mode, Basic is limited to 50 new tasks a month.
+
+Not built yet: the AI agent, memory, connections to Claude, ChatGPT, Google and Slack, and paying for Pro (`rules/later-milestones.md`).
 
 ## Two modes
 
@@ -23,9 +31,14 @@ scripts/dev-setup.sh          # local PostgreSQL, dev and test databases, migrat
 scripts/dev.sh                # server, queue worker and Vite; http://localhost:8000
 scripts/dev.sh platform       # same, in platform mode
 scripts/dev.sh self-host      # same, in self-host mode
+PORT=8100 scripts/dev.sh      # same, on another port
 ```
 
+Development uses two ports: 8000 for the app, which is the one to open, and 5173 for Vite, which serves the scripts and styles. Vite takes the next free port by itself; the app stops if its port is taken.
+
 `dev-setup.sh` keeps the PostgreSQL data outside the repository (`~/.local/share/facedive/pg`, or `/var/lib/facedive/pg` when run as root) and writes `.env` from `.env.example`. Settings are in `.env.example`; `.env` is never committed.
+
+A variable exported in your shell wins over `.env`. If `DATABASE_URL` is exported there, for another project for example, the scripts use that database instead: `unset DATABASE_URL` first.
 
 Without Vite running, `npm run build` then `cargo run` serves the built assets.
 
@@ -39,6 +52,11 @@ laravel schedule:work    # runs due scheduled tasks every minute, for developmen
 ```
 
 `scripts/dev.sh` starts both. In production, keep `queue:work` running and call `schedule:run` from cron every minute (`* * * * * cd /path/to/facedive && ./facedive schedule:run >> /dev/null 2>&1`).
+
+## Host it yourself
+
+- **Use HTTPS on any computer that people share.** The browser keeps the pages you visited for its Back button. Facedive encrypts them and throws the key away when you sign out, but browsers only offer that encryption over HTTPS and on `localhost`. Over plain HTTP, the next person can press Back and see your calendar after you have signed out.
+- **Behind a reverse proxy, set `FACEDIVE_TRUSTED_PROXIES`** to its address or network, comma-separated for several: `FACEDIVE_TRUSTED_PROXIES=10.0.0.0/8`. Without it every visitor seems to come from the proxy: they share one sign-in limit, so a stranger's wrong passwords can lock you out, and links in mail start with `http://`. List only proxies you run, because their word on who is visiting is believed.
 
 ## Check it
 
@@ -55,7 +73,7 @@ Tests use the `facedive_test` database and give every test its own copy, so they
 |---|---|
 | `docs/` | the contract (`architecture/`), data model, design system and the user's rules (`ledger.md`) |
 | `rules/` | what must be true for people |
-| `src/config/facedive.rs` | `FACEDIVE_MODE`, `FACEDIVE_OPEN_SIGNUP` and `Facedive::limits_on` |
+| `src/config/facedive.rs` | the `FACEDIVE_*` settings and `Facedive::limits_on` |
 | `src/http/handlers/` | one file per area: auth, pages, tasks, events, settings |
 | `src/models/`, `database/migrations/` | models and the schema, with every constraint in the database |
 | `resources/js/` | `types.ts`, `pages/`, `components/ui`, `components/shell`, `features/*` |
