@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 2 | Updated: 2026-12-26
 
 # Agent runs on the calendar
 
@@ -30,7 +30,7 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 - BH-RUN-22 Runs look different from tasks and events, and coming runs of a repeating run are shown on every day of the weeks ahead.
 
 ## What powers a run
-- BR-RUN-07 A person chooses what powers a run: an API key (the platform's, paid from allowance and credits, or their own in self-host), their ChatGPT plan, or a runner they set up once in their own Claude or ChatGPT app. Each choice is offered only where its provider allows it. (U-30, U-31)
+- BR-RUN-07 A person chooses what powers a run: an API key (the platform's, paid from allowance and credits, or their own in self-host), their ChatGPT plan, or a runner they set up once in their own Claude or ChatGPT app. Each choice is offered only where its provider allows it. (U-30, U-31) The ChatGPT plan is `DEFERRED 2026-12-27` until the code is public and OpenAI's terms allow it; a ChatGPT runner until the connector exists.
 - BR-RUN-23 Facedive never uses a person's Claude plan by itself. A Claude plan is used only by a routine the person made in their own Claude app.
 - BR-RUN-24 A routine's token is kept like an AI key: never shown again in full, unreadable from a copy of the database alone, never in logs, removable at any time.
 - BH-RUN-25 Work started in the person's own app shows as handed over, with a link. Facedive does not claim that it finished, because it cannot see that.
@@ -38,6 +38,7 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 - BR-RUN-27 Before the first run is planned, the person is told that runs work on their own, use their provider account and can cost money.
 
 ## Limits
+- BR-RUN-30 A run through an API key has a spending limit, 2 US dollars unless the person sets another between 10 cents and 50 dollars. At the limit it stops and says so. The provider may pass it slightly. `ASSUMED 2026-12-27`
 - BR-RUN-06 A run follows the agent's limits: it asks before deleting, inviting or posting to Slack.
 - BR-RUN-28 Until the connector exists, a run cannot see or change the person's tasks and events. It knows only its own instructions, the date and the time zone. `ASSUMED 2026-12-26`
 - BR-RUN-29 On the platform, runs are not shown until plans and the monthly AI allowance exist. `DEFERRED 2026-12-26` to the billing milestone, as BR-AGT-34.
