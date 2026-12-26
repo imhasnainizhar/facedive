@@ -10,7 +10,7 @@ import type { Change } from '@/types';
 
 type Props = {
     change: Change;
-    /** Why Undo was refused, when it was; shown in place of Undo. */
+    /** Why Undo or an answer was refused, when it was; shown in place of Undo, and above the buttons of a question. */
     refusal: string | undefined;
     onUndo: (change: Change) => Promise<void>;
     onAnswer: (change: Change, remove: boolean) => Promise<void>;
@@ -47,6 +47,10 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
             () => now.current.refusal ?? `${label(now.current.change)}: ${now.current.change.title}`,
             say,
         );
+        // A refused question keeps its buttons, so nothing moves the focus; the sentence is still said.
+        setTimeout(() => {
+            if (pressed.isConnected && now.current.refusal !== undefined) say(now.current.refusal);
+        }, 0);
     }
 
     const { state, undoable } = change;
@@ -75,6 +79,9 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
                     {change.detail === '' ? '' : ` · ${change.detail}`}
                 </p>
             </div>
+            {state === 'asked' && refusal !== undefined ? (
+                <p className="flex-none basis-full text-small text-secondary">{refusal}</p>
+            ) : null}
             {state === 'asked' ? (
                 <div className="flex flex-none gap-1">
                     <Button

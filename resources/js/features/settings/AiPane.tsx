@@ -1,5 +1,6 @@
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
@@ -8,6 +9,8 @@ import { cx } from '@/components/ui/cx';
 import { PROVIDER_NAMES } from '@/features/agent/api';
 import { ModelPicker } from '@/features/agent/ModelPicker';
 import { loadModels, useModels } from '@/features/agent/models';
+import { settledFocus, useStatus } from '@/features/agent/status';
+import type { Say } from '@/features/agent/status';
 import type { Provider, ProviderState, SharedProps } from '@/types';
 import { chooseModel, isReady, loadAi, parseAiState, removeKey, saveKey, withKeyChange } from './aiApi';
 import type { AiState, KeyChange } from './aiApi';
@@ -38,10 +41,11 @@ type KeyRowProps = {
     note: string;
     state: ProviderState;
     onChanged: (change: KeyChange) => void;
+    say: Say;
 };
 
 /** One provider's key. What is typed lives in this component only: it is gone when the section is left. */
-function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
+function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
     const name = PROVIDER_NAMES[provider];
     const [replacing, setReplacing] = useState(false);
     const [value, setValue] = useState('');
@@ -51,10 +55,14 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
     const [removing, setRemoving] = useState(false);
     const errorId = useId();
     const labelId = useId();
+    const row = useRef<HTMLDivElement>(null);
+    const field = useRef<HTMLInputElement>(null);
+    const question = useRef<HTMLDivElement>(null);
     const entering = !state.connected || replacing;
 
     async function save() {
         if (value.trim() === '' || checking) return;
+        const typed = field.current;
         setChecking(true);
         setError(null);
         const result = await saveKey(provider, value.trim());
@@ -66,24 +74,85 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
         setValue('');
         setReplacing(false);
         onChanged(result.body);
+        // The form is replaced by the saved key.
+        if (typed !== null)
+            settledFocus(
+                typed,
+                () => row.current,
+                () => `${name} key saved`,
+                say,
+            );
     }
 
-    async function remove() {
+    function ask(event: MouseEvent<HTMLElement>) {
+        setAsking(true);
+        settledFocus(
+            event.currentTarget,
+            () => question.current,
+            () => '',
+            say,
+        );
+    }
+
+    function keep(event: MouseEvent<HTMLElement>) {
+        setAsking(false);
+        settledFocus(
+            event.currentTarget,
+            () => row.current,
+            () => '',
+            say,
+        );
+    }
+
+    function replace(event: MouseEvent<HTMLElement>) {
+        setReplacing(true);
+        settledFocus(
+            event.currentTarget,
+            () => field.current,
+            () => '',
+            say,
+        );
+    }
+
+    function cancel(event: MouseEvent<HTMLElement>) {
+        setReplacing(false);
+        setValue('');
+        setError(null);
+        settledFocus(
+            event.currentTarget,
+            () => row.current,
+            () => '',
+            say,
+        );
+    }
+
+    async function remove(event: MouseEvent<HTMLElement>) {
+        const pressed = event.currentTarget;
         setRemoving(true);
         setError(null);
         const result = await removeKey(provider);
         setRemoving(false);
-        if (!result.ok) {
-            setAsking(false);
-            setError(result.errors.key ?? result.message);
-            return;
-        }
         setAsking(false);
-        onChanged(result.body);
+        if (result.ok) onChanged(result.body);
+        else setError(result.errors.key ?? result.message);
+        // The question is gone either way; a refusal is read from its own alert.
+        settledFocus(
+            pressed,
+            () => row.current,
+            () => (result.ok ? `${name} key removed` : ''),
+            say,
+        );
     }
 
     return (
-        <div className={ROW}>
+        <div
+            ref={row}
+            tabIndex={-1}
+            className={cx(
+                ROW,
+                'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+            )}
+        >
             <RowLabel id={labelId} name={name} note={note} />
             <div className="flex min-w-0 flex-col gap-2">
                 {entering ? (
@@ -95,6 +164,7 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
                         className="flex flex-col gap-2 sm:flex-row"
                     >
                         <input
+                            ref={field}
                             type="password"
                             name={`${provider}-key`}
                             autoComplete="new-password"
@@ -122,15 +192,7 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
                                 {checking ? 'Checking' : 'Save'}
                             </Button>
                             {replacing ? (
-                                <Button
-                                    variant="text"
-                                    disabled={checking}
-                                    onClick={() => {
-                                        setReplacing(false);
-                                        setValue('');
-                                        setError(null);
-                                    }}
-                                >
+                                <Button variant="text" disabled={checking} onClick={cancel}>
                                     Cancel
                                 </Button>
                             ) : null}
@@ -150,14 +212,10 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
                         </div>
                         {asking ? null : (
                             <div className="flex gap-2">
-                                <Button aria-label={`Replace ${name} key`} onClick={() => setReplacing(true)}>
+                                <Button aria-label={`Replace ${name} key`} onClick={replace}>
                                     Replace
                                 </Button>
-                                <Button
-                                    variant="text"
-                                    aria-label={`Remove ${name} key`}
-                                    onClick={() => setAsking(true)}
-                                >
+                                <Button variant="text" aria-label={`Remove ${name} key`} onClick={ask}>
                                     Remove
                                 </Button>
                             </div>
@@ -172,18 +230,20 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
                 ) : null}
                 {asking ? (
                     <div
+                        ref={question}
+                        tabIndex={-1}
                         role="group"
                         aria-label={`Remove ${name} key?`}
-                        className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3"
+                        className="flex flex-col gap-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
                     >
                         <p className="flex-1 text-ui">
                             {`Remove this key? The agent stops using ${name} from your next message.`}
                         </p>
                         <div className="flex gap-2">
-                            <Button loading={removing} onClick={() => void remove()}>
+                            <Button loading={removing} onClick={(event) => void remove(event)}>
                                 Remove key
                             </Button>
-                            <Button variant="text" disabled={removing} onClick={() => setAsking(false)}>
+                            <Button variant="text" disabled={removing} onClick={keep}>
                                 Keep it
                             </Button>
                         </div>
@@ -208,6 +268,7 @@ export function AiPane() {
     const [attempt, setAttempt] = useState(0);
     const [modelError, setModelError] = useState<string | null>(null);
     const list = useModels();
+    const [said, say] = useStatus();
     const version = page.version ?? null;
     const missing = ai === null;
     const ready = ai === null ? null : isReady(ai);
@@ -312,6 +373,7 @@ export function AiPane() {
                             ai.providers.find((entry) => entry.id === id) ?? { id, connected: false, lastFour: null }
                         }
                         onChanged={changed}
+                        say={say}
                     />
                 ))}
                 {ai.localServer ? (
@@ -319,6 +381,9 @@ export function AiPane() {
                         <RowLabel name={PROVIDER_NAMES.local} note="Set up by whoever runs this installation" />
                     </div>
                 ) : null}
+            </div>
+            <div role="status" aria-live="polite" className="sr-only">
+                {said}
             </div>
             <p className="mt-5 text-ui text-secondary">
                 Chats, and the tasks and events the agent looks at, are sent to the provider you choose.

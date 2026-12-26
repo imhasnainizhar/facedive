@@ -231,8 +231,8 @@ export function ModelPicker({
                                 {loading ? <Spinner /> : null}
                                 {emptyText(loading, unreachable, words)}
                             </p>
-                            {unreachable && !loading && onRetry !== undefined ? (
-                                <Button data-nav onClick={onRetry}>
+                            {unreachable && onRetry !== undefined ? (
+                                <Button data-nav loading={loading} onClick={onRetry}>
                                     Try again
                                 </Button>
                             ) : null}
