@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 5 | Updated: 2026-12-26
 
 # Interface contract, milestone 1
 
@@ -14,7 +14,7 @@ Server: Laravel Rust 0.5.0 (crate `laravel-rust`), pinned exactly. Pages: Inerti
 | Path | Page | Props beside the shared ones |
 |---|---|---|
 | / | Landing when signed out; redirect to /calendar when signed in | none |
-| /login, /register, /forgot-password, /reset-password/{token} | auth/Login, auth/Register, auth/Forgot, auth/Reset | register: signupOpen |
+| /login, /register, /forgot-password, /reset-password | auth/Login, auth/Register, auth/Forgot, auth/Reset | register: signupOpen |
 | /calendar?week=YYYY-MM-DD&view=calendar\|list | Calendar | weekStart, today, tasks: Task[], events: Event[], listTasks: Task[], limit: Limit \| null |
 | /settings/{section} | Settings; section is appearance or account | none |
 
@@ -44,4 +44,13 @@ type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
 
 Another person's item answers 404, the same as one that does not exist (ACC-08). Validation errors are `{ message, errors: { field: string[] } }`.
 
-Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js/types.ts`. The reset page reads its token from the URL.
+Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js/types.ts`. 
+## Decisions
+- **The reset link is `/reset-password#token=...&email=...`.** The part after `#` is never sent to a server, so the token cannot reach request logs, error lines or a referrer. The page reads it, removes it from the address bar and sends it in the POST body. Rejected: the token in the path, which the framework prints in its request log.
+- **A closed sign-up is a form error on email**, so the page shows it beside the field.
+- **Emails stop at 190 characters**, the length the reset store can key on.
+- **The sign-in limit counts per fixed minute in our own code.** The framework's throttle gives a try back every 12 seconds, which breaks BH-ACC-10.
+- **Clearing a length while a start time stays sets it back to 60 minutes**, as TSK-04 says; it is not an error.
+- **A repeated create key whose task has been removed for good answers 404.** The key stays used. Events have no such record: after the 30 days their key is free again, which harms nobody because no limit counts events.
+- **Restoring something that is not deleted answers 200 with it**, so a double click on Undo is harmless.
+- Calls to `/tasks`, `/events` and `/settings/*` send `Accept: application/json`; without it, errors come back as pages.

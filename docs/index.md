@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 5 | Updated: 2026-12-26
 
 # Docs map
 
@@ -7,5 +7,6 @@ Rev: 2 | Updated: 2026-12-26
 | ledger.md | the user's own words | | a rule is unclear |
 | ../rules/ | what must be true for people | 1 | building or testing any behaviour |
 | architecture/data-model.md | tables, constraints, why | 2 | touching the database |
-| architecture/interface-contract.md | routes, props, types | 2 | touching a route or a page |
+| architecture/interface-contract.md | routes, props, types | 5 | touching a route or a page |
+| architecture/agent-runs.md | what Claude and OpenAI allow, how runs start | 1 | building agent runs or the connector |
 | design-system/MASTER.md | tokens, components, look | 1 | touching the interface |
