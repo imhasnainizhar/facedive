@@ -1,0 +1,21 @@
+# Scico rules ledger
+
+Every rule, preference, constraint and decision the user stated, verbatim, in the order they said it.
+Append-only: a changed rule gets a new row, and the old row's status becomes `superseded by U-xx`.
+Kinds: business (filed where the project keeps its business rules), working (how we work; coding rules go to .claude/rules/ or .agent/rules/ when
+the project uses them), constraint (scope, limits).
+
+| id | said (verbatim) | kind | status | lives in |
+|---|---|---|---|---|
+| U-01 | "i m tired of notion bcz it is so complex. I want a great, simple and good productivity features" | constraint | active | |
+| U-02 | "agents integration like linking my app with claude(and its products), chatgpt(and its products)" | business | active | |
+| U-03 | "i want calendar, ai agent to work for me" | business | active | |
+| U-04 | "a todo viewer where i can add task and i i set time for task with calender, it comes to my calender" | business | active | |
+| U-05 | "facedive mcp for claude and chatgpt working" | business | active | |
+| U-06 | "this is gonna be a whole platform" | constraint | active | |
+| U-07 | "slack integration" | business | active | |
+| U-08 | "we will have an integrated ai and any model can be selected" | business | active | |
+| U-09 | "when the app installed on desktop, and user working on web, it creates memories, espsodic and updating memories and checks user preferences and schedules through chats and calender making and tasks" | business | active | |
+| U-10 | "then it can make a calender for user based on personalization" | business | active | |
+| U-11 | "basic(free, for basic calender and no ai use no mcp, limit on task creation)" | business | active | |
+| U-12 | "pro(30usd, for calender and tasks and ai use and tasks, limits applies for 30 usd with extra usage credits option)" | business | active | |
