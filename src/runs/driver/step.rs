@@ -176,8 +176,8 @@ async fn send(run: &Run, power: &impl Power) -> laravel::Result<()> {
     match in_time(power.send(&run)).await {
         Ok(()) => release(&run, set_running).await,
         Err(Trouble::No(reason)) => fail(&run, reason).await,
-        // `Later` too: asking first costs half a minute, and sending on a wrong "certainly not" does the work twice.
-        Err(Trouble::Later | Trouble::Unknown) => release(&run, ask_again).await,
+        Err(Trouble::Later) => try_later(&run).await,
+        Err(Trouble::Unknown) => release(&run, ask_again).await,
     }
 }
 

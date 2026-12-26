@@ -384,6 +384,53 @@ async fn a_run_stopped_while_starting_never_gets_its_work(app: Application) -> l
 }
 
 #[laravel::test]
+async fn a_stop_pressed_during_a_step_keeps_its_own_moment(app: Application) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    let (owner, run) = due_run(&app, PowerKind::Claude).await?;
+    drive(&provider).await?;
+    app.travel(10.seconds());
+
+    // The step that was under way when Stop was pressed still sees a run that is not stopping.
+    let held = lease_next().await?.or_abort(404)?;
+    app.travel(20.seconds());
+    app.post(format!("/runs/{}/stop", run.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
+    let asked_at = now_of(&run).await?.check_at;
+    app.travel(10.seconds());
+    step(held, &provider).await?;
+
+    let run = now_of(&run).await?;
+    assert!(run.stop_requested);
+    assert_eq!(run.check_at, asked_at, "the two minutes of a stop count from the press");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn work_that_is_rate_limited_and_never_gets_through_ends_as_unavailable_not_as_unknown(
+    app: Application,
+) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    let (_, run) = due_run(&app, PowerKind::Claude).await?;
+
+    step(lease_next().await?.or_abort(404)?, &provider).await?;
+    // Every send is put off, and the provider that refuses the work cannot say what it has either.
+    for _ in 0..300 {
+        provider.next(Fate::Trouble(Trouble::Later));
+    }
+    provider.now().silent = true;
+    work_for(11, &app, &provider).await?;
+
+    let run = now_of(&run).await?;
+    assert_eq!((run.state, run.reason), (RunState::Failed, Some(Reason::Unavailable)));
+    assert_eq!(provider.now().work.len(), 0);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_stopped_run_keeps_what_the_agent_wrote(app: Application) -> laravel::Result<()> {
     let provider = FakePower::default();
     let (owner, run) = due_run(&app, PowerKind::Claude).await?;
