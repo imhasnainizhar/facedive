@@ -1,4 +1,4 @@
-Rev: 4 | Updated: 2026-12-27
+Rev: 5 | Updated: 2026-12-27
 
 # Agent runs: contract, data and design
 
@@ -129,4 +129,4 @@ OpenAI, base `https://api.openai.com/v1`, headers `Authorization: Bearer`, `Open
 - stop: `{"events":[{"type":"agent.session.input.cancel"}]}`
 
 These shapes come from the bundled Claude reference and from the official SDKs (anthropic 2.25.0, openai 3.76.1), read on 2026-12-26. None has been tried against a real account.
-- **What the driver adds** (`src/runs/driver/`: `mod` tick and workers, `claim`, `step`): it never takes `Later` from `send` as proof that nothing was sent; it asks `was_sent` and sends again only after 30 s. While a run is stopping, `check_at` keeps the moment of the stop and `lease_until` sets the pace. A slot waits for a run from before an outage to be closed instead of failing as `overlap`. A run claimed but never sent and over an hour late fails as `missed`. Before giving up on the time limit it asks at least 5 times.
+- **What the driver adds** (`src/runs/driver/`: `mod` tick and workers, `claim`, `step`): a 5xx while sending is `Unknown`, so it asks `was_sent` before sending again; only a 429 or a refused connection is `Later`, tried again after 5, 10, 20, then 30 s and given up as `unavailable` after 10 minutes. While a run is stopping, `check_at` keeps the moment of the stop and `lease_until` sets the pace. A slot waits for a run from before an outage to be closed instead of failing as `overlap`. A run claimed but never sent and over an hour late fails as `missed`. Before giving up on the time limit it asks at least 5 times.
