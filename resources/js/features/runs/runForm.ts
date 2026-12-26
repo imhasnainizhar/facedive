@@ -3,12 +3,14 @@
 import { parseDate, FIRST_YEAR, LAST_YEAR } from '../calendar/dates';
 import { newKey } from '../calendar/form';
 import { instantAt } from '../calendar/zone';
+import { storedPlan } from './api';
 import type { Failure, NewPlan, Outcome, PlanChanges, RunsApi } from './api';
+import { sameSession } from './session';
 import type { Power, Provider, Repeats, RunPlan } from '@/types';
 
 export const TITLE_MAX = 200;
 export const INSTRUCTIONS_MAX = 10_000;
-/** From this many characters the instructions field shows how many are left. */
+/** From this many characters the instructions field shows the count. */
 export const COUNTER_FROM = 9000;
 export const DEFAULT_LIMIT_CENTS = 200;
 export const MIN_LIMIT_CENTS = 10;
@@ -88,10 +90,12 @@ export function lengthOf(text: string): number {
     return Array.from(text.trim()).length;
 }
 
+const money = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}` : `$${dollars(cents)}`);
+
 function limitError(text: string): string | null {
     const cents = centsOf(text);
     if (cents === null || cents < MIN_LIMIT_CENTS || cents > MAX_LIMIT_CENTS) {
-        return 'Enter an amount from $0.10 to $50.';
+        return `Enter an amount from ${money(MIN_LIMIT_CENTS)} to ${money(MAX_LIMIT_CENTS)}.`;
     }
     return null;
 }
@@ -183,16 +187,27 @@ export function changesOf(plan: RunPlan, values: RunValues): PlanChanges {
 
 /**
  * One key for one action, kept until the action succeeds: a double click or a retry after a lost connection sends the
- * same key, so the server does it once (BR-RUN-14).
+ * same key, so the server does it once (BR-RUN-14). `unsure` is true while the last try got no usable answer.
  */
-export type ActionKey = { current: () => string; spent: () => void };
+export type ActionKey = {
+    current: () => string;
+    spent: () => void;
+    unsure: () => boolean;
+    answered: (unsure: boolean) => void;
+};
 
 export function actionKey(make: () => string = newKey): ActionKey {
     let key = make();
+    let unsure = false;
     return {
         current: () => key,
         spent: () => {
             key = make();
+            unsure = false;
+        },
+        unsure: () => unsure,
+        answered: (lost) => {
+            unsure = lost;
         },
     };
 }
@@ -202,21 +217,39 @@ export type Saved =
     | { kind: 'unchanged' }
     | { kind: 'sent'; outcome: Outcome<RunPlan> };
 
-/** Checks the form, then sends it; nothing leaves when the form is wrong or nothing changed. */
+/**
+ * A save whose answer was lost is sent again even when its time has passed meanwhile: the plan may exist and be
+ * starting, and the server is the one that knows (`retry`).
+ */
 export async function savePlan(
     api: Pick<RunsApi, 'createPlan' | 'editPlan'>,
     target: Target,
     values: RunValues,
     key: string,
-    { now, timeZone }: { now: number; timeZone: string },
+    { now, timeZone, retry = false }: { now: number; timeZone: string; retry?: boolean },
 ): Promise<Saved> {
-    const checkTime = target.mode === 'create' || startChanged(target.plan, values);
+    const checkTime = !retry && (target.mode === 'create' || startChanged(target.plan, values));
     const errors = runErrors(values, { checkTime, now, timeZone });
     if (Object.keys(errors).length > 0) return { kind: 'invalid', errors };
-    if (target.mode === 'create') return { kind: 'sent', outcome: await api.createPlan(newPlanOf(key, values)) };
+    if (target.mode === 'create') {
+        const created = await api.createPlan(newPlanOf(key, values));
+        return { kind: 'sent', outcome: created.ok ? created : await overStored(api, created, values) };
+    }
     const changes = changesOf(target.plan, values);
     if (Object.keys(changes).length === 0) return { kind: 'unchanged' };
     return { kind: 'sent', outcome: await api.editPlan(target.plan.id, changes) };
+}
+
+/** The key was used for other content: what is typed now is saved over the plan that key made, once. */
+async function overStored(
+    api: Pick<RunsApi, 'editPlan'>,
+    refused: Failure,
+    values: RunValues,
+): Promise<Outcome<RunPlan>> {
+    const stored = storedPlan(refused);
+    if (stored === null) return refused;
+    const changes = changesOf(stored, values);
+    return Object.keys(changes).length === 0 ? { ok: true, value: stored } : api.editPlan(stored.id, changes);
 }
 
 /** The server's sentences for the fields it refused, under the form's own field names. */
@@ -244,8 +277,11 @@ export type KeptForm = { values: RunValues; key: ActionKey };
 
 const kept = new Map<string, KeptForm>();
 
-/** "new" for a run being planned, else the plan's id. */
-export const keptKey = (target: Target): string => (target.mode === 'create' ? 'new' : target.plan.id);
-export const keepForm = (target: Target, form: KeptForm): void => void kept.set(keptKey(target), form);
+const keptKey = (target: Target): string => (target.mode === 'create' ? 'new' : target.plan.id);
+/** Kept only for the session that typed it: `session` is what `sessionNow()` said when the save went out. */
+export function keepForm(target: Target, form: KeptForm, session: number): void {
+    if (sameSession(session)) kept.set(keptKey(target), form);
+}
 export const peekForm = (target: Target): KeptForm | undefined => kept.get(keptKey(target));
 export const forgetForm = (target: Target): void => void kept.delete(keptKey(target));
+export const forgetForms = (): void => kept.clear();
