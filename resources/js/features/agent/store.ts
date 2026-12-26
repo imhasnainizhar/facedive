@@ -149,6 +149,11 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (about === 'loading') set({ problem: null });
     }
 
+    /** A later request got through, so a sentence about one that did not is not true any more. */
+    function gotThrough() {
+        if (state.problem !== null) set({ problem: null });
+    }
+
     function refuse(change: Change, message: string) {
         refusedAt.set(change.id, furthest.get(change.id)?.state ?? change.state);
         set({ refused: { ...state.refused, [change.id]: message } });
@@ -283,7 +288,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const opened = await api.openChat(id);
         if (closed || view !== views) return;
         if (!opened.ok) return report(opened.message, 'loading');
-        loaded();
+        gotThrough();
         show(opened.value.chat, opened.value.turns);
     }
 
@@ -291,6 +296,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         touched = true;
         views += 1;
+        gotThrough();
         set({ chat: null, turns: [], picked: null });
     }
 
@@ -299,6 +305,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const gone = await api.deleteChat(id);
         if (closed) return;
         if (!gone.ok && gone.code !== GONE) return report(gone.message);
+        gotThrough();
         for (const turn of state.turns) {
             if (turn.chatId !== id) continue;
             unwatch(turn.id);
@@ -374,6 +381,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const stopped = await api.stopTurn(id);
         if (closed) return;
         if (!stopped.ok) return report(stopped.message);
+        gotThrough();
         receive(stopped.value);
     }
 
@@ -392,11 +400,13 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         if (!replied.ok) {
             if (!isRefusal(replied)) return report(replied.message);
+            gotThrough();
             refuse(change, replied.message);
             // Answered the other way elsewhere: the card must show what it is now, not keep asking.
             if (replied.code === 'answered') await reread(change);
             return;
         }
+        gotThrough();
         answered([replied.value]);
     }
 
@@ -423,6 +433,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         answering.delete(turn.id);
         if (closed) return;
         if (!replied.ok) return report(replied.message);
+        gotThrough();
         answered(replied.value.changes);
         if (replied.value.left > 0) {
             report(
@@ -452,7 +463,9 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
                 if (!closed) set({ draft, problem: null });
             },
             setModel: (picked: Model) => {
-                if (!closed) set({ picked });
+                if (closed) return;
+                gotThrough();
+                set({ picked });
             },
             open: () => {
                 if (closed) return;

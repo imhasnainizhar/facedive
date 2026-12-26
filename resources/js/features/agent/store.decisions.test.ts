@@ -4,7 +4,7 @@ import { UNREADABLE } from './api';
 import { change, turn } from './fixtures';
 import type { Follow } from './live';
 import { createAgent } from './store';
-import type { Chat, Turn } from '@/types';
+import type { Change, Chat, Turn } from '@/types';
 
 const MODEL = { provider: 'anthropic', id: 'm', name: 'M' } as const;
 const CHAT: Chat = { id: 'c1', title: 'Plan', model: MODEL, updatedAt: '2026-12-26T09:00:00Z' };
@@ -164,5 +164,76 @@ describe('a message whose answer was lost, then found in the chat', () => {
         await settled();
 
         expect(page.sent).toEqual(['key-1', 'key-2']);
+    });
+});
+
+describe('a sentence about a request that did not get through', () => {
+    const offline = failed({ code: 'offline' });
+
+    /** A page whose first message failed, so the panel says so; `act` is what the person does next. */
+    async function lost(
+        over: Partial<AgentApi>,
+        act: (page: ReturnType<typeof setup>, applied: Change) => Promise<void>,
+    ) {
+        const applied = change({ id: 'x' });
+        const page = setup(over);
+        page.opened.value = { chat: CHAT, turns: [turn({ id: 't0', status: 'done' }, applied)] };
+        await page.agent.start();
+        page.agent.actions.setDraft('hello');
+        await page.agent.actions.send();
+        expect(page.agent.read().problem).toBe('Bad gateway');
+        await act(page, applied);
+        return page;
+    }
+
+    it('goes when Undo, Undo all or an answer then gets through', async () => {
+        const undone = change({ id: 'x', state: 'undone' });
+        const api: Partial<AgentApi> = {
+            undoChange: () => Promise.resolve({ ok: true, value: undone }),
+            answerChange: () => Promise.resolve({ ok: true, value: undone }),
+            undoTurn: () => Promise.resolve({ ok: true, value: { changes: [undone], left: 0 } }),
+        };
+        const acts = [
+            (page: ReturnType<typeof setup>, applied: Change) => page.agent.actions.undo(applied),
+            (page: ReturnType<typeof setup>, applied: Change) => page.agent.actions.answer(applied, true),
+            (page: ReturnType<typeof setup>) => page.agent.actions.undoAll(turn({ id: 't0' })),
+        ];
+        for (const act of acts) {
+            const page = await lost(api, act);
+            expect(page.agent.read().problem).toBeNull();
+        }
+    });
+
+    it('goes when Stop gets through', async () => {
+        const replies = [
+            failed({ code: 'offline' }),
+            { ok: true, value: turn({ id: 't1', status: 'stopped' }) } as const,
+        ];
+        const page = setup({ stopTurn: () => Promise.resolve(replies.shift() ?? replies[0]!) });
+        page.opened.value = { chat: CHAT, turns: [turn({ id: 't1' })] };
+        await page.agent.start();
+        await page.agent.actions.stop();
+        expect(page.agent.read().problem).toBe('Could not reach the server.');
+        await page.agent.actions.stop();
+        expect(page.agent.read().problem).toBeNull();
+    });
+
+    it('goes when a chat is opened or started, or a model is chosen', async () => {
+        const acts = [
+            (page: ReturnType<typeof setup>) => page.agent.actions.openChat('c1'),
+            async (page: ReturnType<typeof setup>) => page.agent.actions.newChat(),
+            async (page: ReturnType<typeof setup>) => page.agent.actions.setModel(MODEL),
+        ];
+        for (const act of acts) {
+            const page = await lost({}, (each) => act(each));
+            expect(page.agent.read().problem).toBeNull();
+        }
+    });
+
+    it('stays when the next request is lost too', async () => {
+        const page = await lost({ undoChange: () => Promise.resolve(offline) }, (each, applied) =>
+            each.agent.actions.undo(applied),
+        );
+        expect(page.agent.read().problem).toBe('Could not reach the server.');
     });
 });
