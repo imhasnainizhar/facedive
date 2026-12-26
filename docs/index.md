@@ -1,14 +1,15 @@
-Rev: 18 | Updated: 2026-12-27
+Rev: 19 | Updated: 2026-12-27
 
 # Docs map
 
 | Path | Holds | Rev | Read it when |
 |---|---|---|---|
 | ledger.md | the user's own words | | a rule is unclear |
-| ../rules/ | what must be true for people | 7 | building or testing any behaviour |
+| ../rules/ | what must be true for people | 8 | building or testing any behaviour |
 | architecture/data-model.md | tables, constraints, why | 4 | touching the database |
 | architecture/interface-contract.md | routes, props, types | 9 | touching a route or a page |
 | architecture/agent.md | the AI agent: routes, types, tables, tools, why | 5 | building or changing the agent |
 | architecture/runs.md | agent runs: routes, types, tables, driver, provider calls, why | 1 | building or changing agent runs |
+| architecture/connector.md | the MCP server, sign-in for apps, tools, activity, why | 1 | building or changing the connector |
 | architecture/agent-runs.md | what Claude and OpenAI allow, how runs start | 3 | building agent runs or the connector |
 | design-system/MASTER.md | tokens, components, look | 2 | touching the interface |
