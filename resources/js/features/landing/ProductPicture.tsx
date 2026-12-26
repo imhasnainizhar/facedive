@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/ui/Icon';
-import { clock, range, SAMPLE_ITEMS, TINT_CLASS, TODAY_INDEX, WEEK, WEEK_RANGE } from './sample';
+import { clock } from '@/features/calendar/dates';
+import { range, SAMPLE_ITEMS, tintOf, TODAY_INDEX, WEEK, WEEK_RANGE } from './sample';
 import type { SampleItem } from './sample';
 import { BRAND_NAME } from '@/brand';
 
@@ -15,6 +16,7 @@ const WEEKDAY_ROW = 16 + 56;
 
 type Tier = {
     name: 'full' | 'mid' | 'small';
+    /** The width the picture is drawn at before it is scaled; 0 means as wide as the space it has, drawn at full size. */
     width: number;
     sidebar: boolean;
     days: readonly number[];
@@ -22,11 +24,11 @@ type Tier = {
     gut: number;
 };
 
-// What fits: the whole app on wide screens, the week without the sidebar on tablets, two days on phones.
+// What fits: the whole app on wide screens, the week without the sidebar on tablets, three days at full size on phones.
 const TIERS: Record<Tier['name'], Tier> = {
     full: { name: 'full', width: 1200, sidebar: true, days: [0, 1, 2, 3, 4, 5, 6], pad: 32, gut: 48 },
     mid: { name: 'mid', width: 840, sidebar: false, days: [0, 1, 2, 3, 4, 5, 6], pad: 32, gut: 48 },
-    small: { name: 'small', width: 440, sidebar: false, days: [1, 2], pad: 16, gut: 40 },
+    small: { name: 'small', width: 0, sidebar: false, days: [1, 2, 3], pad: 12, gut: 36 },
 };
 
 function tierFor(width: number): Tier {
@@ -38,8 +40,8 @@ function tierFor(width: number): Tier {
 const y = (minute: number) => ((minute - FIRST_MINUTE) * HOUR_HEIGHT) / 60;
 
 /**
- * The real app in miniature: sidebar, top bar, Calendar and List tabs, a New button, a 24-hour week grid with
- * tasks and events, and a suggestion drawn as a dashed outline. It scales to fit; it is a picture, not controls.
+ * The real app in miniature: sidebar, top bar, Calendar and List tabs, a New button and a 24-hour week grid with
+ * tasks and events. It shows only what the app has (BH-APP-07), scales to fit and is a picture, not controls.
  */
 export function ProductPicture() {
     const host = useRef<HTMLDivElement>(null);
@@ -56,25 +58,26 @@ export function ProductPicture() {
     }, []);
 
     const tier = tierFor(available);
+    const width = tier.width === 0 ? available : tier.width;
     const appHeight =
         TOP_BAR + TITLE_BLOCK + WEEKDAY_ROW + (tier.name === 'small' ? 0 : ALL_DAY_HEIGHT + 1) + BODY_HEIGHT + 1;
-    const scale = Math.min(1, available / tier.width);
-    const main = tier.width - (tier.sidebar ? 240 : 0);
+    const scale = Math.min(1, available / width);
+    const main = width - (tier.sidebar ? 240 : 0);
     const dayWidth = (main - tier.pad * 2 - tier.gut) / tier.days.length;
-    const label = `${BRAND_NAME} calendar showing the week of 28 December: tasks and events on one grid, with one dashed suggestion from the agent on Tuesday morning.`;
+    const label = `${BRAND_NAME} calendar showing the week of 28 December: tasks and events on one grid.`;
 
     return (
         <div ref={host} className="w-full">
             <div
                 role="img"
                 aria-label={label}
-                className="relative overflow-hidden rounded-panel border border-hairline bg-page shadow-float"
-                style={{ width: tier.width * scale, height: appHeight * scale }}
+                className="relative mx-auto overflow-hidden rounded-panel border border-hairline bg-page shadow-float"
+                style={{ width: width * scale, height: appHeight * scale }}
             >
                 <div
                     aria-hidden="true"
                     className="absolute left-0 top-0 flex origin-top-left bg-page text-left text-ui tabular-nums text-text"
-                    style={{ width: tier.width, height: appHeight, transform: `scale(${scale})` }}
+                    style={{ width, height: appHeight, transform: `scale(${scale})` }}
                 >
                     {tier.sidebar ? <PictureSidebar /> : null}
                     <div className="relative flex min-w-0 flex-1 flex-col">
@@ -82,13 +85,6 @@ export function ProductPicture() {
                             <span className="flex items-center gap-2 font-medium">
                                 <Icon name="calendar" size={16} className="text-faint" />
                                 Calendar
-                            </span>
-                            <span className="flex-1" />
-                            {tier.name === 'small' ? null : (
-                                <span className="text-small text-secondary">Edited 2h ago</span>
-                            )}
-                            <span className="grid h-7 w-7 place-items-center rounded-row text-secondary">
-                                <Icon name="more" size={16} />
                             </span>
                         </div>
                         <div style={{ padding: `24px ${tier.pad}px 0` }}>
@@ -200,7 +196,11 @@ export function ProductPicture() {
                                     style={{ width: dayWidth }}
                                 >
                                     {SAMPLE_ITEMS.filter((item) => item.day === day).map((item) => (
-                                        <PictureItem key={item.title + item.startMinute} item={item} />
+                                        <PictureItem
+                                            key={item.title + item.startMinute}
+                                            item={item}
+                                            compact={tier.name === 'small'}
+                                        />
                                     ))}
                                 </div>
                             ))}
@@ -212,51 +212,25 @@ export function ProductPicture() {
     );
 }
 
-function PictureItem({ item }: { item: SampleItem }) {
+function PictureItem({ item, compact }: { item: SampleItem; compact: boolean }) {
     const top = y(item.startMinute);
     const height = y(item.endMinute) - top;
-    const base = 'absolute inset-x-[3px] overflow-hidden rounded-row px-1.5 py-1 text-small';
-
-    if (item.kind === 'suggestion') {
-        return (
-            <div
-                className={`${base} border-[1.5px] border-dashed border-accent-text bg-page px-[5px] py-[3px]`}
-                style={{ top, height }}
-            >
-                <span className="block truncate font-medium">{item.title}</span>
-                <span className="block truncate">{range(item)}</span>
-                <span className="block truncate text-secondary">Suggested</span>
-                <span className="mt-2 flex gap-1.5">
-                    <span className="flex h-6 items-center rounded-row border border-white/20 px-[7px] font-medium">
-                        Accept
-                    </span>
-                    <span className="grid h-6 w-6 place-items-center text-secondary">
-                        <Icon name="x" size={12} />
-                    </span>
-                </span>
-            </div>
-        );
-    }
+    const base = `absolute inset-x-[3px] overflow-hidden rounded-row py-1 text-small ${compact ? 'px-1' : 'px-1.5'}`;
 
     return (
-        <div className={`${base} ${TINT_CLASS[item.tint]}`} style={{ top, height }}>
-            <span className="block truncate font-medium">
+        <div className={`${base} ${tintOf(item)}`} style={{ top, height }}>
+            <span className={`font-medium ${compact ? 'line-clamp-2 break-words' : 'block truncate'}`}>
                 {item.kind === 'task' ? (
                     <span className="mr-1.5 inline-block h-[11px] w-[11px] rounded-check border-[1.5px] border-text/75 align-[-1px]" />
                 ) : null}
                 {item.title}
             </span>
-            {height >= 40 ? <span className="block truncate">{range(item)}</span> : null}
+            {height >= (compact ? 60 : 40) ? <span className="block truncate">{range(item)}</span> : null}
         </div>
     );
 }
 
 function PictureSidebar() {
-    const rows = [
-        { icon: 'search', label: 'Search' },
-        { icon: 'home', label: 'Home' },
-        { icon: 'sparkles', label: 'Agent' },
-    ] as const;
     const row = 'flex h-[30px] items-center gap-2 rounded-row px-2 font-medium text-secondary';
 
     return (
@@ -267,15 +241,7 @@ function PictureSidebar() {
                 </span>
                 <span className="whitespace-nowrap">Sam’s {BRAND_NAME}</span>
                 <Icon name="chevron-down" size={14} className="text-faint" />
-                <span className="flex-1" />
-                <Icon name="compose" size={16} className="text-faint" />
             </div>
-            {rows.map((r) => (
-                <div key={r.label} className={row}>
-                    <Icon name={r.icon} className="text-faint" />
-                    {r.label}
-                </div>
-            ))}
             <div className="px-2 pb-1 pt-4 text-small font-medium text-secondary">Private</div>
             <div className={`${row} bg-selected text-text`}>
                 <Icon name="calendar" className="text-text" />
@@ -284,10 +250,6 @@ function PictureSidebar() {
             <div className={row}>
                 <Icon name="check-square" className="text-faint" />
                 Tasks
-            </div>
-            <div className={row}>
-                <Icon name="book" className="text-faint" />
-                Memory
             </div>
             <div className="flex-1" />
             <div className={row}>

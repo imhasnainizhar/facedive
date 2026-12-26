@@ -30,7 +30,7 @@ export function Hero({ mode }: { mode: Mode }) {
                     </Link>
                 )}
             </div>
-            <div className="mt-[72px] flex w-full max-w-[1352px] flex-col items-center rounded-[12px] bg-sidebar p-12 max-[1279px]:p-6 max-[700px]:mt-12 max-[700px]:p-3">
+            <div className="mt-[72px] flex w-full max-w-[1352px] flex-col items-center rounded-panel bg-sidebar p-12 max-[1279px]:p-6 max-[700px]:mt-12 max-[700px]:p-3">
                 <ProductPicture />
                 <p className="mt-4 text-small text-secondary">Sample data</p>
             </div>
