@@ -165,7 +165,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         touched = true;
         views += 1;
-        set({ chat: null, turns: [] });
+        set({ chat: null, turns: [], picked: null });
     }
 
     async function deleteChat(id: string): Promise<void> {

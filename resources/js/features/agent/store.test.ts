@@ -194,3 +194,15 @@ describe('an agent whose person is gone', () => {
         expect(page.followed).toEqual([]);
     });
 });
+
+describe('a new chat', () => {
+    it('starts with the default model, not the one picked before it (BR-AGT-25)', () => {
+        const page = setup();
+        page.agent.actions.setModel({ provider: 'openai', id: 'gpt-6', name: 'GPT 6' });
+        expect(page.agent.read().picked?.id).toBe('gpt-6');
+
+        page.agent.actions.newChat();
+
+        expect(page.agent.read().picked).toBeNull();
+    });
+});
