@@ -15,7 +15,8 @@ the project uses them), constraint (scope, limits).
 | U-06 | "this is gonna be a whole platform" | constraint | active | |
 | U-07 | "slack integration" | business | active | |
 | U-08 | "we will have an integrated ai and any model can be selected" | business | active | |
-| U-09 | "when the app installed on desktop, and user working on web, it creates memories, espsodic and updating memories and checks user preferences and schedules through chats and calender making and tasks" | business | active | |
+| U-09 | "when the app installed on desktop, and user working on web, it creates memories, espsodic and updating memories and checks user preferences and schedules through chats and calender making and tasks" | business | desktop part superseded by U-13; memory part active | |
 | U-10 | "then it can make a calender for user based on personalization" | business | active | |
 | U-11 | "basic(free, for basic calender and no ai use no mcp, limit on task creation)" | business | active | |
 | U-12 | "pro(30usd, for calender and tasks and ai use and tasks, limits applies for 30 usd with extra usage credits option)" | business | active | |
+| U-13 | "update: no desktop. preferences can be tracked by user online time and other stuff on online on web app" | business | active, supersedes the desktop part of U-09 | |
