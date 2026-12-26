@@ -4,17 +4,17 @@
 
 import { usePage } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
-import { useToast } from '@/components/ui';
 import { newKey } from '../calendar/form';
 import type { ItemKind, ItemOf } from '../calendar/kinds';
 import { storeOf } from '../calendar/store';
-import { agentApi, GONE, OFFLINE } from './api';
+import { agentApi, GONE, mayBeStored } from './api';
 import type { AgentApi, Outcome } from './api';
 import { followTurn } from './live';
 import type { Follow } from './live';
 import type { Change, Chat, Model, Part, SharedProps, Turn } from '@/types';
 
-export type AgentState = {
+/** What the panel shows. Not the shared prop `AgentState` of types.ts, which only says whether the agent is ready. */
+export type AgentView = {
     chats: readonly Chat[];
     chat: Chat | null;
     turns: readonly Turn[];
@@ -23,17 +23,40 @@ export type AgentState = {
     /** The model the person chose for the next message; null leaves it to the chat's own. */
     picked: Model | null;
     isOpen: boolean;
+    /** The answer of this person that runs, in whichever chat; null when none is known. */
+    runningId: string | null;
+    /** What the panel says above the message box when a send, retry, stop, chat or model action failed. */
+    problem: string | null;
+    /** Change id to the server's sentence when Undo or an answer to a delete question was refused. */
+    refused: Readonly<Record<string, string>>;
 };
 
-const EMPTY: AgentState = { chats: [], chat: null, turns: [], draft: '', sending: false, picked: null, isOpen: false };
+const EMPTY: AgentView = {
+    chats: [],
+    chat: null,
+    turns: [],
+    draft: '',
+    sending: false,
+    picked: null,
+    isOpen: false,
+    runningId: null,
+    problem: null,
+    refused: {},
+};
 
 export const isRunning = (turns: readonly Turn[]): boolean => turns.some((turn) => turn.status === 'running');
+
+/** True while any answer of this person runs, also when another chat is open (BR-AGT-20). */
+export const isBusy = ({ runningId, turns }: AgentView): boolean => runningId !== null || isRunning(turns);
 
 /** Only an applied or undone change moves an item; asked and kept leave it as it is. */
 const MOVES_ITEM: readonly Change['state'][] = ['applied', 'undone'];
 
-export function canSendFrom({ draft, sending, turns }: AgentState): boolean {
-    return draft.trim() !== '' && !sending && !isRunning(turns);
+/** A change's state only goes forward: asked, then applied or kept; applied, then undone. */
+const STEP: Record<Change['state'], number> = { asked: 0, applied: 1, kept: 1, undone: 2 };
+
+export function canSendFrom(view: AgentView): boolean {
+    return view.draft.trim() !== '' && !view.sending && !isBusy(view);
 }
 
 /** The calendar's side of the agent: what the server says an item is now, or null once it is gone. */
@@ -72,21 +95,70 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
     let starting: 'idle' | 'loading' | 'loaded' = 'idle';
     let touched = false;
     /** The key a message was sent with, until the server has answered it: a second press sends the same one. */
-    let composed: { key: string; message: string } | null = null;
+    let composed: { key: string; chatId: string | null; message: string } | null = null;
+    /** The key a turn was retried with, until the server has answered it. */
+    const retries = new Map<string, string>();
+    /** The furthest state each change has reached here, so an older snapshot cannot take it back. */
+    const furthest = new Map<string, Change>();
+    /** The last snapshot of each turn that ended: a turn that ended does not run again. */
+    const finished = new Map<string, Turn>();
+    /** The state of a change when it was refused, so the sentence goes once the change has moved. */
+    const refusedAt = new Map<string, Change['state']>();
     const listeners = new Set<() => void>();
-    const problems = new Set<(message: string) => void>();
     const watching = new Map<string, () => void>();
     /** Every (change, state) that has reached the calendar. */
     const reached = new Set<string>();
     const answering = new Set<string>();
 
-    function set(next: Partial<AgentState>) {
+    function set(next: Partial<AgentView>) {
         state = { ...state, ...next };
+        const moved = Object.keys(state.refused).filter((id) => {
+            const now = furthest.get(id)?.state;
+            return now !== undefined && now !== refusedAt.get(id);
+        });
+        if (moved.length > 0) {
+            state = {
+                ...state,
+                refused: Object.fromEntries(Object.entries(state.refused).filter(([id]) => !moved.includes(id))),
+            };
+        }
         for (const listener of listeners) listener();
     }
 
-    function tell(message: string) {
-        for (const listener of problems) listener(message);
+    function report(message: string) {
+        set({ problem: message });
+    }
+
+    function refuse(change: Change, message: string) {
+        refusedAt.set(change.id, furthest.get(change.id)?.state ?? change.state);
+        set({ refused: { ...state.refused, [change.id]: message } });
+    }
+
+    function advance(change: Change): Change {
+        const known = furthest.get(change.id);
+        if (known !== undefined && change.state !== known.state && STEP[change.state] <= STEP[known.state])
+            return known;
+        furthest.set(change.id, change);
+        return change;
+    }
+
+    /** A turn as it may be shown: nothing in it older than what is already known. */
+    function accept(turn: Turn): Turn {
+        const ended = finished.get(turn.id);
+        const base = ended !== undefined && turn.status === 'running' ? ended : turn;
+        if (base.status !== 'running') finished.set(base.id, base);
+        return {
+            ...base,
+            parts: base.parts.map((part) =>
+                part.kind === 'change' ? { ...part, change: advance(part.change) } : part,
+            ),
+        };
+    }
+
+    /** What a turn says about the answer that runs. */
+    function running(turn: Turn): Partial<AgentView> {
+        if (turn.status === 'running') return { runningId: turn.id };
+        return state.runningId === turn.id ? { runningId: null } : {};
     }
 
     /** Shows what these parts changed on the calendar, once for each (change, state). */
@@ -101,9 +173,10 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         }
     }
 
-    function receive(turn: Turn) {
+    function receive(seen: Turn) {
         if (closed) return;
-        if (state.chat?.id === turn.chatId) set({ turns: upsert(state.turns, turn) });
+        const turn = accept(seen);
+        set({ ...running(turn), ...(state.chat?.id === turn.chatId ? { turns: upsert(state.turns, turn) } : {}) });
         reach(turn.parts);
     }
 
@@ -115,8 +188,13 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
                 id: turn.id,
                 read: async () => {
                     const opened = await api.openChat(turn.chatId);
-                    if (!opened.ok) return opened;
-                    return { ok: true, value: opened.value.turns.find(({ id }) => id === turn.id) ?? null };
+                    if (!opened.ok) {
+                        if (opened.code === GONE) forget(turn.id);
+                        return opened;
+                    }
+                    const found = opened.value.turns.find(({ id }) => id === turn.id) ?? null;
+                    if (found === null) forget(turn.id);
+                    return { ok: true, value: found };
                 },
                 onTurn: (now) => {
                     if (now.status !== 'running') watching.delete(now.id);
@@ -126,13 +204,26 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         );
     }
 
+    /** A turn that is gone no longer runs, whatever was last seen of it. */
+    function forget(id: string) {
+        if (state.runningId === id) set({ runningId: null });
+    }
+
     function unwatch(id: string) {
         watching.get(id)?.();
         watching.delete(id);
     }
 
-    function show(chat: Chat, turns: readonly Turn[]) {
-        set({ chat, turns, picked: null });
+    function show(chat: Chat, opened: readonly Turn[]) {
+        const turns = opened.map(accept);
+        const live = turns.find(({ status }) => status === 'running');
+        const over = turns.some(({ id }) => id === state.runningId);
+        set({
+            chat,
+            turns,
+            picked: null,
+            ...(live === undefined ? (over ? { runningId: null } : {}) : { runningId: live.id }),
+        });
         turns.forEach(join);
     }
 
@@ -143,7 +234,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         if (!listed.ok) {
             starting = 'idle';
-            return tell(listed.message);
+            return report(listed.message);
         }
         set({ chats: listed.value });
         const latest = listed.value[0];
@@ -157,7 +248,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const view = ++views;
         const opened = await api.openChat(id);
         if (closed || view !== views) return;
-        if (!opened.ok) return tell(opened.message);
+        if (!opened.ok) return report(opened.message);
         show(opened.value.chat, opened.value.turns);
     }
 
@@ -172,9 +263,11 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         const gone = await api.deleteChat(id);
         if (closed) return;
-        if (!gone.ok && gone.code !== GONE) return tell(gone.message);
+        if (!gone.ok && gone.code !== GONE) return report(gone.message);
         for (const turn of state.turns) {
-            if (turn.chatId === id) unwatch(turn.id);
+            if (turn.chatId !== id) continue;
+            unwatch(turn.id);
+            forget(turn.id);
         }
         const here = state.chat?.id === id;
         if (here) views += 1;
@@ -188,46 +281,70 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return { ok: true, value: undefined };
         set({ sending: false });
         if (!sent.ok) {
-            tell(sent.message);
+            report(sent.message);
+            if (sent.code === 'busy') await learnRunning();
             return sent;
         }
-        const { chat, turn } = sent.value;
-        set({ chats: [chat, ...state.chats.filter(({ id }) => id !== chat.id)] });
+        const { chat } = sent.value;
+        const turn = accept(sent.value.turn);
+        set({ chats: [chat, ...state.chats.filter(({ id }) => id !== chat.id)], ...running(turn) });
         if (views === view) set({ chat, turns: upsert(state.turns, turn), picked: null });
         join(turn);
         reach(turn.parts);
         return { ok: true, value: undefined };
     }
 
+    /** The server says an answer runs that this tab never saw: find it, so that Stop reaches it. */
+    async function learnRunning(): Promise<void> {
+        if (isBusy(state)) return;
+        const listed = await api.listChats();
+        const latest = listed.ok ? listed.value[0] : undefined;
+        if (closed || latest === undefined) return;
+        const opened = await api.openChat(latest.id);
+        if (closed || !opened.ok) return;
+        const found = opened.value.turns.map(accept).find(({ status }) => status === 'running');
+        if (found === undefined) return;
+        set({ runningId: found.id });
+        join(found);
+    }
+
     async function send(): Promise<void> {
         if (closed || !canSendFrom(state)) return;
         const message = state.draft.trim();
+        const chatId = state.chat?.id ?? null;
         touched = true;
-        if (composed === null || composed.message !== message) composed = { key: key(), message };
-        const sent = await submit(message, state.chat?.id ?? null, composed.key);
+        set({ problem: null });
+        if (composed?.message !== message || composed.chatId !== chatId) composed = { key: key(), chatId, message };
+        const sent = await submit(message, chatId, composed.key);
         if (closed) return;
-        // With no answer at all the message may have been stored, so its key stays for the next try.
-        if (!sent.ok && sent.code === OFFLINE) return;
+        // Without a usable answer the message may have been stored, so its key stays for the next try.
+        if (!sent.ok && mayBeStored(sent)) return;
         composed = null;
         if (sent.ok && state.draft.trim() === message) set({ draft: '' });
     }
 
     async function retry(turn: Turn): Promise<void> {
-        if (closed || state.sending || isRunning(state.turns)) return;
-        await submit(turn.message, turn.chatId, key());
+        if (closed || state.sending || isBusy(state)) return;
+        set({ problem: null });
+        const sentWith = retries.get(turn.id) ?? key();
+        retries.set(turn.id, sentWith);
+        const sent = await submit(turn.message, turn.chatId, sentWith);
+        if (closed) return;
+        if (sent.ok || !mayBeStored(sent)) retries.delete(turn.id);
     }
 
     async function stop(): Promise<void> {
-        const running = state.turns.find(({ status }) => status === 'running');
-        if (closed || running === undefined) return;
-        const stopped = await api.stopTurn(running.id);
+        const id = state.runningId ?? state.turns.find(({ status }) => status === 'running')?.id;
+        if (closed || id === undefined) return;
+        const stopped = await api.stopTurn(id);
         if (closed) return;
-        if (!stopped.ok) return tell(stopped.message);
+        if (!stopped.ok) return report(stopped.message);
         receive(stopped.value);
     }
 
     /** The server's answer about a change: shown in its turn and on the calendar, once. */
-    function answered(changes: readonly Change[]) {
+    function answered(replies: readonly Change[]) {
+        const changes = replies.map(advance);
         set({ turns: changes.reduce(withChange, state.turns) });
         reach(changes.map((change) => ({ kind: 'change', change })));
     }
@@ -238,7 +355,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const replied = await ask();
         answering.delete(change.id);
         if (closed) return;
-        if (!replied.ok) return tell(replied.message);
+        if (!replied.ok) return refuse(change, replied.message);
         answered([replied.value]);
     }
 
@@ -248,10 +365,13 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const replied = await api.undoTurn(turn.id);
         answering.delete(turn.id);
         if (closed) return;
-        if (!replied.ok) return tell(replied.message);
+        if (!replied.ok) return report(replied.message);
         answered(replied.value.changes);
-        if (replied.value.left > 0)
-            tell(`${replied.value.left} could not be undone, because they were changed again since.`);
+        if (replied.value.left > 0) {
+            report(
+                `${replied.value.left} could not be undone, because they were changed since or are older than 30 days.`,
+            );
+        }
     }
 
     return {
@@ -259,11 +379,6 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         subscribe: (listener: () => void) => {
             listeners.add(listener);
             return () => void listeners.delete(listener);
-        },
-        /** Where a refusal is told to the person; returns how to stop listening. */
-        onProblem: (listener: (message: string) => void) => {
-            problems.add(listener);
-            return () => void problems.delete(listener);
         },
         start,
         actions: {
@@ -277,7 +392,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
             openChat,
             deleteChat,
             setDraft: (draft: string) => {
-                if (!closed) set({ draft });
+                if (!closed) set({ draft, problem: null });
             },
             setModel: (picked: Model) => {
                 if (!closed) set({ picked });
@@ -298,7 +413,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
             state = EMPTY;
             for (const listener of listeners) listener();
             listeners.clear();
-            problems.clear();
+            [retries, furthest, finished, refusedAt].forEach((each) => each.clear());
         },
         isEnded: () => closed,
     };
@@ -324,33 +439,15 @@ export function agentOf(owner: string): AgentStore {
 const IDLE = createAgent({ calendar: { applyFromAgent: () => {} } });
 IDLE.end();
 
-export type Agent = AgentState & {
-    canSend: boolean;
-    model: Model | null;
-    send: () => Promise<void>;
-    stop: () => Promise<void>;
-    retry: (turn: Turn) => Promise<void>;
-    undo: (change: Change) => Promise<void>;
-    undoAll: (turn: Turn) => Promise<void>;
-    answer: (change: Change, remove: boolean) => Promise<void>;
-    newChat: () => void;
-    openChat: (id: string) => Promise<void>;
-    deleteChat: (id: string) => Promise<void>;
-    setDraft: (text: string) => void;
-    setModel: (model: Model) => void;
-    open: () => void;
-    close: () => void;
-};
+export type Agent = AgentView & { canSend: boolean; model: Model | null } & AgentStore['actions'];
 
 export function useAgent(): Agent {
     const { props } = usePage<SharedProps>();
-    const toast = useToast();
     const owner = props.user?.id ?? null;
     const store = owner === null ? IDLE : agentOf(owner);
     const state = useSyncExternalStore(store.subscribe, store.read, () => EMPTY);
     const ready = props.agent?.ready === true;
 
-    useEffect(() => store.onProblem((message) => toast.show({ message })), [store, toast]);
     useEffect(() => {
         if (ready) void store.start();
     }, [store, ready]);

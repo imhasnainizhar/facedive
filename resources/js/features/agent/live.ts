@@ -11,8 +11,7 @@ export type Stream = {
     close: () => void;
 };
 
-/** Pauses before reading the chat again, in milliseconds; the last one repeats. */
-export const PAUSES: readonly number[] = [1000, 2000, 4000, 8000, 15000];
+export const PAUSES_MS: readonly number[] = [1000, 2000, 4000, 8000, 15000];
 
 export type Follow = {
     id: string;
@@ -20,7 +19,7 @@ export type Follow = {
     read: () => Promise<Outcome<Turn | null>>;
     onTurn: (turn: Turn) => void;
     open?: (url: string) => Stream;
-    pauses?: readonly number[];
+    pausesMs?: readonly number[];
     /** Runs `run` after `ms`; returns how to cancel it. */
     later?: (run: () => void, ms: number) => () => void;
 };
@@ -46,7 +45,7 @@ export function followTurn({
     read,
     onTurn,
     open = (url) => new EventSource(url),
-    pauses = PAUSES,
+    pausesMs = PAUSES_MS,
     later = defer,
 }: Follow): () => void {
     let ended = false;
@@ -70,22 +69,25 @@ export function followTurn({
     function connect() {
         const mine = open(`/agent/turns/${id}/events`);
         stream = mine;
-        mine.addEventListener('turn', (event) => {
-            const turn = turnOf(event);
-            if (stream !== mine || turn === null) return;
-            failures = 0;
-            see(turn);
-        });
-        mine.addEventListener('error', () => {
+        function fallBack() {
             if (stream !== mine) return;
             mine.close();
             stream = null;
             readLater();
+        }
+        mine.addEventListener('turn', (event) => {
+            if (stream !== mine) return;
+            const turn = turnOf(event);
+            if (turn === null) return fallBack();
+            failures = 0;
+            see(turn);
         });
+        mine.addEventListener('error', fallBack);
     }
 
     function readLater() {
-        const pause = pauses[Math.min(failures, pauses.length - 1)] ?? 0;
+        // Once the pauses run out the last one repeats.
+        const pause = pausesMs[Math.min(failures, pausesMs.length - 1)] ?? 0;
         failures += 1;
         cancel = later(async () => {
             const result = await read();
