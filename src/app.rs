@@ -1,6 +1,9 @@
 use laravel::foundation::ApplicationBuilder;
-use laravel::{Application, inertia, model};
+use laravel::http::client::Client;
+use laravel::prelude::*;
+use laravel::{inertia, model};
 
+use crate::agent;
 use crate::config::facedive::{BRAND, Facedive};
 use crate::http::middleware::{HandleInertiaRequests, keep_out_of_browser_cache};
 use crate::models::User;
@@ -13,6 +16,11 @@ pub fn configure() -> ApplicationBuilder {
         .with_migrations(migrations())
         .with_config(|_, env| Facedive::check_env(env))
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_services(|app| {
+            // The longest silence of any server we ask, counted again with each piece of a stream: a model can think
+            // for a minute or two before it writes.
+            app.instance(Client::new().timeout(120.seconds()));
+        })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
         })
@@ -23,6 +31,7 @@ pub fn configure() -> ApplicationBuilder {
                 .channels(routes::channels::routes)
                 .health("/up");
         })
+        .with_errors(|errors, _| agent::refusal::render(errors))
         .with_views(|views, _| {
             views.share("brand", BRAND);
         })

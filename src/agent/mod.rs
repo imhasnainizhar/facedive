@@ -5,23 +5,29 @@
 //! | `changes` | `ai_changes`: record, undo, undo all, answer a delete question |
 //! | `tools` | the tools the model sees; each takes the person from the running agent, never from an argument |
 //! | `run` | one turn from start to end: stream, checkpoints, stop, failure |
+//! | `prompt` | what the model is told: instructions, context, earlier turns |
 //! | `providers` | keys, key check, model lists, the provider object for a turn |
 //!
-//! A body that is not written yet answers 501 through [`not_built`] instead of panicking.
+//! This file holds what a chat does with them: send a message, list, delete.
 
 pub mod changes;
+pub mod prompt;
 pub mod providers;
+pub mod refusal;
 pub mod run;
 pub mod tools;
 
-use crate::config::facedive::Facedive;
-use crate::http::payloads::{AgentStatePayload, ModelPayload};
-use crate::models::{AiKey, User};
+use laravel::db;
+use laravel::model::{create, update};
+use laravel::str::Uuid;
 
-/// The error of a body that is not built yet: a 501 that names it.
-pub fn not_built<T>(what: &str) -> laravel::Result<T> {
-    Err(laravel::abort_with(501, format!("{what} is not built yet")))
-}
+use crate::config::facedive::Facedive;
+use crate::http::handlers::agent::{ModelChoice, NewTurn};
+use crate::http::payloads::{AgentStatePayload, ModelPayload};
+use crate::models::{AiChat, AiKey, AiTurn, NoticeCode, User};
+
+/// How many chats the list shows.
+const LISTED: u64 = 50;
 
 /// The shared prop `agent`: `None` on the platform, where nothing about the agent is shown (BR-AGT-34).
 pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
@@ -37,4 +43,164 @@ pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
         ready: has_key || facedive.local_ai_url.is_some(),
         model: ModelPayload::default_of(user),
     }))
+}
+
+pub struct Sent {
+    pub chat: AiChat,
+    pub turn: AiTurn,
+    /// The key was used before: the turn it started, as it is now (BR-AGT-22).
+    pub repeated: bool,
+}
+
+/// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`.
+pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
+    AiTurn::close_dead(user.id).await?;
+    if let Some(sent) = repeat_of(user, input.key).await? {
+        return Ok(sent);
+    }
+
+    let chat = match input.chat_id {
+        Some(id) => Some(AiChat::find_own(user, &id.to_string()).await?),
+        None => None,
+    };
+    let model = model_for(user, chat.as_ref(), input.model.as_ref()).await?;
+    let provider = providers::provider_for(user, model.provider).await?;
+    let context = prompt::context(user, chat.as_ref()).await?;
+
+    let sent = match store(user, chat, input, &model, &context).await {
+        // Another request got there first. The same key is the same message; any other means an answer is being
+        // written, because the database holds a person to one running turn (BR-AGT-20).
+        Err(error) if db::is_unique_violation(&error) => {
+            return repeat_of(user, input.key).await?.ok_or_else(busy);
+        }
+        stored => stored?,
+    };
+    run::start(sent.turn.clone(), provider).await?;
+
+    Ok(sent)
+}
+
+pub async fn latest_chats(user: &User) -> laravel::Result<Vec<AiChat>> {
+    AiChat::query()
+        .filter(AiChat::user_id.eq(user.id))
+        .order_by(AiChat::updated_at.desc())
+        .limit(LISTED)
+        .get()
+        .await
+}
+
+/// Stops the chat's running turn first, so nothing goes on changing items for a chat that is gone. The items it made
+/// stay (BH-AGT-23).
+pub async fn delete_chat(chat: AiChat) -> laravel::Result<()> {
+    for turn in chat.turns().await?.iter().filter(|turn| turn.is_running()) {
+        run::stop(turn).await?;
+    }
+
+    chat.delete().await
+}
+
+async fn store(
+    user: &User,
+    chat: Option<AiChat>,
+    input: &NewTurn,
+    model: &ModelPayload,
+    context: &str,
+) -> laravel::Result<Sent> {
+    db::transaction(async |_| {
+        let now = laravel::now().timestamp();
+        let chat = match chat.clone() {
+            Some(mut chat) => {
+                update!(chat {
+                    provider: model.provider,
+                    model: &model.id,
+                    model_name: &model.name,
+                    updated_at: now,
+                })
+                .await?;
+                chat
+            }
+            None => {
+                create!(AiChat {
+                    user: user,
+                    title: AiChat::title_from(&input.message),
+                    provider: model.provider,
+                    model: &model.id,
+                    model_name: &model.name,
+                })
+                .await?
+            }
+        };
+        let turn = create!(AiTurn {
+            chat_id: chat.id,
+            user_id: user.id,
+            idempotency_key: input.key,
+            message: &input.message,
+            context,
+            activity: Some(run::THINKING.to_owned()),
+            provider: model.provider,
+            model: &model.id,
+            beat_at: now,
+        })
+        .await?;
+
+        Ok(Sent {
+            chat,
+            turn,
+            repeated: false,
+        })
+    })
+    .await
+}
+
+async fn repeat_of(user: &User, key: Uuid) -> laravel::Result<Option<Sent>> {
+    let Some(turn) = AiTurn::query()
+        .filter(AiTurn::user_id.eq(user.id) & AiTurn::idempotency_key.eq(key))
+        .first()
+        .await?
+    else {
+        return Ok(None);
+    };
+
+    Ok(Some(Sent {
+        chat: AiChat::find_or_fail(turn.chat_id).await?,
+        turn,
+        repeated: true,
+    }))
+}
+
+/// The model picked with this message, else the chat's own, else the person's default (BR-AGT-25).
+async fn model_for(user: &User, chat: Option<&AiChat>, picked: Option<&ModelChoice>) -> laravel::Result<ModelPayload> {
+    let known = chat.map(ModelPayload::from).or_else(|| ModelPayload::default_of(user));
+
+    let Some(picked) = picked else {
+        return match known {
+            Some(model) => Ok(model),
+            None if shared(user).await?.is_some_and(|state| state.ready) => Err(refusal::conflict(
+                "no_model",
+                "Choose a model for the agent in Settings > AI models.",
+            )),
+            None => Err(refusal::conflict("no_key", NoticeCode::NoKey.message())),
+        };
+    };
+    if let Some(known) = known.filter(|known| known.provider == picked.provider && known.id == picked.id) {
+        return Ok(known);
+    }
+
+    // A model that is not listed was typed by name, and is shown as typed (BH-AGT-26).
+    let listed = providers::models(user).await?.models;
+    Ok(listed
+        .into_iter()
+        .find(|model| model.provider == picked.provider && model.id == picked.id)
+        .unwrap_or_else(|| ModelPayload {
+            provider: picked.provider,
+            id: picked.id.clone(),
+            name: picked.id.clone(),
+        }))
+}
+
+fn busy() -> laravel::Error {
+    refusal::conflict(
+        "busy",
+        "The agent is still answering. Wait until it is finished, or stop it.",
+    )
 }

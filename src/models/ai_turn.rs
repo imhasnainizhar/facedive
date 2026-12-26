@@ -1,11 +1,15 @@
 use laravel::db;
-use laravel::model::{BelongsTo, model};
+use laravel::model::{BelongsTo, model, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{AiChat, Provider, User};
+use crate::planner::parse_id;
+
+/// A runner writes `beat_at` every second. One that has been silent this long is gone.
+const DEAD_AFTER_SECONDS: i64 = 60;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -101,4 +105,37 @@ pub struct AiTurn {
     pub chat: BelongsTo<AiChat>,
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+impl AiTurn {
+    /// Another person's turn, a deleted one and a malformed id all answer the same 404 (BR-ACC-08).
+    pub async fn find_own(user: &User, id: &str) -> laravel::Result<AiTurn> {
+        AiTurn::query()
+            .filter(AiTurn::user_id.eq(user.id) & AiTurn::id.eq(parse_id(id)?))
+            .first()
+            .await?
+            .or_abort(404)
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.status == TurnStatus::Running
+    }
+
+    /// Closes the person's running turn if its runner is gone, so a crash never keeps them from sending (BR-AGT-20).
+    pub async fn close_dead(user_id: Uuid) -> laravel::Result<()> {
+        let now = laravel::now().timestamp();
+
+        update!(AiTurn::query()
+            .filter(AiTurn::user_id.eq(user_id) & AiTurn::status.eq(TurnStatus::Running))
+            .filter(AiTurn::beat_at.lt(now - DEAD_AFTER_SECONDS.seconds()))
+        {
+            status: TurnStatus::Failed,
+            notice_code: Some(NoticeCode::Interrupted),
+            activity: None::<String>,
+            finished_at: Some(now),
+        })
+        .await?;
+
+        Ok(())
+    }
 }
