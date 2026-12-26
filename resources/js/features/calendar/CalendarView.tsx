@@ -1,27 +1,43 @@
 import { router } from '@inertiajs/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Button, Icon, useToast } from '@/components/ui';
+import { Button, Icon, cx, useToast } from '@/components/ui';
 import type { Outcome } from './api';
-import { addDays, weekRangeLabel, weekStartOf } from './dates';
+import { useCalendarData } from './data';
+import { addDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
-import { eventFieldsOf, taskFieldsOf } from './form';
+import { DayStrip } from './DayStrip';
+import { editTarget, newDraft } from './form';
+import type { Draft, FormValues, PanelTarget } from './form';
 import { groupTasks } from './groups';
 import { ItemPanel } from './ItemPanel';
-import type { PanelTarget, Submission } from './ItemPanel';
-import { KIND_LABEL } from './kinds';
-import type { ItemKind } from './kinds';
+import { KINDS } from './kinds';
+import type { ItemKind, ItemOf, ItemRef } from './kinds';
 import { ListView } from './ListView';
 import { buildWeek } from './placement';
-import { useCalendarData } from './data';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { CalendarProps, Task } from '@/types';
+import type { CalendarProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
 const UNDO_MS = 10_000;
+const PHONE = '(width < 48rem)';
+
+function watchPhone(changed: () => void) {
+    const query = window.matchMedia(PHONE);
+    query.addEventListener('change', changed);
+    return () => query.removeEventListener('change', changed);
+}
+
+function useIsPhone(): boolean {
+    return useSyncExternalStore(
+        watchPhone,
+        () => window.matchMedia(PHONE).matches,
+        () => false,
+    );
+}
 
 function useNow(timeZone: string): Wall | null {
     const [now, setNow] = useState<Wall | null>(null);
@@ -88,19 +104,45 @@ function Tab({
     );
 }
 
-export function CalendarView({ view, timeZone, ...props }: CalendarProps & { view: CalendarMode; timeZone: string }) {
-    const { weekStart, today } = props;
-    const data = useCalendarData(props);
+function WeekButtons({ onToday, onMove }: { onToday: () => void; onMove: (days: -7 | 7) => void }) {
+    return (
+        <div className="flex shrink-0 items-center gap-1">
+            <Button variant="text" onClick={onToday}>
+                Today
+            </Button>
+            <IconButton label="Previous week" icon="chevron-left" onClick={() => onMove(-7)} />
+            <IconButton label="Next week" icon="chevron-right" onClick={() => onMove(7)} />
+        </div>
+    );
+}
+
+type Props = CalendarProps & {
+    view: CalendarMode;
+    timeZone: string;
+    /** The signed-in person's id. */
+    owner: string;
+};
+
+export function CalendarView({ view, timeZone, owner, ...props }: Props) {
+    const { weekStart } = props;
+    const data = useCalendarData(props, owner);
     const toast = useToast();
     const now = useNow(timeZone);
-    const [panel, setPanel] = useState<{ id: number; target: PanelTarget } | null>(null);
+    const today = now?.date ?? props.today;
+    const phone = useIsPhone();
+    /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
+    const [weekday, setWeekday] = useState<number | null>(null);
+    const chosen =
+        weekday !== null ? addDays(weekStart, weekday) : weekStartOf(today) === weekStart ? today : weekStart;
+    const [opened, setOpened] = useState<Draft | null>(null);
+    const [loadingDone, setLoadingDone] = useState(false);
+    const draft = opened ?? data.unsaved[0] ?? null;
 
     const columns = useMemo(
         () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, timeZone }),
         [weekStart, data.tasks, data.events, timeZone],
     );
-    const groups = useMemo(() => groupTasks(data.tasks, today), [data.tasks, today]);
-    const taskById = useMemo(() => new Map(data.tasks.map((task) => [task.id, task])), [data.tasks]);
+    const groups = useMemo(() => groupTasks(data.listTasks, today), [data.listTasks, today]);
 
     function visit(next: { week?: IsoDate; view?: CalendarMode }) {
         const week = next.week ?? weekStart;
@@ -113,22 +155,24 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
         );
     }
 
+    function showWeek(week: IsoDate, day: IsoDate) {
+        setWeekday(weekdayIndex(day));
+        if (week !== weekStart) visit({ week });
+    }
+
+    function close() {
+        if (opened !== null) setOpened(null);
+        else if (draft !== null) data.dropDraft(draft.key);
+    }
+
     function open(target: PanelTarget) {
-        setPanel((current) => ({ id: (current?.id ?? 0) + 1, target }));
+        close();
+        setOpened(newDraft(target));
     }
 
-    function openTask(task: Task) {
-        open({ mode: 'edit', kind: 'task', task });
-    }
-
-    function openItem({ kind, id }: { kind: ItemKind; id: string }) {
-        if (kind === 'task') {
-            const task = taskById.get(id);
-            if (task !== undefined) openTask(task);
-            return;
-        }
-        const event = data.events.find((item) => item.id === id);
-        if (event !== undefined) open({ mode: 'edit', kind: 'event', event });
+    function openItem({ kind, id }: ItemRef) {
+        const item = data.find(kind, id);
+        if (item !== undefined) open(editTarget(kind, item));
     }
 
     function report(outcome: Outcome) {
@@ -136,43 +180,46 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
     }
 
     function toggle(id: string) {
-        const task = taskById.get(id);
+        const task = data.find('task', id);
         if (task === undefined) return;
-        void data.updateTask(task, { status: task.status === 'done' ? 'todo' : 'done' }).then(report);
+        void data.update('task', id, { status: task.status === 'done' ? 'todo' : 'done' }).then(report);
     }
 
-    function submit({ kind, values, key, target }: Submission): Promise<Outcome> {
-        if (kind === 'task') {
-            const fields = taskFieldsOf(values);
-            return target.mode === 'edit' && target.kind === 'task'
-                ? data.updateTask(target.task, { ...fields, status: values.status })
-                : data.createTask(key, fields);
-        }
-        const fields = eventFieldsOf(values, timeZone);
-        return target.mode === 'edit' && target.kind === 'event'
-            ? data.updateEvent(target.event, fields)
-            : data.createEvent(key, fields);
+    function saveItem<K extends ItemKind>(kind: K, item: ItemOf[K], values: FormValues): Promise<Outcome> {
+        return data.update(kind, item.id, KINDS[kind].form.patch(item, values, timeZone));
     }
 
-    function remove(target: PanelTarget) {
-        if (target.mode !== 'edit') return;
-        const kind = target.kind;
-        const id = target.kind === 'task' ? target.task.id : target.event.id;
-        setPanel(null);
-        const deleting = data.remove(kind, id);
+    function submit({ key, kind, target }: Draft, values: FormValues): Promise<Outcome> {
+        return target.mode === 'edit'
+            ? saveItem(target.kind, target.item, values)
+            : data.create(kind, key, KINDS[kind].form.fields(values, timeZone));
+    }
+
+    function refusedLate(refused: Draft, title: string) {
+        toast.show({ message: `Could not save \u201c${title}\u201d. ${refused.refusal ?? ''}` });
+        const { target } = refused;
+        if (target.mode === 'edit' && data.isGone(target.kind, target.item.id)) return;
+        data.keepDraft(refused);
+    }
+
+    function remove<K extends ItemKind>(kind: K, item: ItemOf[K]) {
+        close();
         const shown = toast.show({
-            message: `${KIND_LABEL[kind]} deleted`,
+            message: `${KINDS[kind].label} deleted`,
             durationMs: UNDO_MS,
-            action: {
-                label: 'Undo',
-                onPress: () => {
-                    void deleting.then((outcome) => (outcome.ok ? data.restore(kind, id) : outcome)).then(report);
-                },
-            },
+            action: { label: 'Undo', onPress: () => void data.restore(kind, item).then(report) },
         });
-        void deleting.then((outcome) => {
+        void data.remove(kind, item.id).then((outcome) => {
             if (outcome.ok) return;
             toast.dismiss(shown);
+            report(outcome);
+        });
+    }
+
+    function moreDone() {
+        setLoadingDone(true);
+        void data.loadMoreDone().then((outcome) => {
+            setLoadingDone(false);
             report(outcome);
         });
     }
@@ -184,20 +231,33 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
         }
     }
 
-    let selected: { kind: ItemKind; id: string } | null = null;
-    if (panel !== null && panel.target.mode === 'edit') {
-        selected =
-            panel.target.kind === 'task'
-                ? { kind: 'task', id: panel.target.task.id }
-                : { kind: 'event', id: panel.target.event.id };
-    }
+    const editing = draft?.target.mode === 'edit' ? draft.target : null;
+    const live = editing && editTarget(editing.kind, data.find(editing.kind, editing.item.id) ?? editing.item);
+    const selected = live === null ? null : { kind: live.kind, id: live.item.id };
+
+    const weekButtons = (
+        <WeekButtons
+            onToday={() => showWeek(weekStartOf(today), today)}
+            onMove={(days) => showWeek(addDays(weekStart, days), chosen)}
+        />
+    );
 
     return (
-        <div className="flex h-full min-h-[560px] flex-col px-4 pb-4 pt-5 md:px-12">
-            <Icon name="calendar" size={40} strokeWidth={1.4} className="mb-1.5 text-secondary" />
-            <h1 className="text-title text-text">My week</h1>
+        <div className="flex h-full min-h-[560px] flex-col px-4 pb-4 pt-2 md:px-12 md:pt-5">
+            <Icon
+                name={view === 'list' ? 'check-square' : 'calendar'}
+                size={40}
+                strokeWidth={1.4}
+                className="mb-1.5 text-secondary max-md:hidden"
+            />
+            <h1 className="text-title text-text">{view === 'list' ? 'Tasks' : 'My week'}</h1>
 
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-hairline">
+            <div
+                className={cx(
+                    'mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-hairline md:mt-3.5',
+                    view === 'calendar' && 'md:-mx-8 md:px-8',
+                )}
+            >
                 <div role="tablist" aria-label="View" className="flex items-center gap-1">
                     <Tab
                         id="calendar"
@@ -216,31 +276,25 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
                         onKey={onTabKey}
                     />
                 </div>
-                <div className="flex items-center gap-1 pb-0.5">
-                    {view === 'calendar' ? (
+                <div className="flex grow items-center justify-end gap-1 pb-0.5">
+                    {view === 'calendar' && !phone ? (
                         <>
-                            <span className="hidden whitespace-nowrap px-1.5 text-ui tabular-nums text-secondary md:inline">
+                            <span className="whitespace-nowrap px-1.5 text-ui tabular-nums text-secondary">
                                 {weekRangeLabel(weekStart)}
                             </span>
-                            <Button variant="text" onClick={() => visit({ week: weekStartOf(today) })}>
-                                Today
-                            </Button>
-                            <IconButton
-                                label="Previous week"
-                                icon="chevron-left"
-                                onClick={() => visit({ week: addDays(weekStart, -7) })}
-                            />
-                            <IconButton
-                                label="Next week"
-                                icon="chevron-right"
-                                onClick={() => visit({ week: addDays(weekStart, 7) })}
-                            />
+                            {weekButtons}
                         </>
                     ) : null}
                     <Button
                         variant="primary"
                         className="ml-1.5"
-                        onClick={() => open({ mode: 'create', kind: 'task', seed: { date: today, startMinute: null } })}
+                        onClick={() =>
+                            open({
+                                mode: 'create',
+                                kind: 'task',
+                                seed: { date: view === 'calendar' && phone ? chosen : today, startMinute: null },
+                            })
+                        }
                     >
                         <Icon name="plus" size={14} strokeWidth={2.4} />
                         New
@@ -252,15 +306,32 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
                 id="calendar-view"
                 role="tabpanel"
                 aria-labelledby={`tab-${view}`}
-                className="flex min-h-0 flex-1 flex-col"
+                className={cx('flex min-h-0 flex-1 flex-col', view === 'calendar' && 'md:-mx-8')}
             >
                 {view === 'calendar' ? (
                     <>
                         <p className="sr-only" aria-live="polite">
-                            Week of {weekRangeLabel(weekStart)}
+                            Week of {weekInWords(weekStart)}
                         </p>
+                        {phone ? (
+                            <>
+                                <div className="flex items-center justify-between gap-2 py-1">
+                                    <span className="text-ui tabular-nums text-secondary">
+                                        {weekInWords(weekStart)}
+                                    </span>
+                                    {weekButtons}
+                                </div>
+                                <DayStrip
+                                    weekStart={weekStart}
+                                    today={today}
+                                    chosen={chosen}
+                                    onChoose={(date) => setWeekday(weekdayIndex(date))}
+                                />
+                            </>
+                        ) : null}
                         <WeekGrid
-                            columns={columns}
+                            columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
+                            maxLanes={phone ? 3 : 2}
                             today={today}
                             now={now}
                             selected={selected}
@@ -268,16 +339,14 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
                                 open({ mode: 'create', kind: 'task', seed: { date, startMinute: minute } })
                             }
                             onOpen={openItem}
-                            onOpenTask={openTask}
                             onToggle={toggle}
-                            isDone={(id) => taskById.get(id)?.status === 'done'}
                         />
                     </>
                 ) : (
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         <ListView
                             groups={groups}
-                            onOpen={openTask}
+                            onOpen={(task) => openItem({ kind: 'task', id: task.id })}
                             onToggle={toggle}
                             onAdd={(group) =>
                                 open({
@@ -286,21 +355,24 @@ export function CalendarView({ view, timeZone, ...props }: CalendarProps & { vie
                                     seed: { date: group.seed.dueOn ?? '', startMinute: null },
                                 })
                             }
+                            onMoreDone={data.moreDone ? moreDone : null}
+                            loadingDone={loadingDone}
                         />
                     </div>
                 )}
             </div>
 
-            {panel === null ? null : (
+            {draft === null ? null : (
                 <ItemPanel
-                    key={panel.id}
-                    target={panel.target}
+                    key={draft.key}
+                    draft={live === null ? draft : { ...draft, target: live }}
                     timeZone={timeZone}
                     today={today}
                     limit={data.limit}
                     onSubmit={submit}
-                    onDelete={() => remove(panel.target)}
-                    onClose={() => setPanel(null)}
+                    onDelete={() => live !== null && remove(live.kind, live.item)}
+                    onClose={close}
+                    onRefusedLate={refusedLate}
                 />
             )}
         </div>

@@ -24,7 +24,7 @@ export function TaskCheckbox({
                 onToggle();
             }}
             className={cx(
-                'relative z-[2] grid shrink-0 place-items-center rounded-row focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:size-9',
+                'relative z-[2] grid shrink-0 place-items-center rounded-row focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:size-11',
                 className,
             )}
         >

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { groupTasks } from './groups';
-import { buildWeek } from './placement';
+import { buildWeek, fitLanes } from './placement';
 import type { Event, Task } from '@/types';
 
 const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
@@ -10,6 +10,7 @@ const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
     startMinute: null,
     durationMinutes: null,
     tag: null,
+    doneAt: null,
     ...over,
 });
 
@@ -38,6 +39,57 @@ describe('week placement', () => {
             ['a', 0, 2],
             ['b', 1, 2],
         ]);
+    });
+
+    it('keeps every item of a crowded hour reachable when only two fit side by side', () => {
+        const at = { dueOn: '2026-12-29', startMinute: 600, durationMinutes: 60 };
+        const days = buildWeek({
+            weekStart: '2026-12-28',
+            timeZone: 'UTC',
+            events: [],
+            tasks: [
+                // Done, so it gives its place to an open one.
+                task({ id: 'a', ...at, status: 'done' }),
+                ...['b', 'c', 'd', 'e', 'f'].map((id) => task({ id, ...at })),
+                task({ id: 'alone', ...at, startMinute: 900 }),
+            ],
+        });
+
+        const { shown, more } = fitLanes(column(days, '2026-12-29')?.placed ?? [], 2);
+        expect(shown.map((item) => [item.id, item.lane, item.lanes, item.besideMore])).toEqual([
+            ['b', 0, 2, true],
+            ['c', 1, 2, true],
+            ['alone', 0, 1, false],
+        ]);
+        expect(more.map(({ startMinute, items }) => [startMinute, items.map((item) => item.id)])).toEqual([
+            [600, ['d', 'e', 'f', 'a']],
+        ]);
+    });
+
+    it('moves the days an event fills to the all-day row, and keeps its short ends in the hours', () => {
+        const days = buildWeek({
+            weekStart: '2026-12-28',
+            timeZone: 'UTC',
+            events: [event({ id: 'trip', startsAt: '2026-12-29T09:00:00Z', endsAt: '2026-12-31T08:00:00Z' })],
+            tasks: [
+                task({ id: 'finished', dueOn: '2026-12-30', status: 'done' }),
+                task({ id: 'open', dueOn: '2026-12-30' }),
+                task({ id: 'timed', dueOn: '2026-12-30', startMinute: 600, durationMinutes: 60 }),
+            ],
+        });
+
+        const allDay = days.map((day) => day.allDay.map((item) => [item.id, item.startMinute, item.endMinute]));
+        const placed = days.map((day) => day.placed.map((item) => [item.id, item.lanes]));
+        expect(allDay.slice(1, 4)).toEqual([
+            [['trip', 540, 1440]],
+            [
+                ['trip', 0, 1440],
+                ['open', 0, 1440],
+                ['finished', 0, 1440],
+            ],
+            [],
+        ]);
+        expect(placed.slice(1, 4)).toEqual([[], [['timed', 1]], [['trip', 1]]]);
     });
 
     it('draws an event on the person\u2019s day, not the UTC day, far from UTC', () => {

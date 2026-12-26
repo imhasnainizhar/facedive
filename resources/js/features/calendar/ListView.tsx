@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Icon, cx } from '@/components/ui';
+import { Button, Icon, cx } from '@/components/ui';
 import { TaskCheckbox } from './Checkbox';
 import { clock, durationLabel, shortDate } from './dates';
 import type { GroupKey, TaskGroup } from './groups';
@@ -11,11 +11,17 @@ type Props = {
     onOpen: (task: Task) => void;
     onToggle: (id: string) => void;
     onAdd: (group: TaskGroup) => void;
+    /** Null when every done task is here. */
+    onMoreDone: (() => void) | null;
+    loadingDone: boolean;
 };
 
 function Row({ task, onOpen, onToggle }: { task: Task } & Pick<Props, 'onOpen' | 'onToggle'>) {
     const done = task.status === 'done';
-    const timed = task.dueOn !== null && task.startMinute !== null;
+    const day = task.dueOn === null ? '' : shortDate(task.dueOn);
+    const time = task.dueOn === null || task.startMinute === null ? '' : clock(task.startMinute);
+    const length = time === '' || task.durationMinutes === null ? '' : durationLabel(task.durationMinutes);
+    const tag = task.tag === null ? null : <TagChip tag={task.tag} />;
 
     return (
         <li className="flex items-center gap-1 rounded-row pl-1 hover:bg-hover">
@@ -29,29 +35,37 @@ function Row({ task, onOpen, onToggle }: { task: Task } & Pick<Props, 'onOpen' |
             <button
                 type="button"
                 onClick={() => onOpen(task)}
-                className="flex min-h-[34px] min-w-0 flex-1 items-center gap-2 rounded-row py-1 pl-1 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:min-h-11"
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-1 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
             >
-                <span className={cx('min-w-0 flex-1 break-words', done ? 'text-secondary line-through' : 'text-text')}>
+                <span
+                    title={task.title}
+                    className={cx(
+                        'line-clamp-2 min-w-0 wrap-anywhere md:flex-1',
+                        done ? 'text-secondary line-through' : 'text-text',
+                    )}
+                >
                     {task.title}
                 </span>
-                <span className="w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary">
-                    {task.dueOn === null ? '' : shortDate(task.dueOn)}
+                {day === '' && task.tag === null ? null : (
+                    <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary md:hidden">
+                        {[day, time, length].map((text) => (text === '' ? null : <span key={text}>{text}</span>))}
+                        {tag}
+                    </span>
+                )}
+                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
+                    {day}
                 </span>
-                <span className="hidden w-12 shrink-0 tabular-nums text-secondary md:block">
-                    {timed && task.startMinute !== null ? clock(task.startMinute) : ''}
-                </span>
+                <span className="hidden w-12 shrink-0 tabular-nums text-secondary md:block">{time}</span>
                 <span className="hidden w-[84px] shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
-                    {timed && task.durationMinutes !== null ? durationLabel(task.durationMinutes) : ''}
+                    {length}
                 </span>
-                <span className="hidden w-24 shrink-0 md:block">
-                    {task.tag === null ? null : <TagChip tag={task.tag} />}
-                </span>
+                <span className="hidden w-24 shrink-0 md:block">{tag}</span>
             </button>
         </li>
     );
 }
 
-export function ListView({ groups, onOpen, onToggle, onAdd }: Props) {
+export function ListView({ groups, onOpen, onToggle, onAdd, onMoreDone, loadingDone }: Props) {
     const [closed, setClosed] = useState<ReadonlySet<GroupKey>>(new Set());
 
     function toggle(key: GroupKey) {
@@ -93,7 +107,15 @@ export function ListView({ groups, onOpen, onToggle, onAdd }: Props) {
                                         <Row key={task.id} task={task} onOpen={onOpen} onToggle={onToggle} />
                                     ))}
                                 </ul>
-                                {group.key === 'done' ? null : (
+                                {group.key === 'done' ? (
+                                    onMoreDone === null ? null : (
+                                        <div className="pl-1 pt-1">
+                                            <Button variant="text" loading={loadingDone} onClick={onMoreDone}>
+                                                Show more
+                                            </Button>
+                                        </div>
+                                    )
+                                ) : (
                                     <button
                                         type="button"
                                         onClick={() => onAdd(group)}

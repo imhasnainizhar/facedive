@@ -1,37 +1,54 @@
-import { MINUTES_PER_DAY, weekDays } from './dates';
+import { DEFAULT_TASK_MINUTES, MINUTES_PER_DAY, weekDays } from './dates';
 import type { IsoDate } from './dates';
-import { kindName } from './kinds';
+import type { IconName } from '@/components/ui';
+import { KINDS } from './kinds';
 import type { ItemKind } from './kinds';
 import { wallAt, wallLine } from './zone';
-import type { Event, Tag, Task } from '@/types';
+import type { Event, Task } from '@/types';
 
-export const DEFAULT_TASK_MINUTES = 60;
 /** Items shorter than this are drawn this tall, so they still lay out beside what is near them. */
 export const MIN_DRAWN_MINUTES = 20;
+/** An event that fills this much of a day goes to the all-day row, so it does not squeeze that day's tasks. */
+const LONG_EVENT_MINUTES = 720;
+/** What a "+N" button takes up in the hours, at its tallest: 44 pixels. */
+const MORE_MINUTES = 50;
 
-export type Placed = {
-    key: string;
+/** A stretch of one day. Of items that start together, a done one comes last. */
+type Span = { key: string; startMinute: number; endMinute: number; done?: boolean };
+/** Place in the row of items sharing a time, and how many there are, so each gets its own column. */
+type Lane = {
+    lane: number;
+    lanes: number;
+    /** The same for items that overlap, directly or through others. */
+    cluster: number;
+};
+
+/** The part of an item on one day, in the hours or in the all-day row; 0 to 1440 is the whole day. */
+export type DayItem = Span & {
     kind: ItemKind;
     id: string;
     title: string;
-    startMinute: number;
-    endMinute: number;
     done: boolean;
-    tag: Tag | null;
     /** What a screen reader hears first, for example "Task" or "Google Calendar event". */
     kindName: string;
-    /** Place in the row of items sharing a time, and how many there are, so each gets its own column. */
-    lane: number;
-    lanes: number;
+    /** Null for an item with a checkbox. */
+    icon: IconName | null;
+    /** The background of the block. */
+    look: string;
 };
 
-export type DayColumn = { date: IsoDate; allDay: Task[]; placed: Placed[] };
+export type Placed = DayItem & Lane;
 
-function taskSegment(task: Task): Omit<Placed, 'lane' | 'lanes'> | null {
-    if (task.dueOn === null || task.startMinute === null) return null;
-    const start = Math.max(0, Math.min(MINUTES_PER_DAY - 1, task.startMinute));
+export type DayColumn = { date: IsoDate; allDay: DayItem[]; placed: Placed[] };
+
+/** A task's stretch of its day; the whole day when it has no start time. */
+function taskItem(task: Task): DayItem {
+    const timed = task.startMinute !== null;
+    const start = Math.max(0, Math.min(MINUTES_PER_DAY - 1, task.startMinute ?? 0));
     // A task ends by midnight of its own day (BR-TSK-05): the day number never moves, only the end is capped.
-    const end = Math.min(MINUTES_PER_DAY, start + (task.durationMinutes ?? DEFAULT_TASK_MINUTES));
+    const end = timed
+        ? Math.min(MINUTES_PER_DAY, start + (task.durationMinutes ?? DEFAULT_TASK_MINUTES))
+        : MINUTES_PER_DAY;
     return {
         key: `task-${task.id}`,
         kind: 'task',
@@ -40,18 +57,15 @@ function taskSegment(task: Task): Omit<Placed, 'lane' | 'lanes'> | null {
         startMinute: start,
         endMinute: end,
         done: task.status === 'done',
-        tag: task.tag,
-        kindName: kindName('task', null),
+        kindName: KINDS.task.spokenName(task),
+        icon: KINDS.task.icon(task),
+        look: KINDS.task.look(task),
     };
 }
 
 /** The part of an event on each day of the week, from the person's own wall clock at each end. */
-function eventSegments(
-    event: Event,
-    days: readonly IsoDate[],
-    timeZone: string,
-): Map<IsoDate, Omit<Placed, 'lane' | 'lanes'>> {
-    const found = new Map<IsoDate, Omit<Placed, 'lane' | 'lanes'>>();
+function eventItems(event: Event, days: readonly IsoDate[], timeZone: string): Map<IsoDate, DayItem> {
+    const found = new Map<IsoDate, DayItem>();
     const startsAt = Date.parse(event.startsAt);
     const endsAt = Date.parse(event.endsAt);
     if (Number.isNaN(startsAt) || Number.isNaN(endsAt)) return found;
@@ -72,20 +86,31 @@ function eventSegments(
             startMinute: from - dayStart,
             endMinute: to - dayStart,
             done: false,
-            tag: null,
-            kindName: kindName('event', event.source),
+            kindName: KINDS.event.spokenName(event),
+            icon: KINDS.event.icon(event),
+            look: KINDS.event.look(event),
         });
     }
     return found;
 }
 
+function doneLast(a: { done?: boolean }, b: { done?: boolean }): number {
+    return Number(a.done ?? false) - Number(b.done ?? false);
+}
+
+function drawnEnd({ startMinute, endMinute }: Span): number {
+    return Math.max(endMinute, startMinute + MIN_DRAWN_MINUTES);
+}
+
 /** Gives every item in one day its column: items that overlap in time sit side by side and never cover each other. */
-export function layoutLanes(items: readonly Omit<Placed, 'lane' | 'lanes'>[]): Placed[] {
+export function layoutLanes<T extends Span>(items: readonly T[]): (T & Lane)[] {
     const sorted = [...items].sort(
-        (a, b) => a.startMinute - b.startMinute || b.endMinute - a.endMinute || a.key.localeCompare(b.key),
+        (a, b) =>
+            a.startMinute - b.startMinute || doneLast(a, b) || b.endMinute - a.endMinute || a.key.localeCompare(b.key),
     );
-    const result: Placed[] = [];
-    let cluster: Placed[] = [];
+    const result: (T & Lane)[] = [];
+    let cluster: (T & Lane)[] = [];
+    let clusters = 0;
     let clusterEnd = 0;
     let laneEnds: number[] = [];
 
@@ -94,20 +119,56 @@ export function layoutLanes(items: readonly Omit<Placed, 'lane' | 'lanes'>[]): P
         result.push(...cluster);
         cluster = [];
         laneEnds = [];
+        clusters += 1;
         clusterEnd = 0;
     };
 
     for (const item of sorted) {
         if (cluster.length > 0 && item.startMinute >= clusterEnd) close();
-        const drawnEnd = Math.max(item.endMinute, item.startMinute + MIN_DRAWN_MINUTES);
-        let lane = laneEnds.findIndex((end) => end <= item.startMinute);
+        const end = drawnEnd(item);
+        let lane = laneEnds.findIndex((taken) => taken <= item.startMinute);
         if (lane === -1) lane = laneEnds.length;
-        laneEnds[lane] = drawnEnd;
-        cluster.push({ ...item, lane, lanes: 1 });
-        clusterEnd = Math.max(clusterEnd, drawnEnd);
+        laneEnds[lane] = end;
+        cluster.push({ ...item, lane, lanes: 1, cluster: clusters });
+        clusterEnd = Math.max(clusterEnd, end);
     }
     close();
     return result;
+}
+
+/** Items with no room beside the others, behind one "+N" button at `startMinute`. */
+export type More<T> = { startMinute: number; items: T[] };
+
+/**
+ * Keeps at most `max` items side by side. The rest go behind buttons near where they start, and every item that would
+ * reach a button is marked `besideMore`, so it can leave room for it.
+ */
+export function fitLanes<T extends Span & Lane>(
+    items: readonly T[],
+    max: number,
+): { shown: (T & { besideMore: boolean })[]; more: More<T>[] } {
+    const more: More<T>[] = [];
+    for (const item of items) {
+        if (item.lane < max) continue;
+        const near = more.at(-1);
+        if (near !== undefined && item.startMinute < near.startMinute + MORE_MINUTES) near.items.push(item);
+        else more.push({ startMinute: item.startMinute, items: [item] });
+    }
+
+    const reaches = (item: T) =>
+        more.some(({ startMinute }) => item.startMinute < startMinute + MORE_MINUTES && drawnEnd(item) > startMinute);
+    const besideMore = new Set(items.filter(reaches).map((item) => item.cluster));
+
+    return {
+        shown: items
+            .filter((item) => item.lane < max)
+            .map((item) => ({
+                ...item,
+                lanes: Math.min(item.lanes, max),
+                besideMore: besideMore.has(item.cluster),
+            })),
+        more,
+    };
 }
 
 export function buildWeek({
@@ -122,22 +183,22 @@ export function buildWeek({
     timeZone: string;
 }): DayColumn[] {
     const days = weekDays(weekStart);
-    const timed = new Map<IsoDate, Omit<Placed, 'lane' | 'lanes'>[]>(days.map((day) => [day, []]));
-    const allDay = new Map<IsoDate, Task[]>(days.map((day) => [day, []]));
+    const timed = new Map<IsoDate, DayItem[]>(days.map((day) => [day, []]));
+    const allDay = new Map<IsoDate, DayItem[]>(days.map((day) => [day, []]));
 
-    for (const task of tasks) {
-        if (task.dueOn === null) continue;
-        const segment = taskSegment(task);
-        if (segment === null) allDay.get(task.dueOn)?.push(task);
-        else timed.get(task.dueOn)?.push(segment);
-    }
     for (const event of events) {
-        for (const [date, segment] of eventSegments(event, days, timeZone)) timed.get(date)?.push(segment);
+        for (const [date, item] of eventItems(event, days, timeZone)) {
+            const long = item.endMinute - item.startMinute >= LONG_EVENT_MINUTES;
+            (long ? allDay : timed).get(date)?.push(item);
+        }
+    }
+    for (const task of tasks) {
+        if (task.dueOn !== null) (task.startMinute === null ? allDay : timed).get(task.dueOn)?.push(taskItem(task));
     }
 
     return days.map((date) => ({
         date,
-        allDay: allDay.get(date) ?? [],
+        allDay: (allDay.get(date) ?? []).sort(doneLast),
         placed: layoutLanes(timed.get(date) ?? []),
     }));
 }
