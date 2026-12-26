@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # Agreed for later milestones
 
@@ -17,7 +17,7 @@ Each becomes its own area file, in full, when its milestone starts.
 - BH-RUN-04 The calendar shows each run as planned, running, done, failed or waiting for the person, and opens its result.
 - BR-RUN-05 A person can cancel a planned run and stop a running one.
 - BR-RUN-06 A run follows the agent's limits: it asks before deleting, inviting or posting to Slack.
-- BR-RUN-07 Runs use the AI allowance and credits on the platform, and the person's own keys in self-host. `ASSUMED 2026-12-26`
+- BR-RUN-07 A person chooses what powers a run: an API key (the platform's, paid from allowance and credits, or their own in self-host), their ChatGPT plan, or a runner they set up once in their own Claude or ChatGPT app. Each choice is offered only where its provider allows it. (U-30, U-31)
 - BR-RUN-08 A schedule a person made inside the Claude or ChatGPT app appears here only when that app reports it through our connector. It is labelled as reported, and we never claim the list is complete.
 
 ## Memory
