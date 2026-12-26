@@ -7,10 +7,11 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { newKey } from '../calendar/form';
 import type { ItemKind, ItemOf } from '../calendar/kinds';
 import { storeOf } from '../calendar/store';
-import { agentApi, GONE, mayBeStored } from './api';
-import type { AgentApi, Outcome } from './api';
+import { agentApi, GONE, mayBeStored, UNREADABLE } from './api';
+import type { AgentApi, Failure, Outcome } from './api';
 import { followTurn } from './live';
 import type { Follow } from './live';
+import { GENERIC } from '@/lib/http';
 import type { Change, Chat, Model, Part, SharedProps, Turn } from '@/types';
 
 /** What the panel shows. Not the shared prop `AgentState` of types.ts, which only says whether the agent is ready. */
@@ -55,14 +56,23 @@ const MOVES_ITEM: readonly Change['state'][] = ['applied', 'undone'];
 /** A change's state only goes forward: asked, then applied or kept; applied, then undone. */
 const STEP: Record<Change['state'], number> = { asked: 0, applied: 1, kept: 1, undone: 2 };
 
+/** A refusal the server gave about this change (409), as against a request that never got through. */
+function isRefusal(failed: Failure): boolean {
+    return failed.status === 409 || (failed.status === undefined && !mayBeStored(failed));
+}
+
+/** The answer of a turn the server no longer knows: it ended, as far as this tab can tell. */
+const ENDED = 'stopped';
+
+/** What a `problem` is about, so that it goes when that is no longer true. */
+type About = 'busy' | 'loading' | null;
+
 export function canSendFrom(view: AgentView): boolean {
     return view.draft.trim() !== '' && !view.sending && !isBusy(view);
 }
 
 /** The calendar's side of the agent: what the server says an item is now, or null once it is gone. */
-export type Calendar = {
-    applyFromAgent: (kind: ItemKind, id: string, row: ItemOf[ItemKind] | null) => void;
-};
+export type Calendar = { applyFromAgent: (kind: ItemKind, id: string, row: ItemOf[ItemKind] | null) => void };
 
 export type Options = {
     api?: AgentApi;
@@ -109,9 +119,13 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
     /** Every (change, state) that has reached the calendar. */
     const reached = new Set<string>();
     const answering = new Set<string>();
+    let about: About = null;
 
     function set(next: Partial<AgentView>) {
+        const wasBusy = isBusy(state);
         state = { ...state, ...next };
+        if (about === 'busy' && wasBusy && !isBusy(state)) state = { ...state, problem: null };
+        if (state.problem === null) about = null;
         const moved = Object.keys(state.refused).filter((id) => {
             const now = furthest.get(id)?.state;
             return now !== undefined && now !== refusedAt.get(id);
@@ -125,8 +139,14 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         for (const listener of listeners) listener();
     }
 
-    function report(message: string) {
+    function report(message: string, subject: About = null) {
         set({ problem: message });
+        about = subject;
+    }
+
+    /** What was wrong with loading is not true any more. */
+    function loaded() {
+        if (about === 'loading') set({ problem: null });
     }
 
     function refuse(change: Change, message: string) {
@@ -193,6 +213,10 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
                         return opened;
                     }
                     const found = opened.value.turns.find(({ id }) => id === turn.id) ?? null;
+                    // A turn this page cannot read still runs: it is read again, not given up.
+                    if (found === null && opened.value.unreadable?.includes(turn.id) === true) {
+                        return { ok: false, message: GENERIC, code: UNREADABLE };
+                    }
                     if (found === null) forget(turn.id);
                     return { ok: true, value: found };
                 },
@@ -204,9 +228,16 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         );
     }
 
-    /** A turn that is gone no longer runs, whatever was last seen of it. */
+    /** A turn that is gone no longer runs, whatever was last seen of it: it leaves the screen as ended. */
     function forget(id: string) {
-        if (state.runningId === id) set({ runningId: null });
+        watching.delete(id);
+        const turns = state.turns.map((turn) => {
+            if (turn.id !== id || turn.status !== 'running') return turn;
+            const ended = { ...turn, status: ENDED, activity: null } satisfies Turn;
+            finished.set(id, ended);
+            return ended;
+        });
+        set({ turns, ...(state.runningId === id ? { runningId: null } : {}) });
     }
 
     function unwatch(id: string) {
@@ -216,6 +247,8 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
 
     function show(chat: Chat, opened: readonly Turn[]) {
         const turns = opened.map(accept);
+        // The server holds the message that is still waiting to be sent again: the chat shows it, so it is not new.
+        if (composed?.chatId === chat.id && turns.at(-1)?.message === composed.message) composed = null;
         const live = turns.find(({ status }) => status === 'running');
         const over = turns.some(({ id }) => id === state.runningId);
         set({
@@ -234,8 +267,9 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return;
         if (!listed.ok) {
             starting = 'idle';
-            return report(listed.message);
+            return report(listed.message, 'loading');
         }
+        loaded();
         set({ chats: listed.value });
         const latest = listed.value[0];
         starting = 'loaded';
@@ -248,7 +282,8 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const view = ++views;
         const opened = await api.openChat(id);
         if (closed || view !== views) return;
-        if (!opened.ok) return report(opened.message);
+        if (!opened.ok) return report(opened.message, 'loading');
+        loaded();
         show(opened.value.chat, opened.value.turns);
     }
 
@@ -281,7 +316,7 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         if (closed) return { ok: true, value: undefined };
         set({ sending: false });
         if (!sent.ok) {
-            report(sent.message);
+            report(sent.message, sent.code === 'busy' ? 'busy' : null);
             if (sent.code === 'busy') await learnRunning();
             return sent;
         }
@@ -355,8 +390,30 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
         const replied = await ask();
         answering.delete(change.id);
         if (closed) return;
-        if (!replied.ok) return refuse(change, replied.message);
+        if (!replied.ok) {
+            if (!isRefusal(replied)) return report(replied.message);
+            refuse(change, replied.message);
+            // Answered the other way elsewhere: the card must show what it is now, not keep asking.
+            if (replied.code === 'answered') await reread(change);
+            return;
+        }
         answered([replied.value]);
+    }
+
+    /** Reads the chat of a change again, when it is the one on screen. */
+    async function reread(change: Change): Promise<void> {
+        const holder = state.turns.find(({ parts }) =>
+            parts.some((part) => part.kind === 'change' && part.change.id === change.id),
+        );
+        if (holder === undefined) return;
+        const opened = await api.openChat(holder.chatId);
+        if (closed || !opened.ok || state.chat?.id !== opened.value.chat.id) return;
+        const turns = opened.value.turns.map(accept);
+        set({ turns });
+        const now = turns
+            .flatMap(({ parts }) => parts)
+            .find((part) => part.kind === 'change' && part.change.id === change.id);
+        if (now !== undefined) reach([now]);
     }
 
     async function undoAll(turn: Turn): Promise<void> {
