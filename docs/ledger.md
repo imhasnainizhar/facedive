@@ -25,3 +25,4 @@ the project uses them), constraint (scope, limits).
 | U-16 | "we will have two modes: self host and platform. for platform, billings gets enabled and for self host, user use byok with no billings like things" | business | active | |
 | U-17 | "now design ui interface. with main page when user is not signed in inspired by roverfab.com and just copy first two sections and footer area. not between xtwo spilit sections. we will have non-boder radius grid of features" | business | active | |
 | U-18 | "use my chrome browser" (to view roverfab.com for the landing page reference) | working | not possible in this cloud session: no Chrome tools | |
+| U-19 | "amke ui modern and dark. with multiple accent option in artifact for my choosing" | constraint | active; accent not picked yet | docs/design-system/ once picked |
