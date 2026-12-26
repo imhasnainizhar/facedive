@@ -38,3 +38,6 @@ the project uses them), constraint (scope, limits).
 | U-29 | "give me list of 30 names" | working | open: 30 given, no name chosen | |
 | U-30 | "can we not run it using chatgpt subscription account?" | business | active: wanted; possible through Sign in with ChatGPT, see docs/architecture/agent-runs.md | rules/later-milestones.md |
 | U-31 | "can we not set schedules for those platforms from this platform?" | business | active: wanted; no API creates them inside the apps, a one-time runner is the way round | rules/later-milestones.md |
+| U-32 | "open source it" (answers whether the self-host version will be open source) | constraint | active | docs/architecture/agent-runs.md, LICENSE |
+| U-33 | "create multiple commits on my name" | working | active: the user is the author of every commit, and work goes in as several focused commits | |
+| U-34 | "Rewrite old commits" (put the user's name on the 15 earlier commits of the working branch; approves replacing that branch's history once) | working | done 2026-12-26 | |

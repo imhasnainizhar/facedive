@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # Agent runs: what the providers allow
 
@@ -17,7 +17,7 @@ Checked 2026-12-26. Claude pages were read in full. OpenAI pages could not be op
 - **Our own scheduler starts every run at its time**, through the providers' APIs. Rejected: the providers' built-in schedules. Claude's can start late and has no documented one-time run, and two sources of truth would drift.
 - **A person chooses what powers a run** (U-30, U-31). The calendar is the same for all three:
   1. **API key**: Managed Agents or the Agents API. Exact start, full status and result. The platform's own key, or the person's in self-host.
-  2. **Their ChatGPT plan**: Sign in with ChatGPT with plan usage. OpenAI offers it to all open-source apps, and to selected commercial partners in a limited trial, by interest form. It covers Responses API requests only (`store: false`, `stream: true`), so our own agent loop does the work. Not confirmed: that the terms allow unattended runs, and where a hosted app may keep the token (one secondary source says only on the person's side).
+  2. **Their ChatGPT plan**: Sign in with ChatGPT with plan usage. OpenAI offers it to all open-source apps, and to selected commercial partners in a limited trial, by interest form. It covers Responses API requests only (`store: false`, `stream: true`), so our own agent loop does the work. Facedive is open source (U-32), so the open-source route applies to a copy people run themselves once the repository is public; whether it also covers our hosted, paid platform is not confirmed. Not confirmed either: that the terms allow unattended runs, and where a hosted app may keep the token (one secondary source says only on the person's side).
   3. **A runner in their own Claude or ChatGPT app**: set up once by the person, then steered from our calendar. Claude: a routine with an API trigger, which we call with the slot's instructions. Or, for either app and with no token to store: a repeating scheduled task that asks our connector "what is due now" and does it. Work shows in their own app and uses their own plan.
 - **Runner limits.** Claude routine: 30 starts an hour, a repeated call starts a second session, the saved prompt must say to follow the text we send. Its docs name internal tools as callers and do not say whether a hosted product may keep other people's routine tokens, so self-host first. The "what is due" form starts only as often as the repeating task runs, and ChatGPT may hold writes for approval. This form is our own design and is unproven.
 - **Never route requests through a Claude plan ourselves.** Anthropic does not allow it.
