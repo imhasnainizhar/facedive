@@ -591,3 +591,38 @@ async fn of_two_messages_sent_at_once_one_is_answered(app: Application) -> larav
 
     Ok(())
 }
+
+/// A provider whose connection is cut after some words, as a stream that breaks or goes silent is.
+struct Cut;
+
+impl TextProvider for Cut {
+    async fn stream_step(&self, _request: &StepRequest) -> laravel::Result<StepStream> {
+        let _http = laravel::http::client::fake().with("*", laravel::http::client::failed_connection());
+        let cut = laravel::http::client::get("https://provider.example/stream")
+            .await
+            .unwrap_err();
+        let words = Ok(StepEvent::TextDelta {
+            id: "text".into(),
+            delta: "Starting an answer ".into(),
+        });
+
+        Ok(stream::iter([words, Err(cut.into())]).boxed())
+    }
+}
+
+#[laravel::test]
+async fn a_connection_cut_in_the_middle_of_an_answer_says_the_provider_is_not_answering_and_keeps_the_words(
+    _app: Application,
+) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+    let turn = running_turn(&chat, Provider::Anthropic).await?;
+    run::start(turn.clone(), ProviderTarget::custom_named("anthropic", Cut)).await?;
+
+    let failed = ended(&turn).await?;
+
+    assert_eq!(failed["notice"]["code"], "unavailable");
+    assert_eq!(parts(&failed), ["text: Starting an answer "]);
+
+    Ok(())
+}

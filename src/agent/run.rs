@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, StoppedBy};
 use laravel::ai::{InsufficientCredits, Overloaded, ProviderError, RateLimited};
-use laravel::http::client::ConnectionError;
+use laravel::http::client::{ConnectionError, Error as HttpError};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -472,7 +472,12 @@ fn notice_of(error: &laravel::Error, provider: Provider) -> NoticeCode {
             NoticeCode::RateLimited
         };
     }
-    if error.is::<Overloaded>() || error.is::<ConnectionError>() || error.is::<task::TimedOut>() {
+    // A stream cut in the middle, and one that stays silent too long, come as the client's own error, not as its parts.
+    let connection = error.is::<ConnectionError>()
+        || error
+            .downcast_ref::<HttpError>()
+            .is_some_and(|error| matches!(error, HttpError::Connection(_)));
+    if error.is::<Overloaded>() || connection || error.is::<task::TimedOut>() {
         return NoticeCode::Unavailable;
     }
     let Some(error) = error.downcast_ref::<ProviderError>() else {
