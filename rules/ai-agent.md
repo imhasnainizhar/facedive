@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 2 | Updated: 2026-12-26
 
 # AI agent
 
@@ -16,8 +16,8 @@ The agent is a chat beside the calendar that plans a person's time by changing t
 ## Undo and asking first
 - BH-AGT-10 Each change appears in the chat as one line that names the item and what changed, with Undo beside it. The calendar and list show the change at once, without a reload.
 - BH-AGT-11 Undo puts back exactly the fields the agent changed. An added item is deleted, a deleted item comes back.
-- BH-AGT-12 If the item was changed again after the agent changed it, Undo changes nothing and says "This was changed again since, so it was left as it is". `ASSUMED 2026-12-26`
-- BH-AGT-13 Undo stays available for 30 days, also after a reload. `ASSUMED 2026-12-26`
+- BH-AGT-12 If the item was changed again after the agent changed it, Undo changes nothing and says "This was changed again since, so it was left as it is". The day, start and length of a task count as one, and so do the start and end of an event. `ASSUMED 2026-12-26`
+- BH-AGT-13 Undo stays available for 30 days, also after a reload. For a delete they start when the person pressed Delete. `ASSUMED 2026-12-26`
 - BH-AGT-14 When the agent made two or more changes for one message, "Undo all" undoes every one of them that can still be undone and says how many were left. `ASSUMED 2026-12-26`
 - BH-AGT-15 To delete, the agent shows the items by name with Delete and Keep. Nothing is deleted until the person presses Delete. The question stays open until it is answered, and answering it twice has no further effect.
 
@@ -51,7 +51,7 @@ The agent is a chat beside the calendar that plans a person's time by changing t
 - BR-AGT-34 On the platform the agent is not shown to anyone until plans and the monthly AI allowance exist, so nobody can run up a cost that is not counted. `DEFERRED 2026-12-26` to the billing milestone; the plan rules are in later-milestones.md.
 
 ## When something fails
-- BH-AGT-35 The person reads what went wrong in plain words, and can try again without typing the message again: the key was refused; the provider account is out of credit; too many requests, try again in a moment; the provider is not answering; the model declined to answer; the chat is too long, start a new one.
+- BH-AGT-35 The person reads what went wrong in plain words, and can try again without typing the message again: the key was refused; the provider account is out of credit; too many requests, try again in a moment; the provider is not answering; the model declined to answer; the chat is too long, start a new one; the answer reached its longest length and stopped there.
 - BH-AGT-36 Changes made before a failure stay, are listed, and can be undone.
 - NF-AGT-37 Everything in the panel can be done with a keyboard alone and meets WCAG 2.2 AA. New answers are announced to screen readers without reading every word as it arrives. `ASSUMED 2026-12-26`
 - NF-AGT-38 At 390 pixels wide the panel fills the screen and nothing is cut off.
