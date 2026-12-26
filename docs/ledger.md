@@ -28,3 +28,4 @@ the project uses them), constraint (scope, limits).
 | U-19 | "amke ui modern and dark. with multiple accent option in artifact for my choosing" | constraint | active; accent not picked yet | docs/design-system/ once picked |
 | U-20 | "take inspration from notion" (its look and calm; U-01 still rules out its complexity) | constraint | active | docs/design-system/ once picked |
 | U-21 | "use chromme or browser in your cloud anyway" (to view the reference site) | working | active, supersedes U-18 | |
+| U-22 | "ufffffff. make ui inspired completely from notion" | constraint | active; strengthens U-20: Notion's look and interaction patterns throughout, dark (U-19). Square corners stay only on the landing feature grid (U-17). No Notion logo, artwork or wording | docs/design-system/ once picked |
