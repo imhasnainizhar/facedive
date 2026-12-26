@@ -1,8 +1,9 @@
 // What the panel edits, how it is checked, and what it becomes when sent. Pure, so it can be tested without a page.
 
-import { MINUTES_PER_DAY, parseDate } from './dates';
-import type { EventFields, TaskFields } from './api';
-import { DEFAULT_TASK_MINUTES } from './placement';
+import type { EventFields, FieldsOf, PatchOf, TaskFields } from './api';
+import { DEFAULT_START_MINUTE, DEFAULT_TASK_MINUTES, FIRST_YEAR, LAST_YEAR, MINUTES_PER_DAY, parseDate } from './dates';
+import type { IsoDate } from './dates';
+import type { ItemKind, ItemOf } from './kinds';
 import { instantAt, isoOfInstant, wallAt } from './zone';
 import type { Event, Tag, Task } from '@/types';
 
@@ -31,7 +32,7 @@ export const EMPTY_VALUES: FormValues = {
     status: 'todo',
 };
 
-export function valuesOfTask(task: Task): FormValues {
+function valuesOfTask(task: Task): FormValues {
     return {
         title: task.title,
         date: task.dueOn ?? '',
@@ -42,7 +43,7 @@ export function valuesOfTask(task: Task): FormValues {
     };
 }
 
-export function valuesOfEvent(event: Event, timeZone: string): FormValues {
+function valuesOfEvent(event: Event, timeZone: string): FormValues {
     const starts = Date.parse(event.startsAt);
     const minutes = Math.max(MIN_TASK_MINUTES, Math.round((Date.parse(event.endsAt) - starts) / 60_000));
     const wall = wallAt(starts, timeZone);
@@ -50,17 +51,26 @@ export function valuesOfEvent(event: Event, timeZone: string): FormValues {
 }
 
 function titleError(title: string): string | null {
-    const length = title.trim().length;
+    // Characters, as the server counts them: an emoji is one.
+    const length = Array.from(title.trim()).length;
     if (length === 0) return 'Give it a title.';
     if (length > TITLE_MAX) return `Keep the title under ${TITLE_MAX + 1} characters.`;
     return null;
 }
 
-export function taskErrors(values: FormValues): FormErrors {
+function dateError(date: string): string | null {
+    const civil = parseDate(date);
+    if (civil === null) return 'Pick a real date.';
+    if (civil.year < FIRST_YEAR || civil.year > LAST_YEAR) return `Pick a date from ${FIRST_YEAR} to ${LAST_YEAR}.`;
+    return null;
+}
+
+function taskErrors(values: FormValues): FormErrors {
     const errors: FormErrors = {};
     const title = titleError(values.title);
     if (title !== null) errors.title = title;
-    if (values.date !== '' && parseDate(values.date) === null) errors.date = 'Pick a real date.';
+    const date = values.date === '' ? null : dateError(values.date);
+    if (date !== null) errors.date = date;
     if (values.startMinute !== null && values.date === '') errors.time = 'Pick a day before a time.';
     if (values.startMinute !== null && values.date !== '') {
         if (values.durationMinutes < MIN_TASK_MINUTES || values.durationMinutes > MAX_TASK_MINUTES) {
@@ -72,17 +82,18 @@ export function taskErrors(values: FormValues): FormErrors {
     return errors;
 }
 
-export function eventErrors(values: FormValues): FormErrors {
+function eventErrors(values: FormValues): FormErrors {
     const errors: FormErrors = {};
     const title = titleError(values.title);
     if (title !== null) errors.title = title;
-    if (parseDate(values.date) === null) errors.date = 'Pick a day.';
+    const date = values.date === '' ? 'Pick a day.' : dateError(values.date);
+    if (date !== null) errors.date = date;
     if (values.startMinute === null) errors.time = 'Pick a start time.';
     if (values.durationMinutes < MIN_TASK_MINUTES) errors.duration = 'An event lasts at least 5 minutes.';
     return errors;
 }
 
-export function taskFieldsOf(values: FormValues): TaskFields {
+function taskFieldsOf(values: FormValues): TaskFields {
     const timed = values.date !== '' && values.startMinute !== null;
     return {
         title: values.title.trim(),
@@ -94,7 +105,7 @@ export function taskFieldsOf(values: FormValues): TaskFields {
 }
 
 /** The moments the event starts and ends: the wall time in the person's zone, then the real length after it. */
-export function eventFieldsOf(values: FormValues, timeZone: string): EventFields {
+function eventFieldsOf(values: FormValues, timeZone: string): EventFields {
     const start = instantAt({ date: values.date, minute: values.startMinute ?? 0 }, timeZone);
     return {
         title: values.title.trim(),
@@ -103,7 +114,102 @@ export function eventFieldsOf(values: FormValues, timeZone: string): EventFields
     };
 }
 
-/** One id per form, made once, so a second click or a retry names the same request (BH-TSK-17). */
+function changed<T extends object>(was: T, now: T): Partial<T> {
+    const patch: Partial<T> = {};
+    for (const key in now) if (now[key] !== was[key]) patch[key] = now[key];
+    return patch;
+}
+
+/** What one kind does with the panel's values. */
+export type KindForm<K extends ItemKind> = {
+    valuesOf: (item: ItemOf[K], timeZone: string) => FormValues;
+    /** What has to be filled in when the panel turns to this kind. */
+    filledIn: (values: FormValues, today: IsoDate) => Partial<FormValues>;
+    errors: (values: FormValues) => FormErrors;
+    fields: (values: FormValues, timeZone: string) => FieldsOf[K];
+    /** Only what the person changed, so a save never undoes a change made elsewhere. */
+    patch: (item: ItemOf[K], values: FormValues, timeZone: string) => PatchOf[K];
+    /** What a stored item still lacks of what was sent. */
+    missing: (item: ItemOf[K], sent: FieldsOf[K]) => PatchOf[K];
+    /** How a new item looks before the server answers. */
+    drawn: (id: string, fields: FieldsOf[K]) => ItemOf[K];
+    /** How a change looks before the server answers. */
+    drawnPatch: (patch: PatchOf[K]) => Partial<ItemOf[K]>;
+};
+
+export const taskForm: KindForm<'task'> = {
+    valuesOf: valuesOfTask,
+    filledIn: () => ({}),
+    errors: taskErrors,
+    fields: taskFieldsOf,
+    patch: (task, values) => ({
+        ...changed(taskFieldsOf(valuesOfTask(task)), taskFieldsOf(values)),
+        ...(values.status === task.status ? {} : { status: values.status }),
+    }),
+    missing: ({ title, dueOn, startMinute, durationMinutes, tag }, sent) =>
+        changed({ title, dueOn, startMinute, durationMinutes, tag }, sent),
+    drawn: (id, fields) => ({ id, status: 'todo', doneAt: null, ...fields }),
+    drawnPatch: (patch) =>
+        patch.status === undefined
+            ? patch
+            : { ...patch, doneAt: patch.status === 'done' ? new Date().toISOString() : null },
+};
+
+export const eventForm: KindForm<'event'> = {
+    valuesOf: valuesOfEvent,
+    filledIn: (values, today) => ({
+        date: values.date === '' ? today : values.date,
+        startMinute: values.startMinute ?? DEFAULT_START_MINUTE,
+    }),
+    errors: eventErrors,
+    fields: eventFieldsOf,
+    // The start is left alone unless its date or time changed: a wall time shown twice cannot say which one it was.
+    patch: (event, values, timeZone) => {
+        const was = valuesOfEvent(event, timeZone);
+        const now = eventFieldsOf(values, timeZone);
+        const title = now.title === event.title ? {} : { title: now.title };
+        if (values.date !== was.date || values.startMinute !== was.startMinute) {
+            return { ...title, startsAt: now.startsAt, endsAt: now.endsAt };
+        }
+        if (values.durationMinutes === was.durationMinutes) return title;
+        return { ...title, endsAt: isoOfInstant(Date.parse(event.startsAt) + values.durationMinutes * 60_000) };
+    },
+    missing: (event, sent) => ({
+        ...(event.title === sent.title ? {} : { title: sent.title }),
+        ...(Date.parse(event.startsAt) === Date.parse(sent.startsAt) ? {} : { startsAt: sent.startsAt }),
+        ...(Date.parse(event.endsAt) === Date.parse(sent.endsAt) ? {} : { endsAt: sent.endsAt }),
+    }),
+    drawn: (id, fields) => ({ id, source: 'own', ...fields }),
+    drawnPatch: (patch) => patch,
+};
+
+export type EditTarget<K extends ItemKind = ItemKind> = {
+    [P in K]: { mode: 'edit'; kind: P; item: ItemOf[P] };
+}[K];
+
+export function editTarget<K extends ItemKind>(kind: K, item: ItemOf[K]): EditTarget<K> {
+    return { mode: 'edit', kind, item };
+}
+
+export type PanelTarget =
+    | { mode: 'create'; kind: ItemKind; seed: { date: string; startMinute: number | null } }
+    | EditTarget;
+
+/** A panel as the person left it: enough to open it again with nothing lost. */
+export type Draft = {
+    /** Names the create request, so a second click or a retry is the same request (BH-TSK-17). */
+    key: string;
+    target: PanelTarget;
+    kind: ItemKind;
+    /** Only what the person changed; everything else follows the item. */
+    edits: Partial<FormValues>;
+    refusal: string | null;
+};
+
+export function newDraft(target: PanelTarget): Draft {
+    return { key: newKey(), target, kind: target.kind, edits: {}, refusal: null };
+}
+
 export function newKey(): string {
     if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
     const bytes = crypto.getRandomValues(new Uint8Array(16));

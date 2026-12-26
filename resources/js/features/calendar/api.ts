@@ -1,9 +1,14 @@
 // The task and event actions of docs/architecture/interface-contract.md. Every reply is checked before the rest of
 // the page sees it.
 
+import type { ItemKind, ItemOf } from './kinds';
 import type { Event, Limit, Tag, Task } from '@/types';
 
-export type Outcome<T = undefined> = { ok: true; value: T } | { ok: false; message: string; code: string | null };
+export type Failure = { ok: false; message: string; code: string | null };
+export type Outcome<T = undefined> = { ok: true; value: T } | Failure;
+
+/** The code of a failure that says the item is no longer there. */
+export const GONE = 'gone';
 
 const TAGS: readonly string[] = ['work', 'personal', 'admin', 'health'];
 
@@ -28,7 +33,8 @@ export function isTask(value: unknown): value is Task {
         isNullable(value.dueOn, isString) &&
         isNullable(value.startMinute, isNumber) &&
         isNullable(value.durationMinutes, isNumber) &&
-        isNullable(value.tag, isTag)
+        isNullable(value.tag, isTag) &&
+        isNullable(value.doneAt, isString)
     );
 }
 
@@ -54,17 +60,18 @@ function xsrfToken(): string {
 
 const GENERIC = 'Something went wrong. Please try again.';
 
-function failure(status: number, body: unknown): { ok: false; message: string; code: string | null } {
+function failure(status: number, body: unknown): Failure {
+    if (status === 404) return { ok: false, message: 'That item no longer exists.', code: GONE };
     if (isRecord(body) && isString(body.message) && body.message !== '') {
         return { ok: false, message: body.message, code: isString(body.code) ? body.code : null };
     }
-    if (status === 404) return { ok: false, message: 'That item no longer exists.', code: null };
     if (status === 403) return { ok: false, message: 'You cannot change this item.', code: null };
     return { ok: false, message: GENERIC, code: null };
 }
 
 async function send(method: string, path: string, body?: unknown): Promise<Outcome<unknown>> {
     let response: Response;
+    let text: string;
     try {
         response = await fetch(path, {
             method,
@@ -77,11 +84,11 @@ async function send(method: string, path: string, body?: unknown): Promise<Outco
             },
             body: body === undefined ? null : JSON.stringify(body),
         });
+        text = await response.text();
     } catch {
         return { ok: false, message: 'Could not reach the server. Check your connection and try again.', code: null };
     }
 
-    const text = await response.text();
     let parsed: unknown = null;
     if (text !== '') {
         try {
@@ -93,28 +100,35 @@ async function send(method: string, path: string, body?: unknown): Promise<Outco
     return response.ok ? { ok: true, value: parsed } : failure(response.status, parsed);
 }
 
-function unexpected(): { ok: false; message: string; code: null } {
+function unexpected(): Failure {
     return { ok: false, message: GENERIC, code: null };
 }
 
 export type TaskFields = Pick<Task, 'title' | 'dueOn' | 'startMinute' | 'durationMinutes' | 'tag'>;
 export type EventFields = Pick<Event, 'title' | 'startsAt' | 'endsAt'>;
 
-async function oneTask(sending: Promise<Outcome<unknown>>): Promise<Outcome<{ task: Task; limit: Limit | null }>> {
+export type FieldsOf = { task: TaskFields; event: EventFields };
+export type PatchOf = { task: Partial<TaskFields & Pick<Task, 'status'>>; event: Partial<EventFields> };
+
+export type Saved<T> = { item: T; limit: Limit | null };
+
+async function oneTask(sending: Promise<Outcome<unknown>>): Promise<Outcome<Saved<Task>>> {
     const result = await sending;
     if (!result.ok) return result;
     const body = result.value;
     if (isRecord(body) && isTask(body.task)) {
-        return { ok: true, value: { task: body.task, limit: isLimit(body.limit) ? body.limit : null } };
+        return { ok: true, value: { item: body.task, limit: isLimit(body.limit) ? body.limit : null } };
     }
     return unexpected();
 }
 
-async function oneEvent(sending: Promise<Outcome<unknown>>): Promise<Outcome<Event>> {
+async function oneEvent(sending: Promise<Outcome<unknown>>): Promise<Outcome<Saved<Event>>> {
     const result = await sending;
     if (!result.ok) return result;
     const body = result.value;
-    return isRecord(body) && isEvent(body.event) ? { ok: true, value: body.event } : unexpected();
+    return isRecord(body) && isEvent(body.event)
+        ? { ok: true, value: { item: body.event, limit: null } }
+        : unexpected();
 }
 
 async function nothing(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
@@ -122,17 +136,46 @@ async function nothing(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
     return result.ok ? { ok: true, value: undefined } : result;
 }
 
-export const api = {
-    createTask: (key: string, fields: TaskFields) => oneTask(send('POST', '/tasks', { key, ...nullsOmitted(fields) })),
-    updateTask: (id: string, patch: Partial<TaskFields> & { status?: Task['status'] }) =>
-        oneTask(send('PATCH', `/tasks/${id}`, patch)),
-    deleteTask: (id: string) => nothing(send('DELETE', `/tasks/${id}`)),
-    restoreTask: (id: string) => oneTask(send('POST', `/tasks/${id}/restore`)),
-    createEvent: (key: string, fields: EventFields) => oneEvent(send('POST', '/events', { key, ...fields })),
-    updateEvent: (id: string, patch: Partial<EventFields>) => oneEvent(send('PATCH', `/events/${id}`, patch)),
-    deleteEvent: (id: string) => nothing(send('DELETE', `/events/${id}`)),
-    restoreEvent: (id: string) => oneEvent(send('POST', `/events/${id}/restore`)),
+type KindApi<K extends ItemKind> = {
+    create: (key: string, fields: FieldsOf[K]) => Promise<Outcome<Saved<ItemOf[K]>>>;
+    update: (id: string, patch: PatchOf[K]) => Promise<Outcome<Saved<ItemOf[K]>>>;
+    remove: (id: string) => Promise<Outcome>;
+    restore: (id: string) => Promise<Outcome<Saved<ItemOf[K]>>>;
 };
+export type ItemApi = { [K in ItemKind]: KindApi<K> };
+
+export const itemApi: ItemApi = {
+    task: {
+        create: (key, fields) => oneTask(send('POST', '/tasks', { key, ...nullsOmitted(fields) })),
+        update: (id, patch) => oneTask(send('PATCH', `/tasks/${id}`, patch)),
+        remove: (id) => nothing(send('DELETE', `/tasks/${id}`)),
+        restore: (id) => oneTask(send('POST', `/tasks/${id}/restore`)),
+    },
+    event: {
+        create: (key, fields) => oneEvent(send('POST', '/events', { key, ...fields })),
+        update: (id, patch) => oneEvent(send('PATCH', `/events/${id}`, patch)),
+        remove: (id) => nothing(send('DELETE', `/events/${id}`)),
+        restore: (id) => oneEvent(send('POST', `/events/${id}/restore`)),
+    },
+};
+
+export type DonePage = { tasks: Task[]; moreDone: string | null };
+
+/** The done tasks after `cursor`, latest first (BH-TSK-18). */
+export async function fetchDone(cursor: string): Promise<Outcome<DonePage>> {
+    const result = await send('GET', `/tasks/done?before=${encodeURIComponent(cursor)}`);
+    if (!result.ok) return result;
+    const body = result.value;
+    if (
+        isRecord(body) &&
+        Array.isArray(body.tasks) &&
+        body.tasks.every(isTask) &&
+        isNullable(body.moreDone, isString)
+    ) {
+        return { ok: true, value: { tasks: body.tasks, moreDone: body.moreDone } };
+    }
+    return unexpected();
+}
 
 /** A new task leaves out what it does not have; the contract's `?` fields are absent, not null. */
 function nullsOmitted(fields: TaskFields): Partial<TaskFields> {

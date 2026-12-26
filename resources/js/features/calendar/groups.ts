@@ -29,12 +29,38 @@ function byDay(a: Task, b: Task): number {
     );
 }
 
+function latestDone(a: Task, b: Task): number {
+    return doneTime(b) - doneTime(a);
+}
+
+function doneTime(task: Task): number {
+    return task.doneAt === null ? 0 : Date.parse(task.doneAt);
+}
+
+/**
+ * The tasks the list may show. Done is loaded in pages, latest first; a done task the page knows only from an older
+ * week waits for its own page, so Done has no gaps (BH-TSK-18).
+ */
+export function listable(
+    tasks: readonly Task[],
+    { loaded, more }: { loaded: readonly Task[]; more: boolean },
+): readonly Task[] {
+    if (!more) return tasks;
+    const oldest = Math.min(...loaded.filter((task) => task.status === 'done').map(doneTime));
+    return tasks.filter((task) => task.status === 'todo' || doneTime(task) >= oldest);
+}
+
 function groupOf(task: Task, today: IsoDate, weekEnd: IsoDate): GroupKey {
     if (task.status === 'done') return 'done';
     if (task.dueOn === null) return 'none';
     if (task.dueOn < today) return 'overdue';
     if (task.dueOn === today) return 'today';
     return task.dueOn <= weekEnd ? 'week' : 'later';
+}
+
+function sorted(key: GroupKey, tasks: Task[]): Task[] {
+    if (key === 'none') return tasks;
+    return [...tasks].sort(key === 'done' ? latestDone : byDay);
 }
 
 /**
@@ -62,7 +88,7 @@ export function groupTasks(tasks: readonly Task[], today: IsoDate): TaskGroup[] 
         .map((key) => ({
             key,
             label: LABELS[key],
-            tasks: key === 'none' ? buckets[key] : [...buckets[key]].sort(byDay),
+            tasks: sorted(key, buckets[key]),
             seed: { dueOn: seeds[key] },
         }));
 }

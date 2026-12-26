@@ -1,17 +1,51 @@
-// The kinds of thing on the calendar, in one place. A new kind (a suggestion, later) is added here and the compiler
-// points at every spot that has to learn about it. Kinds are told apart by icon and words, never by colour alone.
+// The kinds of thing on the calendar, in one table. A new kind (a suggestion, an agent run) is an entry here, one in
+// itemApi and one in KIND_ROWS; the compiler asks for each. Kinds are told apart by icon and words, never by colour
+// alone (BH-EVT-04).
 
-import type { Event } from '@/types';
+import type { IconName } from '@/components/ui';
+import { eventForm, taskForm } from './form';
+import type { KindForm } from './form';
+import { TAG_TINT } from './tints';
+import type { Event, Task } from '@/types';
 
-export type ItemKind = 'task' | 'event';
+export type ItemOf = { task: Task; event: Event };
+export type ItemKind = keyof ItemOf;
+export type ItemRef = { kind: ItemKind; id: string };
 
-export const KIND_LABEL: Record<ItemKind, string> = {
-    task: 'Task',
-    event: 'Event',
+type Kind<K extends ItemKind> = {
+    label: string;
+    /** Counts towards the monthly limit (BR-TSK-08, BR-EVT-03). */
+    counted: boolean;
+    /** What a screen reader hears before the title. */
+    spokenName: (item: ItemOf[K]) => string;
+    /** The sign on its block; null for a kind that has a checkbox there. */
+    icon: (item: ItemOf[K]) => IconName | null;
+    /** The background of its block. */
+    look: (item: ItemOf[K]) => string;
+    readOnly: (item: ItemOf[K]) => boolean;
+    form: KindForm<K>;
 };
 
-/** What a screen reader hears before the title: Google events say so, since people cannot change them here. */
-export function kindName(kind: ItemKind, source: Event['source'] | null): string {
-    if (kind === 'event' && source === 'google') return 'Google Calendar event';
-    return KIND_LABEL[kind];
-}
+export const KINDS: { [K in ItemKind]: Kind<K> } = {
+    task: {
+        label: 'Task',
+        counted: true,
+        spokenName: () => 'Task',
+        icon: () => null,
+        look: (task) => {
+            if (task.status === 'done') return 'bg-white/[.05]';
+            return task.tag === null ? 'bg-tint-grey' : TAG_TINT[task.tag];
+        },
+        readOnly: () => false,
+        form: taskForm,
+    },
+    event: {
+        label: 'Event',
+        counted: false,
+        spokenName: (event) => (event.source === 'google' ? 'Google Calendar event' : 'Event'),
+        icon: (event) => (event.source === 'google' ? 'refresh' : 'calendar'),
+        look: () => 'bg-white/[.09]',
+        readOnly: (event) => event.source === 'google',
+        form: eventForm,
+    },
+};
