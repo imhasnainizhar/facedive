@@ -47,6 +47,8 @@ export function Dialog({ open, onClose, title, showTitle = true, children, size 
 
         function onKeyDown(event: KeyboardEvent) {
             if (event.key === 'Escape') {
+                // Other listeners on `document` still run; the item panel under a dialog skips a key that is handled.
+                event.preventDefault();
                 event.stopPropagation();
                 onClose();
             }

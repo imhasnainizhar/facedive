@@ -31,6 +31,8 @@ export type SharedProps = { mode: Mode; user: User | null; flash: Flash };
 // Props of the pages that take some beside the shared ones.
 export type RegisterProps = { signupOpen: boolean };
 export type CalendarProps = {
+    /** Differs on every full load, and is absent from a visit that asks for `weekStart` alone. */
+    loadedAt: string;
     weekStart: string;
     today: string;
     tasks: Task[];

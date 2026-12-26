@@ -39,6 +39,7 @@ export type Store = ReturnType<typeof createStore>;
 
 export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi; tick?: () => number } = {}) {
     let state = EMPTY;
+    let closed = false;
     let seqs = 0;
     const listeners = new Set<() => void>();
     /** The last request per item. The next one waits for it, so the server sees changes in the order they were made. */
@@ -68,6 +69,7 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
         setChanges(kind, begin<ItemOf[K]>(state.changes[kind], { ...body, seq, id }));
 
         const request = (last.get(id) ?? Promise.resolve(OK)).then(async () => {
+            if (closed) return OK;
             const { outcome, row } = await send(realId(id));
             if (row && row.id !== realId(id)) {
                 realIds.set(id, row.id);
@@ -78,7 +80,7 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
                 kind,
                 settle<ItemOf[K]>(state.changes[kind], { seq, id: row ? id : realId(id), row, at: tick() }),
             );
-            return outcome;
+            return closed ? OK : outcome;
         });
         last.set(id, request);
         return request;
@@ -139,15 +141,29 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
         restore,
         isGone: (kind: ItemKind, id: string) => isGone<ItemOf[ItemKind]>(state.changes[kind], realId(id)),
         /** Keeps what a person typed until they have seen it again. */
-        keepDraft: (draft: Draft) => set({ unsaved: [...state.unsaved, draft] }),
+        keepDraft: (draft: Draft) => set({ unsaved: [...state.unsaved.filter(({ key }) => key !== draft.key), draft] }),
         dropDraft: (key: string) => set({ unsaved: state.unsaved.filter((draft) => draft.key !== key) }),
+        /** The person is gone: what is still queued is not sent, and no outcome is reported to anyone else's page. */
+        close: () => {
+            closed = true;
+        },
+        isClosed: () => closed,
     };
 }
 
 let current: { owner: string; store: Store } | null = null;
 
+/** The signed-in person changed or signed out: their store sends and reports nothing more. */
+export function closeStore(): void {
+    current?.store.close();
+    current = null;
+}
+
 /** One store per signed-in person: the next person in this tab starts with an empty one. */
 export function storeOf(owner: string): Store {
-    if (current?.owner !== owner) current = { owner, store: createStore() };
+    if (current?.owner !== owner) {
+        current?.store.close();
+        current = { owner, store: createStore() };
+    }
     return current.store;
 }

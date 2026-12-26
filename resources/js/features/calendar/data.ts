@@ -24,8 +24,12 @@ function loadedFrom(props: CalendarProps): Loaded {
     return { props, askedAt: propsAskedAt(), olderDone: [], moreDone: props.moreDone };
 }
 
-function sameItems(a: CalendarProps, b: CalendarProps): boolean {
-    return a.tasks === b.tasks && a.listTasks === b.listTasks && a.events === b.events && a.limit === b.limit;
+/**
+ * Whether two props come from one load. Inertia keeps the old arrays when a reply holds equal ones, so only
+ * `loadedAt` can tell that the server was asked again.
+ */
+export function sameLoad(a: CalendarProps, b: CalendarProps): boolean {
+    return a.loadedAt === b.loadedAt;
 }
 
 export type CalendarData = Pick<
@@ -49,7 +53,7 @@ export function useCalendarData(props: CalendarProps, owner: string): CalendarDa
     const [held, setLoaded] = useState(() => loadedFrom(props));
 
     let loaded = held;
-    if (!sameItems(held.props, props)) {
+    if (!sameLoad(held.props, props)) {
         loaded = loadedFrom(props);
         setLoaded(loaded);
     }
@@ -77,6 +81,8 @@ export function useCalendarData(props: CalendarProps, owner: string): CalendarDa
         const cursor = loaded.moreDone;
         if (cursor === null) return { ok: true, value: undefined };
         const page = await fetchDone(cursor);
+        // Whatever the answer, it is not for whoever is in this tab now.
+        if (store.isClosed()) return { ok: true, value: undefined };
         if (!page.ok) return page;
         const { tasks: older, moreDone } = page.value;
         setLoaded((now) =>

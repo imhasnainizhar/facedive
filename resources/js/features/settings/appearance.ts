@@ -30,6 +30,13 @@ export const ACCENT_NAMES: Record<Accent, string> = {
     pink: 'Pink',
 };
 
+let generation = 0;
+
+/** The signed-in person changed: pickers made for the one before send nothing more and leave the page alone. */
+export function endAccentPickers(): void {
+    generation += 1;
+}
+
 type Picker = {
     initial: Accent;
     apply: (accent: Accent) => void;
@@ -42,24 +49,29 @@ type Picker = {
  * the page. What the page shows ends as the latest pick the server kept, or the last accent it did keep.
  */
 export function accentPicker({ initial, apply, save }: Picker) {
+    const born = generation;
+    const ended = () => generation !== born;
     let confirmed = initial;
     let latest = initial;
     let turn: Promise<unknown> = Promise.resolve();
 
     async function settle(next: Accent): Promise<'saved' | 'reverted' | 'superseded'> {
-        if (next !== latest) return 'superseded';
+        if (next !== latest || ended()) return 'superseded';
 
         const outcome = await changeAccent({
             previous: confirmed,
             next,
             apply: (accent) => {
-                if (next === latest) apply(accent);
+                if (next === latest && !ended()) apply(accent);
             },
             save,
         });
 
+        if (ended()) return 'superseded';
         if (outcome === 'saved') {
             confirmed = next;
+            // A reload that was under way when this was picked can have put an older accent on the page since.
+            if (next === latest) apply(next);
             return 'saved';
         }
         if (next !== latest) return 'superseded';
@@ -73,7 +85,7 @@ export function accentPicker({ initial, apply, save }: Picker) {
             return confirmed;
         },
         pick(next: Accent): Promise<'saved' | 'reverted' | 'superseded'> {
-            if (next === latest) return Promise.resolve('superseded');
+            if (next === latest || ended()) return Promise.resolve('superseded');
             latest = next;
             apply(next);
             const result = turn.then(() => settle(next));
