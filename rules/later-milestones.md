@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-26
+Rev: 6 | Updated: 2026-12-26
 
 # Agreed for later milestones
 
@@ -16,9 +16,4 @@ Each becomes its own area file, in full, when its milestone starts. The agent ha
 - BR-PLN-03 Pro includes 15 US dollars of AI usage a month, counted at cost. At 15 dollars the AI pauses until the person buys credits.
 - BR-PLN-04 A person is never charged automatically for extra usage.
 
-## Connections
-- BR-CON-01 A Pro or self-host person can connect Claude and ChatGPT through MCP and disconnect them at any time.
-- BR-CON-02 Google Calendar sync goes both ways.
-- BR-CON-04 A person can attach Google Drive files they pick. Facedive sees only those files, never the whole Drive. (U-27) `ASSUMED 2026-12-26`
-- BR-CON-05 Facedive is offered in the connector lists of the Claude and ChatGPT apps, once each has approved it. (U-26)
-- BR-CON-03 Facedive can add tasks from Slack and send the plan there.
+Connections, Slack and Google have moved to connector.md.
