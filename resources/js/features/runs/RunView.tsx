@@ -1,0 +1,329 @@
+// An open run: what it is, how it went, and the buttons its state allows.
+
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Button, Icon, cx, useToast } from '@/components/ui';
+import { AnswerText } from '../agent/AnswerText';
+import { clock, shortDate } from '../calendar/dates';
+import { wallAt } from '../calendar/zone';
+import { runsApi } from './api';
+import type { Failure, Outcome } from './api';
+import { REPEAT_LABEL, actionKey, dollars } from './runForm';
+import { POWER_MARK, RUN_STATE, isLive, runWord } from './state';
+import { closeRun, openRun, refreshRuns } from './store';
+import type { Run, RunDetail, RunPlan } from '@/types';
+
+const UNDO_MS = 10_000;
+
+type Loaded = { detail: RunDetail | null; plan: RunPlan | null };
+
+function withValue<T, U>(result: Outcome<T>, make: (value: T) => U): Outcome<U> {
+    return result.ok ? { ok: true, value: make(result.value) } : result;
+}
+
+/** What the open run is made of: a coming one is its plan, one that exists is its stored detail. */
+function useLoaded(run: Run): { loaded: Loaded | null; failure: Failure | null; reload: () => void } {
+    const [loaded, setLoaded] = useState<Loaded | null>(null);
+    const [failure, setFailure] = useState<Failure | null>(null);
+    const [again, setAgain] = useState(0);
+    // Refetch when the store hears that the run moved on, not when its object is merely a new copy.
+    const change = `${run.state}|${run.stopping}|${run.reason?.code ?? ''}|${again}`;
+
+    useEffect(() => {
+        let current = true;
+        const asking: Promise<Outcome<Loaded>> =
+            run.state === 'planned' || run.id === null
+                ? runsApi.openPlan(run.planId).then((result) => withValue(result, (plan) => ({ detail: null, plan })))
+                : runsApi.openRun(run.id).then((result) => withValue(result, (detail) => ({ detail, plan: null })));
+        void asking.then((result) => {
+            if (!current) return;
+            setFailure(result.ok ? null : result);
+            if (result.ok) setLoaded(result.value);
+        });
+        return () => {
+            current = false;
+        };
+        // `change` stands for the parts of `run` that matter.
+    }, [run.id, run.planId, change]);
+
+    return { loaded, failure, reload: () => setAgain((now) => now + 1) };
+}
+
+/** An address the page may link to: web addresses only. */
+function webAddress(address: string | null): string | null {
+    if (address === null) return null;
+    try {
+        const url = new URL(address);
+        return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+    } catch {
+        return null;
+    }
+}
+
+function whenOf(startsAt: string, timeZone: string): string {
+    const wall = wallAt(Date.parse(startsAt), timeZone);
+    return `${shortDate(wall.date)}, ${clock(wall.minute)}`;
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+    return (
+        <div className="flex items-start gap-2 py-1">
+            <dt className="w-[112px] shrink-0 px-2 text-ui text-secondary sm:w-[140px]">{label}</dt>
+            <dd className="min-w-0 flex-1 break-words px-2 text-ui text-text">{children}</dd>
+        </div>
+    );
+}
+
+type Props = {
+    run: Run;
+    timeZone: string;
+    onEdit: (plan: RunPlan) => void;
+};
+
+export function RunView({ run, timeZone, onEdit }: Props) {
+    const toast = useToast();
+    const { loaded, failure, reload } = useLoaded(run);
+    const [busy, setBusy] = useState<string | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
+    const working = useRef(false);
+    const startKey = useRef(actionKey());
+    const againKey = useRef(actionKey());
+
+    const detail = loaded?.detail ?? null;
+    const plan = loaded?.plan ?? null;
+    const live = isLive(run.state);
+    const link = webAddress(detail?.url ?? null);
+    const repeats = plan !== null && plan.repeats !== 'never';
+    const model = detail?.model ?? plan?.model ?? null;
+    const limit = detail?.spendLimitCents ?? plan?.spendLimitCents ?? null;
+    const word = runWord(run);
+
+    async function act(name: string, work: () => Promise<Outcome<unknown>>, then?: () => void) {
+        if (working.current) return;
+        working.current = true;
+        setBusy(name);
+        setProblem(null);
+        const result = await work();
+        working.current = false;
+        setBusy(null);
+        if (!result.ok) return setProblem(result.message);
+        then?.();
+        void refreshRuns();
+    }
+
+    function undoable(message: string, undo: () => Promise<Outcome<unknown>>) {
+        toast.show({
+            message,
+            durationMs: UNDO_MS,
+            action: {
+                label: 'Undo',
+                onPress: () =>
+                    void undo().then((result) => {
+                        if (!result.ok) toast.show({ message: result.message });
+                        void refreshRuns();
+                    }),
+            },
+        });
+    }
+
+    function stop() {
+        const { id } = run;
+        if (id !== null) void act('stop', () => runsApi.stopRun(id));
+    }
+
+    function runNow() {
+        if (working.current) return;
+        working.current = true;
+        setBusy('start');
+        setProblem(null);
+        void runsApi.startPlan(run.planId, startKey.current.current()).then((result) => {
+            working.current = false;
+            setBusy(null);
+            if (!result.ok) return setProblem(result.message);
+            startKey.current.spent();
+            openRun(result.value);
+            void refreshRuns();
+        });
+    }
+
+    function runAgain() {
+        if (working.current || run.id === null) return;
+        working.current = true;
+        setBusy('again');
+        setProblem(null);
+        void runsApi.againRun(run.id, againKey.current.current()).then((result) => {
+            working.current = false;
+            setBusy(null);
+            if (!result.ok) return setProblem(result.message);
+            againKey.current.spent();
+            openRun(result.value);
+            void refreshRuns();
+        });
+    }
+
+    const cancelDay = () => {
+        if (run.slotOn === null) return;
+        const day = run.slotOn;
+        void act(
+            'day',
+            () => runsApi.cancelDay(run.planId, day),
+            () => {
+                closeRun();
+                undoable(`Run cancelled for ${shortDate(day)}`, () => runsApi.restoreDay(run.planId, day));
+            },
+        );
+    };
+
+    const cancelAll = () =>
+        void act(
+            'all',
+            () => runsApi.cancelPlan(run.planId),
+            () => {
+                closeRun();
+                undoable(repeats ? 'All coming runs cancelled' : 'Run cancelled', () =>
+                    runsApi.restorePlan(run.planId),
+                );
+            },
+        );
+
+    return (
+        <div className="flex flex-col gap-4 px-4 pb-8 pt-5 sm:px-8">
+            <div>
+                <h2 className="break-words px-2 text-panel-title text-text max-sm:text-heading">{run.title}</h2>
+                <p className="mt-2 flex items-center gap-2 px-2 text-ui text-text">
+                    <Icon
+                        name={RUN_STATE[run.state].icon}
+                        size={16}
+                        className={cx(live && 'animate-pulse motion-reduce:animate-none')}
+                    />
+                    <span>{word}</span>
+                </p>
+            </div>
+
+            {run.state === 'handed_over' ? (
+                <p className="px-2 text-ui text-secondary">
+                    Handed over to your Claude app. Facedive cannot see whether it finished.
+                </p>
+            ) : null}
+            {run.reason !== null ? (
+                <p role="alert" className="rounded-row bg-selected px-3 py-2 text-ui text-danger">
+                    {run.reason.message}
+                </p>
+            ) : null}
+
+            <dl className="flex flex-col">
+                <Fact label="When">{whenOf(run.startsAt, timeZone)}</Fact>
+                {plan !== null ? <Fact label="Repeat">{REPEAT_LABEL[plan.repeats]}</Fact> : null}
+                <Fact label="Who does it">{POWER_MARK[run.power].word}</Fact>
+                {model !== null ? <Fact label="Model">{model}</Fact> : null}
+                {detail?.costCents !== null && detail?.costCents !== undefined ? (
+                    <Fact label="Cost">
+                        <span className="tabular-nums">
+                            ${dollars(detail.costCents)}
+                            {limit === null ? '' : ` of $${dollars(limit)} limit`}
+                        </span>
+                    </Fact>
+                ) : limit !== null ? (
+                    <Fact label="Spending limit">
+                        <span className="tabular-nums">${dollars(limit)}</span>
+                    </Fact>
+                ) : null}
+            </dl>
+
+            {failure !== null && loaded === null ? (
+                <div className="flex flex-col items-start gap-2 px-2">
+                    <p role="alert" className="text-ui text-danger">
+                        {failure.message}
+                    </p>
+                    {failure.status === 404 ? null : <Button onClick={reload}>Try again</Button>}
+                </div>
+            ) : loaded === null ? (
+                <p role="status" className="px-2 text-ui text-secondary">
+                    Loading
+                </p>
+            ) : null}
+
+            {loaded !== null ? (
+                <section className="flex flex-col gap-1">
+                    <h3 className="px-2 text-ui font-medium text-secondary">What to do</h3>
+                    <p className="whitespace-pre-wrap break-words px-2 text-ui text-text">
+                        {detail?.instructions ?? plan?.instructions ?? ''}
+                    </p>
+                </section>
+            ) : null}
+
+            {detail?.result !== null && detail?.result !== undefined && detail.result.trim() !== '' ? (
+                <section className="flex flex-col gap-1">
+                    <h3 className="px-2 text-ui font-medium text-secondary">Result</h3>
+                    <div className="px-2">
+                        <AnswerText text={detail.result} />
+                    </div>
+                </section>
+            ) : null}
+
+            {link !== null ? (
+                <p className="px-2 text-ui">
+                    <a
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-accent-text underline underline-offset-2 hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                    >
+                        {run.power === 'openai' ? 'Open in OpenAI' : 'Open in Claude'}
+                        <span className="sr-only"> (opens in a new tab)</span>
+                    </a>
+                </p>
+            ) : null}
+
+            {repeats ? (
+                <p className="px-2 text-ui text-secondary">An edit holds for every coming run of this one.</p>
+            ) : null}
+
+            {problem !== null ? (
+                <p role="alert" className="px-2 text-ui text-danger">
+                    {problem}
+                </p>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2">
+                {live && run.id !== null ? (
+                    <Button variant="primary" loading={busy === 'stop'} disabled={run.stopping} onClick={stop}>
+                        {run.stopping ? 'Stopping' : 'Stop'}
+                    </Button>
+                ) : null}
+                {run.state === 'planned' ? (
+                    <>
+                        <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
+                            Run now
+                        </Button>
+                        <Button disabled={plan === null} onClick={() => plan !== null && onEdit(plan)}>
+                            Edit
+                        </Button>
+                    </>
+                ) : null}
+                {run.state === 'done' || run.state === 'failed' || run.state === 'stopped' ? (
+                    <Button
+                        variant={run.state === 'failed' ? 'primary' : 'quiet'}
+                        loading={busy === 'again'}
+                        onClick={runAgain}
+                    >
+                        Run again
+                    </Button>
+                ) : null}
+            </div>
+
+            {run.state === 'planned' ? (
+                <div className="flex flex-wrap gap-2">
+                    {repeats && run.slotOn !== null ? (
+                        <Button variant="text" loading={busy === 'day'} onClick={cancelDay}>
+                            Cancel this day
+                        </Button>
+                    ) : null}
+                    <Button variant="text" loading={busy === 'all'} disabled={plan === null} onClick={cancelAll}>
+                        {repeats ? 'Cancel all coming' : 'Cancel run'}
+                    </Button>
+                </div>
+            ) : null}
+        </div>
+    );
+}
