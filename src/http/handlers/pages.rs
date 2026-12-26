@@ -1,6 +1,7 @@
 use laravel::auth::{Auth, Authenticated};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::str::uuid7;
 use laravel::time::civil::Date;
 
 use crate::http::payloads::{EventPayload, TaskPayload};
@@ -63,6 +64,7 @@ pub async fn calendar(
     Ok(inertia::render(
         "Calendar",
         props! {
+            loadedAt => uuid7(),
             weekStart => week.start,
             today,
             tasks => tasks.iter().map(TaskPayload::from).collect::<Vec<_>>(),

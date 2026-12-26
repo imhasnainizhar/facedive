@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { SelectControl } from '@/components/ui/Select';
 import { clock, DEFAULT_TASK_MINUTES } from '@/features/calendar/dates';
 import { layoutLanes } from '@/features/calendar/placement';
+import { PhoneBlock, PhoneStrip } from './PhoneDay';
 import { range, SAMPLE_ITEMS, tintOf, TODAY_INDEX, WEEK } from './sample';
 import type { SampleItem } from './sample';
 import { useNarrow } from './useNarrow';
@@ -11,8 +12,6 @@ import { useNarrow } from './useNarrow';
 const FIRST_MINUTE = 9 * 60;
 const HOURS = 9;
 const HOUR_HEIGHT = 44;
-/** Days shown at once on a phone. */
-const NARROW_DAYS = 3;
 
 const DAY_OPTIONS = WEEK.map((day, index) => ({ value: String(index), label: day.label }));
 const TIME_OPTIONS = Array.from({ length: 17 }, (_, i) => {
@@ -27,12 +26,6 @@ const START_ITEMS: readonly DemoItem[] = SAMPLE_ITEMS.map((item, index) => ({
     key: `sample-${index}`,
     fresh: false,
 }));
-
-/** The days a phone shows: three in a row that include the day the task is going to. */
-function narrowDays(day: number): number[] {
-    const first = Math.min(Math.max(day - 1, 0), WEEK.length - NARROW_DAYS);
-    return Array.from({ length: NARROW_DAYS }, (_, i) => first + i);
-}
 
 const selectClasses =
     'h-8 w-full rounded-row border border-field bg-selected pl-2.5 pr-8 text-ui font-medium text-text hover:border-white/[.55] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:h-11 max-[560px]:h-11';
@@ -125,31 +118,40 @@ export function AddTaskDemo() {
             <p role="status" aria-live="polite" className="mx-1 my-3 min-h-5 text-ui text-secondary">
                 {message}
             </p>
-            <DemoWeek items={items} days={narrow ? narrowDays(Number(day)) : WEEK.map((_, index) => index)} />
+            <DemoWeek items={items} phone={narrow} day={Number(day)} />
             <p className="mt-3 text-small text-secondary">Sample data. Nothing here is saved.</p>
         </div>
     );
 }
 
-function DemoWeek({ items, days }: { items: readonly DemoItem[]; days: readonly number[] }) {
+/** On a phone the week is the day strip and the chosen day alone, as in the app. */
+function DemoWeek({ items, phone, day }: { items: readonly DemoItem[]; phone: boolean; day: number }) {
     const height = HOURS * HOUR_HEIGHT;
+    const days = phone ? [day] : WEEK.map((_, index) => index);
 
     return (
         <div className="overflow-x-auto">
-            <div className={days.length < WEEK.length ? 'flex flex-col' : 'flex min-w-[640px] flex-col'}>
-                <div className="flex h-14 items-center">
-                    <div className="w-12 flex-none max-[480px]:w-10" />
-                    {days.map((index) => (
-                        <div key={index} className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5">
-                            <span className="text-small font-medium text-secondary">{WEEK[index]?.name}</span>
-                            <span
-                                className={`grid h-[26px] w-[26px] place-items-center rounded-full text-ui font-medium tabular-nums ${index === TODAY_INDEX ? 'bg-accent-fill font-semibold text-white' : ''}`}
+            <div className={phone ? 'flex flex-col' : 'flex min-w-[640px] flex-col'}>
+                {phone ? (
+                    <PhoneStrip chosen={day} />
+                ) : (
+                    <div className="flex h-14 items-center">
+                        <div className="w-12 flex-none max-[480px]:w-10" />
+                        {days.map((index) => (
+                            <div
+                                key={index}
+                                className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5"
                             >
-                                {WEEK[index]?.num}
-                            </span>
-                        </div>
-                    ))}
-                </div>
+                                <span className="text-small font-medium text-secondary">{WEEK[index]?.name}</span>
+                                <span
+                                    className={`grid h-[26px] w-[26px] place-items-center rounded-full text-ui font-medium tabular-nums ${index === TODAY_INDEX ? 'bg-accent-fill font-semibold text-white' : ''}`}
+                                >
+                                    {WEEK[index]?.num}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                )}
                 <div className="relative flex border-t border-hairline" style={{ height: height + 1 }}>
                     <div className="relative w-12 flex-none max-[480px]:w-10">
                         {Array.from({ length: HOURS - 1 }, (_, i) => (
@@ -174,7 +176,7 @@ function DemoWeek({ items, days }: { items: readonly DemoItem[]; days: readonly 
                     {days.map((index) => (
                         <div key={index} className="relative min-w-0 flex-1 border-l border-hairline">
                             {layoutLanes(items.filter((item) => item.day === index)).map((item) => (
-                                <DemoBlock key={item.key} item={item} compact={days.length < WEEK.length} />
+                                <DemoBlock key={item.key} item={item} phone={phone} />
                             ))}
                         </div>
                     ))}
@@ -184,23 +186,32 @@ function DemoWeek({ items, days }: { items: readonly DemoItem[]; days: readonly 
     );
 }
 
-function DemoBlock({ item, compact }: { item: DemoItem & { lane: number; lanes: number }; compact: boolean }) {
+function DemoBlock({ item, phone }: { item: DemoItem & { lane: number; lanes: number }; phone: boolean }) {
     const top = ((item.startMinute - FIRST_MINUTE) * HOUR_HEIGHT) / 60;
     const height = ((item.endMinute - item.startMinute) * HOUR_HEIGHT) / 60;
-    const tall = height >= (compact ? 60 : 40);
+    const tall = height >= 40;
+    const place = {
+        left: `calc(${(item.lane / item.lanes) * 100}% + 3px)`,
+        width: `calc(${100 / item.lanes}% - 6px)`,
+    };
+
+    if (phone) {
+        return (
+            <PhoneBlock
+                item={item}
+                className={item.fresh ? 'animate-[land_0.9s_ease-out_1] motion-reduce:animate-none' : ''}
+                style={{ top, height, ...place }}
+            />
+        );
+    }
 
     return (
         <div
             title={`${item.title}, ${range(item)}`}
             className={`absolute overflow-hidden rounded-row px-1.5 py-[3px] text-small font-medium ${tintOf(item)} ${item.fresh ? 'animate-[land_0.9s_ease-out_1] motion-reduce:animate-none' : ''}`}
-            style={{
-                top,
-                height,
-                left: `calc(${(item.lane / item.lanes) * 100}% + 3px)`,
-                width: `calc(${100 / item.lanes}% - 6px)`,
-            }}
+            style={{ top, height, ...place }}
         >
-            <span className={compact ? 'line-clamp-2 break-words' : 'block truncate'}>
+            <span className="block truncate">
                 {item.kind === 'task' ? (
                     <span className="mr-1.5 inline-block h-[11px] w-[11px] rounded-check border-[1.5px] border-text/75 align-[-1px]" />
                 ) : null}

@@ -189,10 +189,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         return data.update(kind, item.id, KINDS[kind].form.patch(item, values, timeZone));
     }
 
-    function submit({ key, kind, target }: Draft, values: FormValues): Promise<Outcome> {
-        return target.mode === 'edit'
+    async function submit({ key, kind, target }: Draft, values: FormValues): Promise<Outcome> {
+        const outcome = await (target.mode === 'edit'
             ? saveItem(target.kind, target.item, values)
-            : data.create(kind, key, KINDS[kind].form.fields(values, timeZone));
+            : data.create(kind, key, KINDS[kind].form.fields(values, timeZone)));
+        // A draft that was kept after a refusal and is saved now, perhaps with its panel gone, must not come back.
+        if (outcome.ok) data.dropDraft(key);
+        return outcome;
     }
 
     function refusedLate(refused: Draft, title: string) {

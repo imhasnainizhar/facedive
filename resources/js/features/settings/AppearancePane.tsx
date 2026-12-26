@@ -50,7 +50,11 @@ export function AppearancePane() {
                 <div className="mt-0.5 text-small text-secondary">
                     Used for the main button, today, links and focus.
                 </div>
-                <div role="group" aria-labelledby="accent-label" className="-ml-2 mt-2.5 flex flex-wrap gap-1">
+                <div
+                    role="group"
+                    aria-labelledby="accent-label"
+                    className="-ml-2 mt-2.5 grid grid-cols-3 gap-1 sm:flex sm:flex-wrap"
+                >
                     {ACCENTS.map((accent) => (
                         <button
                             key={accent}

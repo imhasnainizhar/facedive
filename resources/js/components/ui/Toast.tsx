@@ -10,7 +10,7 @@ export type ToastInput = {
 };
 
 type ToastItem = ToastInput & { id: number };
-type ToastApi = { show: (toast: ToastInput) => number; dismiss: (id: number) => void };
+type ToastApi = { show: (toast: ToastInput) => number; dismiss: (id: number) => void; clear: () => void };
 
 const DEFAULT_DURATION_MS = 5000;
 const ToastContext = createContext<ToastApi | null>(null);
@@ -32,7 +32,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         setToasts((all) => [...all, { ...toast, id }]);
         return id;
     }, []);
-    const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+    const clear = useCallback(() => setToasts([]), []);
+    const api = useMemo(() => ({ show, dismiss, clear }), [show, dismiss, clear]);
 
     return (
         <ToastContext.Provider value={api}>

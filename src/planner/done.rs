@@ -63,9 +63,13 @@ impl FromStr for DoneCursor {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let (micros, id) = value.split_once('.').or_abort(422)?;
+        // Finished tasks are never older than 1970; an earlier moment is one PostgreSQL would answer with an error.
+        let done_at = Some(Timestamp::from_microsecond(micros.parse()?)?)
+            .filter(|done_at| *done_at >= Timestamp::UNIX_EPOCH)
+            .or_abort(422)?;
 
         Ok(Self {
-            done_at: Timestamp::from_microsecond(micros.parse()?)?,
+            done_at,
             id: id.parse()?,
         })
     }

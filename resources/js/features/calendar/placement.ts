@@ -13,6 +13,11 @@ const LONG_EVENT_MINUTES = 720;
 /** What a "+N" button takes up in the hours, at its tallest: 44 pixels. */
 const MORE_MINUTES = 50;
 
+/** Where a "+N" button for items starting at `startMinute` is drawn: late in the day it is moved up to stay inside. */
+function buttonAt(startMinute: number): number {
+    return Math.min(startMinute, MINUTES_PER_DAY - MORE_MINUTES);
+}
+
 /** A stretch of one day. Of items that start together, a done one comes last. */
 type Span = { key: string; startMinute: number; endMinute: number; done?: boolean };
 /** Place in the row of items sharing a time, and how many there are, so each gets its own column. */
@@ -151,12 +156,18 @@ export function fitLanes<T extends Span & Lane>(
     for (const item of items) {
         if (item.lane < max) continue;
         const near = more.at(-1);
-        if (near !== undefined && item.startMinute < near.startMinute + MORE_MINUTES) near.items.push(item);
-        else more.push({ startMinute: item.startMinute, items: [item] });
+        if (near !== undefined && buttonAt(item.startMinute) < buttonAt(near.startMinute) + MORE_MINUTES) {
+            near.items.push(item);
+        } else {
+            more.push({ startMinute: item.startMinute, items: [item] });
+        }
     }
 
     const reaches = (item: T) =>
-        more.some(({ startMinute }) => item.startMinute < startMinute + MORE_MINUTES && drawnEnd(item) > startMinute);
+        more.some(({ startMinute }) => {
+            const top = buttonAt(startMinute);
+            return item.startMinute < top + MORE_MINUTES && drawnEnd(item) > top;
+        });
     const besideMore = new Set(items.filter(reaches).map((item) => item.cluster));
 
     return {

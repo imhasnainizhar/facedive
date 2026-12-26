@@ -8,7 +8,7 @@ function subscribe(onChange: () => void): () => void {
     return () => list.removeEventListener('change', onChange);
 }
 
-/** True on a phone-width screen, where the landing pictures show three days instead of seven. */
+/** True on a phone-width screen, where the landing pictures show one day, as the app does. */
 export function useNarrow(): boolean {
     return useSyncExternalStore(
         subscribe,

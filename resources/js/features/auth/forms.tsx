@@ -217,15 +217,24 @@ export function ResetForm() {
                 {({ errors, processing }) => (
                     <>
                         <input type="hidden" name="token" value={link.token} />
-                        <TextField
-                            label="Email"
-                            name="email"
-                            type="email"
-                            autoComplete="email"
-                            defaultValue={link.email}
-                            required
-                            error={first(errors.email)}
-                        />
+                        {link.email === '' ? (
+                            <TextField
+                                label="Email"
+                                name="email"
+                                type="email"
+                                autoComplete="email"
+                                required
+                                error={first(errors.email)}
+                            />
+                        ) : (
+                            <div>
+                                <input type="hidden" name="email" value={link.email} />
+                                <p className="text-ui text-secondary">{link.email}</p>
+                                {first(errors.email) ? (
+                                    <p className="mt-1.5 text-small text-danger">{first(errors.email)}</p>
+                                ) : null}
+                            </div>
+                        )}
                         <TextField
                             label="New password"
                             name="password"

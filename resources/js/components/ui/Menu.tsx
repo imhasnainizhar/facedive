@@ -13,15 +13,18 @@ type Props = {
     trigger: ReactNode;
     items: readonly MenuItem[];
     align?: 'start' | 'end';
+    /** A trigger as wide as its cell and one text line high, for a chip in a grid; colour and padding come from `triggerClassName`. */
+    compact?: boolean;
     triggerClassName?: string;
 };
 
 /** A button that opens a list of actions. Arrow keys move, Enter or Space picks, Escape closes; Tab stays inside. */
-export function Menu({ label, trigger, items, align = 'start', triggerClassName }: Props) {
+export function Menu({ label, trigger, items, align = 'start', compact = false, triggerClassName }: Props) {
     const [open, setOpen] = useState(false);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
     const rows = useRef<(HTMLButtonElement | null)[]>([]);
+    const list = useRef<HTMLDivElement>(null);
     const menuId = useId();
 
     const enabled = () => rows.current.filter((row): row is HTMLButtonElement => row !== null && !row.disabled);
@@ -33,7 +36,8 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
 
     useEffect(() => {
         if (!open) return;
-        enabled()[0]?.focus();
+        enabled()[0]?.focus({ preventScroll: true });
+        list.current?.scrollIntoView({ block: 'nearest' });
 
         function onPointerDown(event: PointerEvent) {
             if (root.current !== null && !root.current.contains(event.target as Node)) setOpen(false);
@@ -44,11 +48,11 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
     }, [open]);
 
     function onMenuKeyDown(event: KeyboardEvent) {
-        const list = enabled();
-        const at = list.findIndex((row) => row === document.activeElement);
+        const focusable = enabled();
+        const at = focusable.findIndex((row) => row === document.activeElement);
         const move = (to: number) => {
             event.preventDefault();
-            list[(to + list.length) % list.length]?.focus();
+            focusable[(to + focusable.length) % focusable.length]?.focus();
         };
 
         switch (event.key) {
@@ -59,7 +63,7 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
             case 'Home':
                 return move(0);
             case 'End':
-                return move(list.length - 1);
+                return move(focusable.length - 1);
             case 'Tab':
                 return move(at + (event.shiftKey ? -1 : 1));
             case 'Escape':
@@ -70,7 +74,7 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
     }
 
     return (
-        <div ref={root} className="relative inline-block">
+        <div ref={root} className={cx('relative', compact ? 'block' : 'inline-block')}>
             <button
                 ref={button}
                 type="button"
@@ -86,7 +90,10 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
                     }
                 }}
                 className={cx(
-                    'inline-flex h-8 items-center gap-2 rounded-row px-2 text-ui font-medium text-text hover:bg-hover active:bg-selected aria-expanded:bg-selected pointer-coarse:min-h-11',
+                    'items-center rounded-row font-medium hover:bg-hover active:bg-selected aria-expanded:bg-selected pointer-coarse:min-h-11',
+                    compact
+                        ? 'flex h-6 w-full text-small tabular-nums'
+                        : 'inline-flex h-8 gap-2 px-2 text-ui text-text',
                     'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text',
                     triggerClassName,
                 )}
@@ -95,22 +102,24 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
             </button>
             {open ? (
                 <div
+                    ref={list}
                     id={menuId}
                     role="menu"
                     aria-label={label}
                     onKeyDown={onMenuKeyDown}
                     className={cx(
-                        'absolute z-30 mt-1 min-w-48 rounded-panel bg-popover p-1 shadow-float',
+                        'absolute z-30 mt-1 max-h-72 w-max min-w-48 max-w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-panel bg-popover p-1 shadow-float',
                         align === 'end' ? 'right-0' : 'left-0',
                     )}
                 >
                     {items.map((item, index) => (
                         <button
-                            key={item.label}
+                            key={`${index} ${item.label}`}
                             ref={(element) => {
                                 rows.current[index] = element;
                             }}
                             type="button"
+                            title={item.label}
                             role="menuitem"
                             tabIndex={-1}
                             disabled={item.disabled}
@@ -120,8 +129,10 @@ export function Menu({ label, trigger, items, align = 'start', triggerClassName 
                             }}
                             className="flex h-8 w-full items-center gap-2 rounded-row px-2 text-left text-ui text-text hover:bg-hover focus-visible:bg-selected focus-visible:outline-none active:bg-selected disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
                         >
-                            {item.icon ? <Icon name={item.icon} size={16} className="text-secondary" /> : null}
-                            {item.label}
+                            {item.icon ? (
+                                <Icon name={item.icon} size={16} className="flex-none text-secondary" />
+                            ) : null}
+                            <span className="min-w-0 flex-1 truncate">{item.label}</span>
                         </button>
                     ))}
                 </div>

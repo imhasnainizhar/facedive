@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { clock } from '@/features/calendar/dates';
+import { PhoneBlock, PhoneStrip } from './PhoneDay';
 import { range, SAMPLE_ITEMS, tintOf, TODAY_INDEX, WEEK, WEEK_RANGE } from './sample';
 import type { SampleItem } from './sample';
 import { BRAND_NAME } from '@/brand';
@@ -13,6 +14,8 @@ const ALL_DAY_HEIGHT = 28;
 const TOP_BAR = 44;
 const TITLE_BLOCK = 24 + 48 + 16 + 32;
 const WEEKDAY_ROW = 16 + 56;
+/** The phone's week line and its day strip, in place of the weekday row. */
+const PHONE_ROWS = 12 + 32 + 8 + 56;
 
 type Tier = {
     name: 'full' | 'mid' | 'small';
@@ -24,11 +27,12 @@ type Tier = {
     gut: number;
 };
 
-// What fits: the whole app on wide screens, the week without the sidebar on tablets, three days at full size on phones.
+// What fits: the whole app on wide screens, the week without the sidebar on tablets, and on phones what the phone
+// shows: the day strip and one day.
 const TIERS: Record<Tier['name'], Tier> = {
     full: { name: 'full', width: 1200, sidebar: true, days: [0, 1, 2, 3, 4, 5, 6], pad: 32, gut: 48 },
     mid: { name: 'mid', width: 840, sidebar: false, days: [0, 1, 2, 3, 4, 5, 6], pad: 32, gut: 48 },
-    small: { name: 'small', width: 0, sidebar: false, days: [1, 2, 3], pad: 12, gut: 36 },
+    small: { name: 'small', width: 0, sidebar: false, days: [TODAY_INDEX], pad: 12, gut: 44 },
 };
 
 function tierFor(width: number): Tier {
@@ -59,8 +63,8 @@ export function ProductPicture() {
 
     const tier = tierFor(available);
     const width = tier.width === 0 ? available : tier.width;
-    const appHeight =
-        TOP_BAR + TITLE_BLOCK + WEEKDAY_ROW + (tier.name === 'small' ? 0 : ALL_DAY_HEIGHT + 1) + BODY_HEIGHT + 1;
+    const phone = tier.name === 'small';
+    const appHeight = TOP_BAR + TITLE_BLOCK + (phone ? PHONE_ROWS : WEEKDAY_ROW + ALL_DAY_HEIGHT + 1) + BODY_HEIGHT + 1;
     const scale = Math.min(1, available / width);
     const main = width - (tier.sidebar ? 240 : 0);
     const dayWidth = (main - tier.pad * 2 - tier.gut) / tier.days.length;
@@ -99,7 +103,7 @@ export function ProductPicture() {
                                     </span>
                                 </span>
                                 <span className="flex-1" />
-                                {tier.name === 'small' ? null : (
+                                {phone ? null : (
                                     <>
                                         <span className="mr-1 flex h-7 items-center rounded-row border border-hairline px-2.5 font-medium">
                                             Today
@@ -119,24 +123,45 @@ export function ProductPicture() {
                                 </span>
                             </div>
                         </div>
-                        <div className="mt-4 flex h-14" style={{ padding: `0 ${tier.pad}px` }}>
-                            <div style={{ width: tier.gut }} className="flex-none" />
-                            {tier.days.map((day) => (
+                        {phone ? (
+                            <>
                                 <div
-                                    key={day}
-                                    className="flex flex-col items-center justify-center gap-0.5"
-                                    style={{ width: dayWidth }}
+                                    className="mt-3 flex h-8 items-center gap-1"
+                                    style={{ padding: `0 ${tier.pad}px` }}
                                 >
-                                    <span className="text-small font-medium text-secondary">{WEEK[day]?.name}</span>
-                                    <span
-                                        className={`grid h-[26px] w-[26px] place-items-center rounded-full font-medium ${day === TODAY_INDEX ? 'bg-accent-fill font-semibold text-white' : ''}`}
-                                    >
-                                        {WEEK[day]?.num}
+                                    <span className="flex-1 whitespace-nowrap text-secondary">{WEEK_RANGE}</span>
+                                    <span className="flex h-7 items-center px-2.5 font-medium">Today</span>
+                                    <span className="grid h-7 w-7 place-items-center text-secondary">
+                                        <Icon name="chevron-left" size={16} />
+                                    </span>
+                                    <span className="grid h-7 w-7 place-items-center text-secondary">
+                                        <Icon name="chevron-right" size={16} />
                                     </span>
                                 </div>
-                            ))}
-                        </div>
-                        {tier.name === 'small' ? null : (
+                                <div className="mt-2" style={{ padding: `0 ${tier.pad}px` }}>
+                                    <PhoneStrip chosen={TODAY_INDEX} />
+                                </div>
+                            </>
+                        ) : (
+                            <div className="mt-4 flex h-14" style={{ padding: `0 ${tier.pad}px` }}>
+                                <div style={{ width: tier.gut }} className="flex-none" />
+                                {tier.days.map((day) => (
+                                    <div
+                                        key={day}
+                                        className="flex flex-col items-center justify-center gap-0.5"
+                                        style={{ width: dayWidth }}
+                                    >
+                                        <span className="text-small font-medium text-secondary">{WEEK[day]?.name}</span>
+                                        <span
+                                            className={`grid h-[26px] w-[26px] place-items-center rounded-full font-medium ${day === TODAY_INDEX ? 'bg-accent-fill font-semibold text-white' : ''}`}
+                                        >
+                                            {WEEK[day]?.num}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        {phone ? null : (
                             <div
                                 className="flex border-t border-hairline"
                                 style={{ height: ALL_DAY_HEIGHT + 1, padding: `0 ${tier.pad}px` }}
@@ -195,13 +220,21 @@ export function ProductPicture() {
                                     className="relative flex-none border-l border-hairline"
                                     style={{ width: dayWidth }}
                                 >
-                                    {SAMPLE_ITEMS.filter((item) => item.day === day).map((item) => (
-                                        <PictureItem
-                                            key={item.title + item.startMinute}
-                                            item={item}
-                                            compact={tier.name === 'small'}
-                                        />
-                                    ))}
+                                    {SAMPLE_ITEMS.filter((item) => item.day === day).map((item) =>
+                                        phone ? (
+                                            <PhoneBlock
+                                                key={item.title + item.startMinute}
+                                                item={item}
+                                                className="inset-x-[3px]"
+                                                style={{
+                                                    top: y(item.startMinute),
+                                                    height: y(item.endMinute) - y(item.startMinute),
+                                                }}
+                                            />
+                                        ) : (
+                                            <PictureItem key={item.title + item.startMinute} item={item} />
+                                        ),
+                                    )}
                                 </div>
                             ))}
                         </div>
@@ -212,20 +245,20 @@ export function ProductPicture() {
     );
 }
 
-function PictureItem({ item, compact }: { item: SampleItem; compact: boolean }) {
+function PictureItem({ item }: { item: SampleItem }) {
     const top = y(item.startMinute);
     const height = y(item.endMinute) - top;
-    const base = `absolute inset-x-[3px] overflow-hidden rounded-row py-1 text-small ${compact ? 'px-1' : 'px-1.5'}`;
+    const base = 'absolute inset-x-[3px] overflow-hidden rounded-row px-1.5 py-1 text-small';
 
     return (
         <div className={`${base} ${tintOf(item)}`} style={{ top, height }}>
-            <span className={`font-medium ${compact ? 'line-clamp-2 break-words' : 'block truncate'}`}>
+            <span className="block truncate font-medium">
                 {item.kind === 'task' ? (
                     <span className="mr-1.5 inline-block h-[11px] w-[11px] rounded-check border-[1.5px] border-text/75 align-[-1px]" />
                 ) : null}
                 {item.title}
             </span>
-            {height >= (compact ? 60 : 40) ? <span className="block truncate">{range(item)}</span> : null}
+            {height >= 40 ? <span className="block truncate">{range(item)}</span> : null}
         </div>
     );
 }
