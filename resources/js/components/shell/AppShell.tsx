@@ -114,6 +114,7 @@ export function AppShell({ current, title, icon, children }: Props) {
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);
     const sidebar = useRef<HTMLDivElement>(null);
+    const menuButton = useRef<HTMLButtonElement>(null);
 
     useEffect(() => router.on('navigate', () => setMenuOpen(false)), []);
     useEffect(() => {
@@ -125,6 +126,7 @@ export function AppShell({ current, title, icon, children }: Props) {
             if (sidebar.current?.querySelector('[role="menu"]') != null) return;
             event.preventDefault();
             setMenuOpen(false);
+            menuButton.current?.focus();
         };
         document.addEventListener('keydown', onKey, true);
         return () => document.removeEventListener('keydown', onKey, true);
@@ -191,6 +193,7 @@ export function AppShell({ current, title, icon, children }: Props) {
             <div className="relative flex min-w-0 flex-1 flex-col">
                 <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 px-3">
                     <button
+                        ref={menuButton}
                         type="button"
                         aria-label="Menu"
                         aria-expanded={menuOpen}
