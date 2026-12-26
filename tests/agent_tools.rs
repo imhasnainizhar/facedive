@@ -2,7 +2,7 @@ use app::agent::tools::{self, ItemRef, PlannerAgent};
 use app::models::{
     AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, EventSource, ItemKind, Provider, Task, TaskStatus, User,
 };
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::str::{Uuid, uuid7};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -122,8 +122,14 @@ async fn an_edit_records_only_the_fields_it_touched_and_an_edit_that_changes_not
     assert_eq!(same["changed"], false);
     let changes = changes_of(&user).await?;
     assert_eq!(changes.len(), 2, "the second edit changed nothing and recorded nothing");
-    assert_eq!(changes[1].before, Some(json!({ "due_on": "2026-12-29" })));
-    assert_eq!(changes[1].after, Some(json!({ "due_on": "2026-12-30" })));
+    assert_eq!(
+        changes[1].before,
+        Some(json!({ "due_on": "2026-12-29", "start_minute": 540, "duration_minutes": 60 }))
+    );
+    assert_eq!(
+        changes[1].after,
+        Some(json!({ "due_on": "2026-12-30", "start_minute": 540, "duration_minutes": 60 }))
+    );
     assert_eq!(
         changes[1].detail,
         "Moved from Tue 29 Dec, 09:00 to 10:00 to Wed 30 Dec, 09:00 to 10:00"
@@ -316,6 +322,27 @@ async fn the_schedule_refuses_more_than_31_days_and_lists_each_item_on_one_line(
             .as_str()
             .is_some_and(|line| line.contains("| 2026-12-29 10:00-10:30 |"))
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_time_the_clock_skips_is_refused_and_titles_lose_their_outer_spaces(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (mut user, agent) = agent_for("ada@example.com").await?;
+    update!(user {
+        timezone: "Europe/Paris"
+    })
+    .await?;
+
+    // The clock goes from 02:00 to 03:00 that night.
+    let (day, skipped) = ("2027-03-28".to_owned(), "02:30".to_owned());
+    let night = tools::add_event(&agent, "Backup".into(), day, skipped, None, "04:00".into()).await;
+    assert_eq!(text(night), "That time does not exist on that day.");
+
+    call_add(&agent, " Report ", "2026-12-29").await?;
+    assert_eq!(changes_of(&user).await?[0].title, "Report");
 
     Ok(())
 }

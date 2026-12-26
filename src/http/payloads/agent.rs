@@ -9,7 +9,6 @@ use crate::models::{
     AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, ItemKind, NoticeCode, Provider, StoredPart, Task,
     TurnStatus, User,
 };
-use crate::planner::trash_cutoff;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ModelPayload {
@@ -19,7 +18,6 @@ pub struct ModelPayload {
 }
 
 impl ModelPayload {
-    /// The person's default model, if they have one.
     pub fn default_of(user: &User) -> Option<Self> {
         Some(Self {
             provider: user.ai_provider?,
@@ -91,12 +89,10 @@ pub struct ChangePayload {
     pub detail: String,
     pub state: ChangeState,
     pub undoable: bool,
-    /// `None` when the item is deleted.
     pub item: Option<ItemPayload>,
 }
 
 impl ChangePayload {
-    /// Undo stays available for 30 days (BH-AGT-13), the same window as the trash.
     pub fn new(change: &AiChange, item: Option<ItemPayload>) -> Self {
         Self {
             id: change.id,
@@ -106,7 +102,7 @@ impl ChangePayload {
             title: change.title.clone(),
             detail: change.detail.clone(),
             state: change.state,
-            undoable: change.state == ChangeState::Applied && change.created_at >= trash_cutoff(),
+            undoable: change.state == ChangeState::Applied && !change.undo_expired(),
             item,
         }
     }

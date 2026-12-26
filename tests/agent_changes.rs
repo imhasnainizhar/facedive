@@ -1,11 +1,17 @@
 use app::agent::changes::{self, CHANGED_SINCE};
 use app::agent::tools::{self, ItemRef, PlannerAgent};
-use app::models::{AiChange, AiChat, AiTurn, ChangeState, ItemKind, Provider, Task, TaskStatus, User};
+use app::models::{AiChange, AiChat, AiTurn, ChangeState, Event, ItemKind, Provider, Task, TaskStatus, User};
+use app::planner::events::{self, EditEvent};
 use app::planner::tasks::{self, EditTask};
+use laravel::ai::{Agent, Reply};
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{AssertSqlSafe, Connection, DatabaseManager};
 use laravel::model::{create, update};
 use laravel::str::uuid7;
+use laravel::task;
 use laravel::testing::prelude::*;
-use laravel::time::ToSpan;
+use laravel::time::civil::date;
+use laravel::time::{Timestamp, ToSpan};
 use laravel::validation::Sometimes;
 
 async fn agent_for(email: &str) -> laravel::Result<(User, PlannerAgent)> {
@@ -91,6 +97,25 @@ fn only_title(title: &str) -> EditTask {
         tag: Sometimes::Missing,
         ..only_tag(app::models::Tag::Work)
     }
+}
+
+fn nothing() -> EditTask {
+    EditTask {
+        tag: Sometimes::Missing,
+        ..only_tag(app::models::Tag::Work)
+    }
+}
+
+async fn add_review(agent: &PlannerAgent) -> laravel::Result<String> {
+    let day = "2026-12-29".to_owned();
+
+    Ok(id_of(
+        &tools::add_event(agent, "Review".into(), day, "10:00".into(), None, "11:00".into()).await?,
+    ))
+}
+
+fn status_and_message(refused: laravel::Error) -> (u16, String) {
+    (refused.status().as_u16(), refused.to_string())
 }
 
 async fn change_ids(agent: &PlannerAgent) -> laravel::Result<Vec<String>> {
@@ -324,6 +349,269 @@ async fn undo_all_goes_newest_first_and_counts_what_was_left(_app: Application) 
 
     let again = changes::undo_all(&user, &agent.turn_id.to_string()).await?;
     assert_eq!((again.changes.len(), again.left), (0, 1), "already undone is not left");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_day_start_and_length_of_a_task_count_as_one_when_it_was_changed_since(
+    _app: Application,
+) -> laravel::Result<()> {
+    let (user, agent) = agent_for("ada@example.com").await?;
+
+    // Undo alone would pass midnight.
+    let moved = add(&agent, "Call the bank").await?;
+    let start = Some("14:00".into());
+    tools::edit_task(&agent, moved.clone(), None, None, start, None, None, None, None).await?;
+    let to_nine = Some("09:00".into());
+    tools::edit_task(&agent, moved.clone(), None, None, to_nine, None, None, None, None).await?;
+    let longer = EditTask {
+        duration_minutes: Sometimes::Present(Some(720)),
+        ..nothing()
+    };
+    person_edits(&user, &moved, longer).await?;
+
+    // Undo alone would take the person's own start time away with the day.
+    let dated = id_of(&tools::add_task(&agent, "Someday".into(), None, None, None, None).await?);
+    let day = Some("2026-12-30".into());
+    tools::edit_task(&agent, dated.clone(), None, day, None, None, None, None, None).await?;
+    let started = EditTask {
+        start_minute: Sometimes::Present(Some(600)),
+        ..nothing()
+    };
+    person_edits(&user, &dated, started).await?;
+
+    let ids = change_ids(&agent).await?;
+    for change in [&ids[2], &ids[4]] {
+        let refused = changes::undo(&user, change).await.expect_err("changed since");
+        assert_eq!(status_and_message(refused), (409, CHANGED_SINCE.to_owned()));
+    }
+    let moved = Task::find_live(&user, &moved).await?;
+    assert_eq!((moved.start_minute, moved.duration_minutes), (Some(540), Some(720)));
+    let dated = Task::find_live(&user, &dated).await?;
+    assert_eq!(
+        (dated.due_on, dated.start_minute),
+        (Some(date(2026, 12, 30)), Some(600))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn undo_all_leaves_an_event_whose_start_was_moved_since_and_goes_on(_app: Application) -> laravel::Result<()> {
+    let (user, agent) = agent_for("ada@example.com").await?;
+    let task = add(&agent, "Call the bank").await?;
+    let event = add_review(&agent).await?;
+    let noon = Some("12:00".into());
+    tools::edit_event(&agent, event.clone(), None, None, None, None, noon).await?;
+    // Undo would put the end before this start.
+    let later = EditEvent {
+        title: Sometimes::Missing,
+        starts_at: Sometimes::Present("2026-12-29T11:30:00Z".parse()?),
+        ends_at: Sometimes::Missing,
+    };
+    events::edit(&user, &event, &later).await?;
+
+    let all = changes::undo_all(&user, &agent.turn_id.to_string()).await?;
+
+    assert_eq!((all.changes.len(), all.left), (1, 2));
+    assert!(
+        Task::find_live(&user, &task).await.is_err(),
+        "the older change was undone"
+    );
+    assert!(Event::find_live(&user, &event).await.is_ok());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_30_days_of_a_delete_start_when_the_person_pressed_delete(app: Application) -> laravel::Result<()> {
+    let (user, agent) = agent_for("ada@example.com").await?;
+    let mut questions = Vec::new();
+    for title in ["Call the bank", "Pay rent"] {
+        let kind = ItemKind::Task;
+        let id = add(&agent, title).await?;
+        tools::ask_to_delete(&agent, vec![ItemRef { kind, id }]).await?;
+        questions.extend(change_ids(&agent).await?.pop());
+    }
+
+    app.travel(31.days());
+    for question in &questions {
+        assert!(changes::answer(&user, question, true).await?.undoable);
+    }
+    let undone = changes::undo(&user, &questions[0]).await?;
+    assert_eq!((undone.state, undone.item.is_some()), (ChangeState::Undone, true));
+
+    app.travel(31.days());
+    let refused = changes::undo(&user, &questions[1]).await.expect_err("too old");
+    assert_eq!(refused.status().as_u16(), 409);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn undoing_marked_open_again_puts_back_when_it_was_finished(_app: Application) -> laravel::Result<()> {
+    let (user, agent) = agent_for("ada@example.com").await?;
+    let id = add(&agent, "Call the bank").await?;
+    let finished: Timestamp = "2026-12-01T08:00:00Z".parse()?;
+    let mut task = Task::find_live(&user, &id).await?;
+    update!(task {
+        status: TaskStatus::Done,
+        done_at: Some(finished),
+    })
+    .await?;
+    tools::edit_task(&agent, id.clone(), None, None, None, None, None, Some(false), None).await?;
+
+    changes::undo(&user, &change_ids(&agent).await?[1]).await?;
+
+    let task = Task::find_live(&user, &id).await?;
+    assert_eq!((task.status, task.done_at), (TaskStatus::Done, Some(finished)));
+
+    Ok(())
+}
+
+/// The shared test database runs a whole test on one connection, where nothing can overlap. This test gets a database
+/// of its own.
+fn own_database() -> String {
+    format!("facedive_changes_{}", std::process::id())
+}
+
+fn database_url(database: &str) -> String {
+    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
+
+    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
+}
+
+fn overlapping() -> Application {
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_ENV", "testing"),
+            ("CACHE_STORE", "memory"),
+            ("SESSION_DRIVER", "memory"),
+            ("QUEUE_CONNECTION", "sync"),
+            ("INERTIA_SSR", "false"),
+            ("FACEDIVE_MODE", "self-host"),
+        ])
+        .with_env("DATABASE_URL", database_url(&own_database()))
+        .create()
+}
+
+/// Runs `work` while the person's other tab has made `sql` but not committed it: `work` is held up at the row that
+/// `sql` changed, and goes on once the tab commits.
+async fn during<T>(other_tab: &Connection, sql: String, work: impl Future<Output = T>) -> laravel::Result<T> {
+    let mut edit = other_tab.begin().await?;
+    edit.query(AssertSqlSafe(sql)).statement().await?;
+
+    let commit_once_work_waits = async {
+        for _ in 0..500 {
+            let waiting: Option<i64> = other_tab
+                .query(
+                    "SELECT count(*) FROM pg_stat_activity
+                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                )
+                .scalar()
+                .await?;
+            if waiting > Some(0) {
+                break;
+            }
+            task::sleep(10.milliseconds()).await;
+        }
+        // Time for a second call of the same step to get as far as it can.
+        task::sleep(200.milliseconds()).await;
+
+        edit.commit().await
+    };
+
+    let (done, committed) = task::join!(work, commit_once_work_waits);
+    committed?;
+
+    Ok(done)
+}
+
+#[laravel::test(app = overlapping)]
+async fn what_the_person_does_at_the_same_moment_is_never_overwritten_and_no_change_is_lost(
+    app: Application,
+) -> laravel::Result<()> {
+    let databases = app.resolve::<DatabaseManager>().await;
+    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
+    admin
+        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
+        .statement()
+        .await?;
+    app.command("migrate").await.assert_successful();
+
+    let outcome = async {
+        let other_tab = databases.connect(ConnectionConfig::new(database_url(&own_database())))?;
+        let (user, agent) = agent_for("ada@example.com").await?;
+
+        let task = add(&agent, "Call the bank").await?;
+        rename(&agent, &task, "Call the bank today").await?;
+        let renaming = change_ids(&agent).await?.remove(1);
+        let undo = during(
+            &other_tab,
+            format!("UPDATE tasks SET title = 'Phone the bank' WHERE id = '{task}'"),
+            changes::undo(&user, &renaming),
+        )
+        .await?
+        .map_err(status_and_message)
+        .map(|change| change.state);
+        let title = Task::find_live(&user, &task).await?.title;
+
+        let event = add_review(&agent).await?;
+        during(
+            &other_tab,
+            format!(
+                "UPDATE events SET starts_at = '2026-12-29T14:00:00Z', ends_at = '2026-12-29T15:00:00Z'
+                 WHERE id = '{event}'"
+            ),
+            tools::edit_event(&agent, event.clone(), Some("Big review".into()), None, None, None, None),
+        )
+        .await??;
+        let event = Event::find_live(&user, &event).await?;
+
+        // One step that moves a task and adds another. The turn is held, so both get as far as they can first.
+        let _fake = PlannerAgent::fake().script([
+            Reply::calls(vec![
+                ("edit_task".into(), json!({ "id": task, "start": "15:00" })),
+                ("add_task".into(), json!({ "title": "Buy milk" })),
+            ]),
+            Reply::text("Done."),
+        ]);
+        let before = change_ids(&agent).await?.len();
+        let same_agent = PlannerAgent { ..agent };
+        during(
+            &other_tab,
+            format!("UPDATE ai_turns SET activity = activity WHERE id = '{}'", agent.turn_id),
+            same_agent
+                .prompt("Move the bank call to 3 and add a task to buy milk")
+                .into_future(),
+        )
+        .await??;
+        let made = change_ids(&agent).await?.len() - before;
+
+        Ok::<_, laravel::Error>((undo, title, event, made))
+    }
+    .await;
+
+    admin
+        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
+        .statement()
+        .await?;
+
+    let (undo, title, event, made) = outcome?;
+    assert_eq!(
+        (undo, title.as_str()),
+        (Err((409, CHANGED_SINCE.to_owned())), "Phone the bank"),
+        "undo compares with what the other tab saved"
+    );
+    assert_eq!(
+        (event.title.as_str(), event.starts_at),
+        ("Big review", "2026-12-29T14:00:00Z".parse::<Timestamp>()?),
+        "renaming an event does not put its old time back"
+    );
+    assert_eq!(made, 2, "both changes of the step were made");
 
     Ok(())
 }

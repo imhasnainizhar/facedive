@@ -58,7 +58,6 @@ pub enum Creation {
     AtLimit,
 }
 
-/// What people read when the month's places are used up.
 pub fn limit_message() -> String {
     format!("You have used your {MONTHLY_LIMIT} new tasks for this month")
 }
@@ -78,7 +77,6 @@ pub async fn create(user: &User, input: &NewTask) -> laravel::Result<Creation> {
     }
 }
 
-/// The task as it was and as it is now.
 pub async fn edit(user: &User, id: &str, input: &EditTask) -> laravel::Result<Edited<Task>> {
     input.validate().await?;
 
@@ -131,6 +129,20 @@ pub async fn edit(user: &User, id: &str, input: &EditTask) -> laravel::Result<Ed
         .await?;
 
         Ok(Edited { before, after: task })
+    })
+    .await
+}
+
+/// An edit that takes an earlier one back. A task it marks done again gets back the moment it was finished.
+pub async fn put_back(user: &User, id: &str, input: &EditTask, finished_at: Option<Timestamp>) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let mut task = edit(user, id, input).await?.after;
+
+        if finished_at.is_some() && task.status == TaskStatus::Done {
+            update!(task { done_at: finished_at }).await?;
+        }
+
+        Ok(())
     })
     .await
 }
