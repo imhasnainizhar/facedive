@@ -41,3 +41,6 @@ the project uses them), constraint (scope, limits).
 | U-32 | "open source it" (answers whether the self-host version will be open source) | constraint | active | docs/architecture/agent-runs.md, LICENSE |
 | U-33 | "create multiple commits on my name" | working | active: the user is the author of every commit, and work goes in as several focused commits | |
 | U-34 | "Rewrite old commits" (put the user's name on the 15 earlier commits of the working branch; approves replacing that branch's history once) | working | done 2026-12-26 | |
+| U-35 | "Keep it private for now" (the repository; still open source later, U-32) | constraint | active until the user says to make it public | |
+| U-36 | "rememebr in memory always create multiple commits from my side to count my contributions" | working | active, strengthens U-33 | saved to memory |
+| U-37 | "Merge into main" (the finished step 1 work, up to c3f3152; later steps each wait for their own yes) | working | done 2026-12-26 | |

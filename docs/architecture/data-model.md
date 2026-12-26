@@ -1,8 +1,8 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 4 | Updated: 2026-12-26
 
 # Data model
 
-PostgreSQL. Identifiers shown outside the server are UUIDv7. All moments are `timestamptz` in UTC. Covers milestone 1; later tables are added when their milestone starts.
+PostgreSQL. Identifiers shown outside the server are UUIDv7. All moments are `timestamptz` in UTC. The agent's tables are in agent.md.
 
 | Table | Fields | Constraints | Serves |
 |---|---|---|---|
