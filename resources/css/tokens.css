@@ -1,0 +1,120 @@
+/*
+ * Design tokens. Source: docs/design-system/MASTER.md. Facedive is dark only (BH-APP-05).
+ * Plain CSS variables first, then wired into Tailwind below, so `bg-page`, `text-secondary`, `rounded-row` and the
+ * accent utilities all read from here.
+ */
+
+:root {
+    --page: #191919;
+    --sidebar: #202020;
+    --popover: #252525;
+    --hover: rgb(255 255 255 / 0.055);
+    --selected: rgb(255 255 255 / 0.08);
+    --hairline: rgb(255 255 255 / 0.094);
+
+    --text: #e3e2e0;
+    --secondary: #9b9a97;
+    /* Icons and large text only, never small text. */
+    --faint: #7f7e7b;
+
+    /* Tags and event tints. Text on them is --text. */
+    --tint-grey: #373737;
+    --tint-brown: #603b2c;
+    --tint-orange: #854c1d;
+    --tint-yellow: #89632a;
+    --tint-green: #2b593f;
+    --tint-blue: #28456c;
+    --tint-purple: #492f64;
+    --tint-pink: #69314c;
+    --tint-red: #6e3630;
+
+    --radius-row: 6px;
+    --radius-panel: 10px;
+    --radius-tag: 4px;
+    --radius-check: 3px;
+
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.4), 0 0 0 1px var(--hairline);
+
+    --sidebar-width: 240px;
+    --topbar-height: 44px;
+
+    /* Accent: Blue until a person picks another. --accent-fill carries white text; --accent-text is text on --page. */
+    --accent-fill: #2076cb;
+    --accent-text: #398fe5;
+}
+
+[data-accent='blue'] {
+    --accent-fill: #2076cb;
+    --accent-text: #398fe5;
+}
+
+[data-accent='red'] {
+    --accent-fill: #d04246;
+    --accent-text: #e85e62;
+}
+
+[data-accent='orange'] {
+    --accent-fill: #b25e0b;
+    --accent-text: #d9730d;
+}
+
+[data-accent='green'] {
+    --accent-fill: #2b835c;
+    --accent-text: #499a76;
+}
+
+[data-accent='purple'] {
+    --accent-fill: #8d63ac;
+    --accent-text: #a27ebd;
+}
+
+[data-accent='pink'] {
+    --accent-fill: #bd4a87;
+    --accent-text: #cc6c9f;
+}
+
+@theme inline {
+    --font-sans: 'Inter Variable', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+
+    --color-page: var(--page);
+    --color-sidebar: var(--sidebar);
+    --color-popover: var(--popover);
+    --color-hover: var(--hover);
+    --color-selected: var(--selected);
+    --color-hairline: var(--hairline);
+    --color-text: var(--text);
+    --color-secondary: var(--secondary);
+    --color-faint: var(--faint);
+    --color-accent-fill: var(--accent-fill);
+    --color-accent-text: var(--accent-text);
+
+    --color-tint-grey: var(--tint-grey);
+    --color-tint-brown: var(--tint-brown);
+    --color-tint-orange: var(--tint-orange);
+    --color-tint-yellow: var(--tint-yellow);
+    --color-tint-green: var(--tint-green);
+    --color-tint-blue: var(--tint-blue);
+    --color-tint-purple: var(--tint-purple);
+    --color-tint-pink: var(--tint-pink);
+    --color-tint-red: var(--tint-red);
+
+    --radius-row: var(--radius-row);
+    --radius-panel: var(--radius-panel);
+    --radius-tag: var(--radius-tag);
+    --radius-check: var(--radius-check);
+
+    --shadow-float: var(--shadow-float);
+
+    --text-title: 40px;
+    --text-title--line-height: 48px;
+    --text-title--font-weight: 700;
+    --text-heading: 20px;
+    --text-heading--line-height: 26px;
+    --text-heading--font-weight: 600;
+    --text-body: 16px;
+    --text-body--line-height: 24px;
+    --text-ui: 14px;
+    --text-ui--line-height: 20px;
+    --text-small: 12px;
+    --text-small--line-height: 16px;
+}

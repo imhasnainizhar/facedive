@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 2 | Updated: 2026-12-26
 
 # Interface contract, milestone 1
 
@@ -18,7 +18,7 @@ Server: Laravel Rust 0.5.0 (crate `laravel-rust`), pinned exactly. Pages: Inerti
 | /calendar?week=YYYY-MM-DD&view=calendar\|list | Calendar | weekStart, today, tasks: Task[], events: Event[], listTasks: Task[], limit: Limit \| null |
 | /settings/{section} | Settings; section is appearance or account | none |
 
-Shared props on every page: `mode`, `user: { id, name, email, timezone, accent, plan } | null` (plan is null in self-host), `flash`.
+Shared props on every page: `mode`, `user: { id, name, email, timezone, accent, plan } | null` (plan is null in self-host), `flash: { status: string | null }`.
 
 ## Types
 ```ts
@@ -43,3 +43,5 @@ type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
 | POST /login, /register, /logout, /forgot-password, /reset-password | form fields | redirect | form errors |
 
 Another person's item answers 404, the same as one that does not exist (ACC-08). Validation errors are `{ message, errors: { field: string[] } }`.
+
+Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js/types.ts`. The reset page reads its token from the URL.

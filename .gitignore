@@ -3,3 +3,12 @@ node_modules/
 .env
 .env.*
 !.env.example
+*.log
+.DS_Store
+/target
+/public/build
+/public/hot
+/bootstrap/ssr
+/storage/framework/sessions/
+/.cargo/config.local.toml
+/.vite
