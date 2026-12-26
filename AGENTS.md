@@ -4,7 +4,7 @@ Read `docs/index.md` first, then the rules in `rules/` and the contract in `docs
 
 - Ask whether limits apply to a person with `User::limits_on()`; never read `plan` or the mode yourself (`src/config/facedive.rs`).
 - One handler file per area in `src/http/handlers/`. A handler that answers 501 is not built yet.
-- Models never go to the browser directly; shape them with `src/http/payloads.rs`, which mirrors `resources/js/types.ts`.
+- Models never go to the browser directly; shape them with `src/http/payloads/`, which mirrors `resources/js/types.ts`.
 - Constraints belong in the migration, not only in code. Run `scripts/check.sh` before saying a change is done.
 
 # Laravel for Rust Application

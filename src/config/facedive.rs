@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use laravel::config::Section;
+use laravel::config::{Env, Section};
 use laravel::http::MiddlewareConfig;
 use serde::Serialize;
 
@@ -62,6 +62,45 @@ impl FromStr for TrustedProxies {
     }
 }
 
+/// The base address of an OpenAI-compatible server run by whoever runs the installation (BR-AGT-31): an http or https
+/// URL. People cannot enter an address themselves, so nobody can use Facedive to reach machines inside that network.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalAiUrl(String);
+
+impl LocalAiUrl {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for LocalAiUrl {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let host = value
+            .strip_prefix("http://")
+            .or_else(|| value.strip_prefix("https://"))
+            .ok_or("it must be an http or https address, such as `http://localhost:11434/v1`")?;
+
+        if host.is_empty() || host.starts_with('/') || value.chars().any(char::is_whitespace) {
+            return Err("it must be an http or https address with a host, such as `http://localhost:11434/v1`".into());
+        }
+
+        Ok(Self(value.trim_end_matches('/').to_owned()))
+    }
+}
+
+/// Never parses: reading `FACEDIVE_LOCAL_AI_URL` as this records a start-up problem naming the variable.
+struct NotOnThePlatform;
+
+impl FromStr for NotOnThePlatform {
+    type Err = &'static str;
+
+    fn from_str(_: &str) -> Result<Self, Self::Err> {
+        Err("the platform has no local model server, so leave it empty")
+    }
+}
+
 /// Facedive's own settings, read from the environment at start-up. A bad value stops the server.
 #[derive(Clone, Debug, Section)]
 pub struct Facedive {
@@ -75,6 +114,10 @@ pub struct Facedive {
     /// Unset behind a proxy, everyone shares one sign-in limit and links start with `http://`.
     #[env("FACEDIVE_TRUSTED_PROXIES")]
     pub trusted_proxies: TrustedProxies,
+
+    /// Self-host only: a local model server offered to everyone on the installation as provider `local`.
+    #[env("FACEDIVE_LOCAL_AI_URL")]
+    pub local_ai_url: Option<LocalAiUrl>,
 }
 
 impl Facedive {
@@ -82,6 +125,18 @@ impl Facedive {
     /// Self-host never reads the plan.
     pub fn limits_on(&self, plan: Plan) -> bool {
         self.mode == Mode::Platform && plan == Plan::Basic
+    }
+
+    /// The agent is shown, and its routes answer, only in self-host until plans and the AI allowance exist (BR-AGT-34).
+    pub fn agent_on(&self) -> bool {
+        self.mode == Mode::SelfHost
+    }
+
+    /// Settings that depend on two variables, which the section's own fields cannot check one by one.
+    pub fn check_env(env: &Env) {
+        if env.get::<String>("FACEDIVE_MODE").as_deref() == Some("platform") {
+            env.get::<NotOnThePlatform>("FACEDIVE_LOCAL_AI_URL");
+        }
     }
 
     /// Plans, prices, credits and limits are shown to people only on the platform (BR-ACC-02).

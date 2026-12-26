@@ -9,6 +9,7 @@ use laravel::time::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::config::facedive::Facedive;
+use crate::models::Provider;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +46,10 @@ pub struct User {
     pub plan: Plan,
     #[default]
     pub accent: Accent,
+    /// The default model of the agent (AGT-25): all three are set, or none.
+    pub ai_provider: Option<Provider>,
+    pub ai_model: Option<String>,
+    pub ai_model_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

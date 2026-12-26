@@ -26,7 +26,9 @@ export type User = {
     plan: Plan | null; // null in self-host
 };
 export type Flash = { status: string | null };
-export type SharedProps = { mode: Mode; user: User | null; flash: Flash };
+/** Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server. */
+export type AgentState = { ready: boolean; model: Model | null };
+export type SharedProps = { mode: Mode; user: User | null; agent: AgentState | null; flash: Flash };
 
 // Props of the pages that take some beside the shared ones.
 export type RegisterProps = { signupOpen: boolean };
@@ -41,3 +43,43 @@ export type CalendarProps = {
     moreDone: string | null;
     limit: Limit | null;
 };
+
+// The AI agent (docs/architecture/agent.md), word for word. Mirrored by src/http/payloads/agent.rs.
+export type Provider = 'anthropic' | 'openai' | 'google' | 'local';
+export type Model = { provider: Provider; id: string; name: string };
+export type Chat = { id: string; title: string; model: Model; updatedAt: string };
+export type NoticeCode =
+    | 'key_refused'
+    | 'no_credit'
+    | 'rate_limited'
+    | 'unavailable'
+    | 'declined'
+    | 'too_long'
+    | 'model_gone'
+    | 'no_key'
+    | 'step_limit'
+    | 'interrupted'
+    | 'other';
+export type Change = {
+    id: string;
+    action: 'add' | 'edit' | 'delete';
+    itemKind: 'task' | 'event';
+    title: string;
+    detail: string;
+    state: 'asked' | 'applied' | 'undone' | 'kept';
+    undoable: boolean;
+    /** The item as it is now; null when it is deleted. */
+    item: Task | Event | null;
+};
+export type Part = { kind: 'text'; text: string } | { kind: 'change'; change: Change };
+export type Turn = {
+    id: string;
+    chatId: string;
+    message: string;
+    status: 'running' | 'done' | 'stopped' | 'failed';
+    activity: string | null;
+    parts: Part[];
+    notice: { code: NoticeCode; message: string } | null;
+    createdAt: string;
+};
+export type ProviderState = { id: Provider; connected: boolean; lastFour: string | null };

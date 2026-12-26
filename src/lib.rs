@@ -1,3 +1,4 @@
+pub mod agent;
 mod app;
 pub mod config;
 pub mod http;

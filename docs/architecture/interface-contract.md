@@ -1,4 +1,4 @@
-Rev: 8 | Updated: 2026-12-26
+Rev: 9 | Updated: 2026-12-26
 
 # Interface contract, milestone 1
 
@@ -46,7 +46,7 @@ type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
 
 Another person's item answers 404, the same as one that does not exist (ACC-08). Validation errors are `{ message, errors: { field: string[] } }`.
 
-Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js/types.ts`. 
+Responses are shaped only in `src/http/payloads/`, which mirrors `resources/js/types.ts`. 
 ## Decisions
 - **`loadedAt` differs on every full load of the calendar.** The browser keeps its old lists when a reply holds equal ones, so equal lists cannot say that the server was asked again. `loadedAt` can, and the store compares only that. A visit that asks for `weekStart` alone does not get it.
 - **Links in emails start with `APP_URL`,** never with the host of the request, which a stranger can choose. A public installation sets `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`.

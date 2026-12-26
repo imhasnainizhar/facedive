@@ -1,3 +1,4 @@
+use laravel::ai::Schema;
 use laravel::db::Builder;
 use laravel::model::{BelongsTo, model};
 use laravel::prelude::*;
@@ -16,7 +17,7 @@ pub enum TaskStatus {
     Done,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum Tag {
     Work,
