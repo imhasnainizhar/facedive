@@ -6,32 +6,30 @@ import { cx } from '@/components/ui/cx';
 import type { Accent, SharedProps } from '@/types';
 import { ACCENTS, accentOfProps, applyAccent } from './accent';
 import { patchJson } from './api';
-import { ACCENT_NAMES, changeAccent } from './appearance';
+import { ACCENT_NAMES, accentPicker } from './appearance';
 
 export function AppearancePane() {
     const props = usePage<SharedProps>().props;
     const toast = useToast();
     const [selected, setSelected] = useState<Accent>(accentOfProps(props));
-
-    async function pick(next: Accent) {
-        if (next === selected) return;
-        const previous = selected;
-        setSelected(next);
-
-        const outcome = await changeAccent({
-            previous,
-            next,
+    const [picker] = useState(() =>
+        accentPicker({
+            initial: selected,
             apply: (accent) => {
                 setSelected(accent);
                 applyAccent(accent);
             },
             save: async (accent) => (await patchJson('/settings/appearance', { accent })).ok,
-        });
+        }),
+    );
+
+    async function pick(next: Accent) {
+        const outcome = await picker.pick(next);
 
         if (outcome === 'saved') {
-            router.replaceProp('user.accent', next);
-        } else {
-            toast.show({ message: `Could not save the accent. It is still ${ACCENT_NAMES[previous]}.` });
+            router.replaceProp('user.accent', picker.confirmed);
+        } else if (outcome === 'reverted') {
+            toast.show({ message: `Could not save the accent. It is still ${ACCENT_NAMES[picker.confirmed]}.` });
         }
     }
 
@@ -67,10 +65,10 @@ export function AppearancePane() {
                         >
                             <span
                                 data-accent={accent}
-                                className="grid size-3.5 flex-none place-items-center rounded-full bg-accent-fill"
+                                className="grid size-3.5 flex-none place-items-center rounded-full bg-accent-text"
                             >
                                 {accent === selected ? (
-                                    <Icon name="check" size={10} strokeWidth={4} className="text-white" />
+                                    <Icon name="check" size={10} strokeWidth={4} className="text-page" />
                                 ) : null}
                             </span>
                             {ACCENT_NAMES[accent]}
@@ -79,7 +77,7 @@ export function AppearancePane() {
                 </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-5 rounded-panel bg-white/[.04] p-4">
+            <div className="mt-3 flex flex-wrap items-center gap-5 rounded-panel border border-hairline p-4">
                 <span className="flex-[0_0_60px] text-small text-secondary">Sample</span>
                 <span className="grid size-7 place-items-center rounded-full bg-accent-fill text-ui font-semibold tabular-nums text-white">
                     29

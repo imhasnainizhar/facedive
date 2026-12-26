@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { Icon, Menu, cx } from '@/components/ui';
 import type { IconName } from '@/components/ui';
 import { BRAND_NAME } from '@/brand';
+import { SettingsDialog } from '@/features/settings/SettingsDialog';
+import type { SettingsSection } from '@/features/settings/SettingsDialog';
 import type { SharedProps } from '@/types';
 
 export type ShellSection = 'calendar' | 'tasks' | 'memory' | 'settings';
@@ -13,7 +15,6 @@ type Props = {
     current: ShellSection;
     /** The page name in the top bar and the browser tab. */
     title: string;
-    /** The icon beside the page name. */
     icon: IconName;
     /** The page itself. The shell adds no padding; the page sets its own. */
     children: ReactNode;
@@ -21,12 +22,15 @@ type Props = {
 
 type NavRow = { section: ShellSection; label: string; icon: IconName; href: string };
 
-// Rows join this list as their pages are built (Search, Home, Agent and Memory are not built yet).
 const PRIVATE_ROWS: readonly NavRow[] = [
     { section: 'calendar', label: 'Calendar', icon: 'calendar', href: '/calendar' },
     { section: 'tasks', label: 'Tasks', icon: 'check-square', href: '/calendar?view=list' },
 ];
-const SETTINGS_ROW: NavRow = { section: 'settings', label: 'Settings', icon: 'settings', href: '/settings/appearance' };
+
+const ROW_CLASSES = [
+    'flex h-[30px] w-full items-center gap-2 rounded-row px-2 text-left text-ui font-medium hover:bg-hover hover:text-text pointer-coarse:min-h-11',
+    'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+].join(' ');
 
 function NavLink({ row, current }: { row: NavRow; current: ShellSection }) {
     const selected = row.section === current;
@@ -35,11 +39,7 @@ function NavLink({ row, current }: { row: NavRow; current: ShellSection }) {
         <Link
             href={row.href}
             aria-current={selected ? 'page' : undefined}
-            className={cx(
-                'flex h-[30px] items-center gap-2 rounded-row px-2 text-ui font-medium hover:bg-hover hover:text-text pointer-coarse:min-h-11',
-                'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
-                selected ? 'bg-selected text-text' : 'text-secondary',
-            )}
+            className={cx(ROW_CLASSES, selected ? 'bg-selected text-text' : 'text-secondary')}
         >
             <Icon name={row.icon} size={18} />
             {row.label}
@@ -47,7 +47,7 @@ function NavLink({ row, current }: { row: NavRow; current: ShellSection }) {
     );
 }
 
-function Sidebar({ current, name }: { current: ShellSection; name: string }) {
+function Sidebar({ current, name, onSettings }: { current: ShellSection; name: string; onSettings: () => void }) {
     return (
         <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar px-1.5 pb-3 pt-2">
             <div className="mb-1.5 flex h-[34px] items-center">
@@ -59,7 +59,7 @@ function Sidebar({ current, name }: { current: ShellSection; name: string }) {
                         <>
                             <span
                                 aria-hidden="true"
-                                className="grid size-[22px] shrink-0 place-items-center rounded-[5px] bg-tint-grey text-[13px] font-semibold leading-[22px]"
+                                className="grid size-[22px] shrink-0 place-items-center rounded-tag bg-tint-grey text-small font-semibold"
                             >
                                 {name.slice(0, 1).toUpperCase()}
                             </span>
@@ -69,7 +69,10 @@ function Sidebar({ current, name }: { current: ShellSection; name: string }) {
                             <Icon name="chevron-down" size={14} className="shrink-0 text-secondary" />
                         </>
                     }
-                    items={[{ label: 'Sign out', icon: 'log-out', onSelect: () => router.post('/logout') }]}
+                    items={[
+                        { label: 'Settings', icon: 'settings', onSelect: onSettings },
+                        { label: 'Sign out', icon: 'log-out', onSelect: () => router.post('/logout') },
+                    ]}
                 />
             </div>
             <p className="px-2 pb-1 pt-[18px] text-small font-medium text-secondary">Private</p>
@@ -81,7 +84,15 @@ function Sidebar({ current, name }: { current: ShellSection; name: string }) {
                 ))}
             </ul>
             <div className="flex-1" />
-            <NavLink row={SETTINGS_ROW} current={current} />
+            <button
+                type="button"
+                onClick={onSettings}
+                aria-current={current === 'settings' ? 'page' : undefined}
+                className={cx(ROW_CLASSES, current === 'settings' ? 'bg-selected text-text' : 'text-secondary')}
+            >
+                <Icon name="settings" size={18} />
+                Settings
+            </button>
         </nav>
     );
 }
@@ -90,6 +101,7 @@ function Sidebar({ current, name }: { current: ShellSection; name: string }) {
 export function AppShell({ current, title, icon, children }: Props) {
     const { user } = usePage<SharedProps>().props;
     const [menuOpen, setMenuOpen] = useState(false);
+    const [settings, setSettings] = useState<SettingsSection | null>(null);
 
     useEffect(() => router.on('navigate', () => setMenuOpen(false)), []);
     useEffect(() => {
@@ -101,6 +113,18 @@ export function AppShell({ current, title, icon, children }: Props) {
         return () => document.removeEventListener('keydown', onKey);
     }, [menuOpen]);
 
+    function openSettings() {
+        setMenuOpen(false);
+        // The Settings page is the dialog already; a second one would stack on it.
+        if (current !== 'settings') setSettings('appearance');
+    }
+
+    // A new name or time zone changes what the page behind shows, so its props are asked for again.
+    function closeSettings() {
+        setSettings(null);
+        router.reload();
+    }
+
     return (
         <div className="flex h-dvh overflow-hidden bg-page text-text">
             <Head title={title} />
@@ -110,7 +134,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                     menuOpen ? '' : 'max-md:hidden',
                 )}
             >
-                <Sidebar current={current} name={user?.name ?? 'Your'} />
+                <Sidebar current={current} name={user?.name ?? 'Your'} onSettings={openSettings} />
             </div>
             {menuOpen ? (
                 <button
@@ -138,6 +162,9 @@ export function AppShell({ current, title, icon, children }: Props) {
                 </header>
                 <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
             </div>
+            {settings === null ? null : (
+                <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />
+            )}
         </div>
     );
 }
