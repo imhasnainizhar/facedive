@@ -20,6 +20,26 @@ pub enum Provider {
 impl Provider {
     /// The providers a person can save a key for.
     pub const WITH_KEYS: [Provider; 3] = [Provider::Anthropic, Provider::Openai, Provider::Google];
+
+    /// The name in URLs and cache keys, and in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "anthropic",
+            Provider::Openai => "openai",
+            Provider::Google => "google",
+            Provider::Local => "local",
+        }
+    }
+
+    /// The name a person reads.
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "Anthropic",
+            Provider::Openai => "OpenAI",
+            Provider::Google => "Google",
+            Provider::Local => "The local server",
+        }
+    }
 }
 
 /// A person's own key for one provider. The secret is stored encrypted with the app key and never serialised
@@ -37,4 +57,14 @@ pub struct AiKey {
 
     #[belongs_to]
     pub user: BelongsTo<User>,
+}
+
+impl AiKey {
+    /// The key `user_id` saved for `provider`, if any.
+    pub async fn of(user_id: Uuid, provider: Provider) -> laravel::Result<Option<AiKey>> {
+        AiKey::query()
+            .filter(AiKey::user_id.eq(user_id) & AiKey::provider.eq(provider))
+            .first()
+            .await
+    }
 }
