@@ -14,7 +14,7 @@ use crate::http::payloads::LimitPayload;
 use crate::models::{TaskCreation, User};
 
 pub use done::{DoneCursor, DonePage};
-pub use trash::{purge_trash, trash_cutoff};
+pub use trash::{TRASH_DAYS, purge_trash, trash_cutoff};
 
 /// New tasks a Basic person may create in one calendar month (BR-TSK-08).
 pub const MONTHLY_LIMIT: u32 = 50;
