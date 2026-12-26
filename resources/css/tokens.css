@@ -39,6 +39,8 @@
 
     --sidebar-width: 240px;
     --topbar-height: 44px;
+    /* Where the agent's button and panel stand: 24px from the edge. */
+    --agent-right: 24px;
 
     /* Accent: Blue until a person picks another. --accent-fill carries white text; --accent-text is text on --page. */
     --accent-fill: #2076cb;
@@ -47,6 +49,13 @@
     /* Form errors: text on --page and the field outline. Not an accent. */
     --danger-text: #f08a8d;
     --danger-line: #e85e62;
+}
+
+/* Beside the item panel (420px and its 24px margin) where there is room; elsewhere the agent goes over it. */
+@media (min-width: 1100px) {
+    [data-item-panel] {
+        --agent-right: 444px;
+    }
 }
 
 [data-accent='blue'] {

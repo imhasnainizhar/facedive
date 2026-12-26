@@ -37,4 +37,10 @@ describe('the answer text', () => {
         expect(out).toContain('<ol');
         expect(out.match(/<li>/g)).toHaveLength(4);
     });
+
+    it('keeps the numbers of an ordered list that blank lines cut apart', () => {
+        const out = html('1. first\n\n2. second\n\n3. third');
+        expect(out).toContain('<ol start="2"');
+        expect(out).toContain('<ol start="3"');
+    });
 });

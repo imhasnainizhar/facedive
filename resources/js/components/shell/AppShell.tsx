@@ -1,5 +1,5 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Icon, Menu, cx } from '@/components/ui';
 import type { IconName } from '@/components/ui';
@@ -112,22 +112,31 @@ export function AppShell({ current, title, icon, children }: Props) {
     const { user, agent } = usePage<SharedProps>().props;
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
+    const page = useRef<HTMLElement>(null);
 
     useEffect(() => router.on('navigate', () => setMenuOpen(false)), []);
     useEffect(() => {
         if (!menuOpen) return;
+        // Taken first: the menu is on top of the agent's panel, so the panel keeps this Escape.
         const onKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setMenuOpen(false);
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            setMenuOpen(false);
         };
-        document.addEventListener('keydown', onKey);
-        return () => document.removeEventListener('keydown', onKey);
+        document.addEventListener('keydown', onKey, true);
+        return () => document.removeEventListener('keydown', onKey, true);
     }, [menuOpen]);
 
-    function openSettings(section: SettingsSection = 'appearance') {
+    function openSettings() {
         setMenuOpen(false);
         // The Settings page is the dialog already; a second one would stack on it.
-        if (current !== 'settings') setSettings(section);
-        else if (section === 'ai') router.visit('/settings/ai');
+        if (current !== 'settings') setSettings('appearance');
+    }
+
+    function openAiSettings() {
+        setMenuOpen(false);
+        if (current !== 'settings') setSettings('ai');
+        else router.visit('/settings/ai');
     }
 
     function openAgent() {
@@ -153,7 +162,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                 <Sidebar
                     current={current}
                     name={user?.name ?? 'Your'}
-                    onSettings={() => openSettings()}
+                    onSettings={openSettings}
                     onAgent={agent === null ? null : openAgent}
                 />
             </div>
@@ -181,8 +190,10 @@ export function AppShell({ current, title, icon, children }: Props) {
                         <span>{title}</span>
                     </div>
                 </header>
-                <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
-                {agent === null ? null : <AgentDock ready={agent.ready} onSettings={() => openSettings('ai')} />}
+                <main ref={page} className="min-h-0 flex-1 overflow-y-auto">
+                    {children}
+                </main>
+                {agent === null ? null : <AgentDock ready={agent.ready} onSettings={openAiSettings} behind={page} />}
             </div>
             {settings === null ? null : (
                 <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />

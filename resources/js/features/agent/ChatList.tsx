@@ -1,9 +1,11 @@
 // The earlier chats: open one, delete one (asked once, in place) or start a new one (BH-AGT-23).
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
+import { settledFocus, useSay } from './status';
 import type { Chat } from '@/types';
 
 type Props = {
@@ -23,11 +25,47 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
     const [asking, setAsking] = useState<string | null>(null);
     const [deleting, setDeleting] = useState<string | null>(null);
 
-    async function remove(id: string) {
-        setDeleting(id);
-        await onDelete(id);
+    const say = useSay();
+    const list = useRef<HTMLUListElement>(null);
+    const question = useRef<HTMLLIElement>(null);
+    const now = useRef(chats);
+    useEffect(() => {
+        now.current = chats;
+    });
+
+    /** The pressed button is replaced by something else: the focus follows it. */
+    function ask(event: MouseEvent<HTMLElement>, chat: Chat) {
+        setAsking(chat.id);
+        settledFocus(
+            event.currentTarget,
+            () => question.current,
+            () => '',
+            say,
+        );
+    }
+
+    function cancel(event: MouseEvent<HTMLElement>) {
+        setAsking(null);
+        settledFocus(
+            event.currentTarget,
+            () => list.current,
+            () => '',
+            say,
+        );
+    }
+
+    async function remove(event: MouseEvent<HTMLElement>, chat: Chat) {
+        const pressed = event.currentTarget;
+        setDeleting(chat.id);
+        await onDelete(chat.id);
         setDeleting(null);
         setAsking(null);
+        settledFocus(
+            pressed,
+            () => list.current,
+            () => (now.current.some(({ id }) => id === chat.id) ? '' : `Chat deleted: ${chat.title}`),
+            say,
+        );
     }
 
     return (
@@ -37,21 +75,28 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                 New chat
             </button>
             {chats.length === 0 ? <p className="px-2 py-1 text-ui text-secondary">No earlier chats.</p> : null}
-            <ul className="flex flex-col gap-0.5">
+            <ul
+                ref={list}
+                tabIndex={-1}
+                aria-label="Earlier chats"
+                className="flex flex-col gap-0.5 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+            >
                 {chats.map((chat) =>
                     asking === chat.id ? (
                         <li
                             key={chat.id}
-                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1"
+                            ref={question}
+                            tabIndex={-1}
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
                         >
                             <p className="min-w-0 flex-1 basis-40 break-words text-ui">
                                 Delete &ldquo;{chat.title}&rdquo;? Its tasks and events stay.
                             </p>
                             <div className="flex gap-1">
-                                <Button loading={deleting === chat.id} onClick={() => void remove(chat.id)}>
+                                <Button loading={deleting === chat.id} onClick={(event) => void remove(event, chat)}>
                                     Delete
                                 </Button>
-                                <Button variant="text" disabled={deleting === chat.id} onClick={() => setAsking(null)}>
+                                <Button variant="text" disabled={deleting === chat.id} onClick={cancel}>
                                     Cancel
                                 </Button>
                             </div>
@@ -72,7 +117,7 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                             <button
                                 type="button"
                                 aria-label={`Delete chat: ${chat.title}`}
-                                onClick={() => setAsking(chat.id)}
+                                onClick={(event) => ask(event, chat)}
                                 className="grid size-8 flex-none place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:size-11"
                             >
                                 <Icon name="trash" size={16} />
