@@ -48,6 +48,11 @@ pub struct Task {
 }
 
 impl Task {
+    /// Minutes after local midnight; `None` without a start time.
+    pub fn end_minute(&self) -> Option<i16> {
+        Some(self.start_minute? + self.duration_minutes?)
+    }
+
     pub async fn find_live(user: &User, id: &str) -> laravel::Result<Task> {
         Self::live(user, id)?.first().await?.or_abort(404)
     }

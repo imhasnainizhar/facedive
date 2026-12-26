@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 5 | Updated: 2026-12-26
 
 # The AI agent: contract, data and design
 
@@ -14,10 +14,14 @@ browser ◄─ GET  /agent/turns/{id}/events (SSE: whole turn, again and again) 
 | Module | Owns |
 |---|---|
 | `src/planner/{tasks,events}.rs` | the only code that creates, edits, deletes and restores an item; handlers and tools both call it |
+| `src/agent/item.rs` | a task or an event as one thing: its fields, comparing them, and the sentences about it |
 | `src/agent/changes.rs` | `ai_changes`: record, undo, undo all, answer a delete question |
 | `src/agent/tools.rs` | the tools the model sees; every one takes the person from the running agent, never from an argument |
 | `src/agent/run.rs` | one turn from start to end: stream, checkpoints, stop, failure, history |
-| `src/agent/providers.rs` | keys, key check, model lists, the provider object for a turn |
+| `src/agent/prompt.rs` | the instructions and the context sent with a message |
+| `src/agent/notice.rs` | what went wrong, from a provider's error to our code; what the agent is doing now |
+| `src/agent/refusal.rs` | the 409 answer with a code |
+| `src/agent/providers.rs`, `providers/catalog.rs` | keys, key check, model lists, the provider object for a turn |
 | `src/http/handlers/{agent,ai_settings}.rs` | HTTP only |
 | `resources/js/features/agent/` | the panel |
 | `resources/js/features/settings/AiPane.tsx` | Settings > AI models |
@@ -38,13 +42,13 @@ type Part = { kind: 'text'; text: string } | { kind: 'change'; change: Change }
 type Change = { id: string; action: 'add' | 'edit' | 'delete'; itemKind: 'task' | 'event'; itemId: string; title: string; detail: string
                 state: 'asked' | 'applied' | 'undone' | 'kept'; undoable: boolean; item: Task | Event | null }
 type NoticeCode = 'key_refused' | 'no_credit' | 'rate_limited' | 'unavailable' | 'declined' | 'too_long'
-                | 'model_gone' | 'no_key' | 'step_limit' | 'interrupted' | 'other'
+                | 'model_gone' | 'no_key' | 'step_limit' | 'length_limit' | 'interrupted' | 'other'
 type ProviderState = { id: Provider; connected: boolean; lastFour: string | null }
 ```
 `detail` is a short sentence in the person's own clock, made by the server: "Tue 29 Dec, 09:00 to 10:00", "Moved from Mon 28 Dec, 14:00 to Tue 29 Dec, 09:00". `item` is the item as it is now, null when it is deleted.
 
 ## Shared prop
-`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null on the platform: nothing about the agent is shown (AGT-34), and every route below answers 404. `ready` means at least one key or the local server; `model` is the default model.
+`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null on the platform: nothing about the agent is shown (AGT-34), and every route below answers 404 to a signed-in person (a write without a token is stopped by the general checks first). `ready` means at least one key or the local server; `model` is the default model.
 
 ## Routes
 | Method and path | Body | Success | Failure |
@@ -70,7 +74,7 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 | ai_keys | id, user_id, provider, secret text (encrypted with the app key), last_four, timestamps | unique (user_id, provider); provider in anthropic, openai, google; user_id cascades | AGT-04, 29 |
 | ai_chats | id, user_id, title, provider, model, model_name, timestamps | title 1 to 80; user_id cascades | AGT-23, 25 |
 | ai_turns | id, chat_id, user_id, idempotency_key uuid, message, context text, status, activity, parts jsonb, messages jsonb, notice_code, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens bigint, stop_requested bool, beat_at, created_at, finished_at | unique (user_id, idempotency_key); **unique (user_id) where status = running**; message 1 to 4000 characters; finished_at set exactly when not running; chat_id cascades | AGT-18 to 22 |
-| ai_changes | id, user_id, turn_id, position, action, item_kind, item_id, title, detail, before jsonb, after jsonb, state, timestamps | action, item_kind, state in their names; asked and kept only for delete; unique (turn_id, position); turn_id cascades | AGT-01, 02, 10 to 15 |
+| ai_changes | id, user_id, turn_id, position, action, item_kind, item_id, title, detail, before jsonb, after jsonb, state, answered_at, timestamps | action, item_kind, state in their names; asked and kept only for delete; unique (turn_id, position); turn_id cascades | AGT-01, 02, 10 to 15 |
 | users (added) | ai_provider, ai_model, ai_model_name | all set or all null | AGT-25 |
 
 Indexes: ai_chats (user_id, updated_at desc); ai_turns (chat_id, created_at).
@@ -94,7 +98,8 @@ Dates are `YYYY-MM-DD`, times `HH:MM`, both on the person's clock; the server tu
 - **Checkpoints:** the row is written after every step and at least once a second while text arrives, with `beat_at`. A running turn whose `beat_at` is older than 60 seconds is closed as failed, `interrupted`, by whoever looks at it next, so a crash cannot block a person (AGT-20).
 - **One running turn per person is a unique index,** not a check in code.
 - **Deleting never happens in the model's loop.** `ask_to_delete` stores questions (`asked`) and tells the model that the person decides. The person's own press deletes, through the planner. No wording in a title or a chat can reach that code (AGT-02, 08). Rejected: the framework's paused tool calls, which hold the whole chat until answered.
-- **Undo compares fields, not timestamps.** `before` and `after` hold only the fields the change touched. Undo applies `before` only if those fields still equal `after`; otherwise it answers changed_since (AGT-11, 12). Undoing an add needs every field unchanged. All of it in one transaction that locks the item. Both hold the model's field names (`due_on`, `starts_at`); for a delete, `before` is the whole item and `after` is null.
+- **Tools that write run one at a time.** The framework runs the calls of one step together; two of ours would lock the person and the turn in opposite order, and one could build on a stale read of the same item.
+- **Undo compares fields, not timestamps.** `before` and `after` hold only the fields the change touched, where the day, start and length of a task count as one, and so do the start and end of an event. `before` also keeps `done_at` when a done task was reopened. Undo applies `before` only if those fields still equal `after`; otherwise it answers changed_since (AGT-11, 12), also when a field that depends on them changed or the planner would refuse the old values. Undoing an add needs every field unchanged. All of it in one transaction that locks the item. Both hold the model's field names (`due_on`, `starts_at`); for a delete, `before` is the whole item and `after` is null.
 - **We store the messages, not the framework.** Its conversation tables have no owner and no constraints. `messages` holds the framework's own message values of finished steps; earlier turns are replayed in full, **without their reasoning parts**. Newer models refuse a chat whose reasoning was trimmed or edited, and reasoning from one provider means nothing to another; leaving all of it out for earlier turns avoids both. Within a turn nothing is touched. Nothing is ever dropped from the front of a chat: a chat that no longer fits says so (`too_long`).
 - **`context` goes with the message, never into the instructions:** the date, time and zone, and what the person did since the last turn (deleted, kept, undid). It is stored, so replays are identical and the provider's cache keeps working.
 - **Keys and models come from the provider.** Saving a key asks the provider for its models: a refusal means a bad key (AGT-28). The list is cached for an hour per person and provider. Models that cannot chat with tools are left out by what the provider reports or by name; typing a name is always possible (AGT-26).

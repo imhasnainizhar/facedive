@@ -6,23 +6,21 @@ use std::pin::pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
+use laravel::ai::ProviderError;
 use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, StoppedBy};
-use laravel::ai::{InsufficientCredits, Overloaded, ProviderError, RateLimited};
-use laravel::http::client::ConnectionError;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::stream::StreamExt;
 use laravel::task;
+use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
+use crate::agent::notice::{THINKING, activity_of, classify_error};
+use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
-use crate::agent::{changes, prompt};
-use crate::http::payloads::{PartPayload, TurnPayload};
-use crate::models::{AiChange, AiTurn, NoticeCode, Provider, StoredPart, TurnStatus};
-
-/// What the panel says until the first words arrive (BH-AGT-17).
-pub const THINKING: &str = "Thinking";
+use crate::http::payloads::{ChangePayload, ItemPayload, PartPayload, TurnPayload};
+use crate::models::{AiChange, AiTurn, Event as Appointment, ItemKind, NoticeCode, StoredPart, Task, TurnStatus};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
@@ -118,7 +116,7 @@ pub async fn stop(turn: &AiTurn) -> laravel::Result<()> {
         while watched.next().await?.is_some() {}
         laravel::Result::Ok(())
     });
-    // A runner that does not answer in time is left to the 60 seconds after which it counts as dead.
+    // A runner that does not answer in time is left to `AiTurn::close_dead`.
     ended.await.unwrap_or(Ok(()))
 }
 
@@ -130,6 +128,9 @@ pub struct TurnWatch {
     runner: Option<watch::Receiver<AiTurn>>,
     begun: bool,
     ended: bool,
+    /// The changes as last read, and how many the turn named then: they are read again only when a change was made.
+    changes: Vec<ChangePayload>,
+    read_at: Option<usize>,
 }
 
 pub fn watch(turn: &AiTurn) -> TurnWatch {
@@ -139,6 +140,8 @@ pub fn watch(turn: &AiTurn) -> TurnWatch {
         runner: live().get(&turn.id).map(|runner| runner.turn.clone()),
         begun: false,
         ended: false,
+        changes: Vec::new(),
+        read_at: None,
     }
 }
 
@@ -161,10 +164,20 @@ impl TurnWatch {
         };
         self.ended = turn.as_ref().is_none_or(|turn| !turn.is_running());
 
-        match turn {
-            Some(turn) => Ok(Some(shown(&turn).await?)),
-            None => Ok(None),
+        let Some(turn) = turn else {
+            return Ok(None);
+        };
+        let made = turn
+            .parts
+            .iter()
+            .filter(|part| matches!(part, StoredPart::Change { .. }))
+            .count();
+        if self.ended || self.read_at != Some(made) {
+            self.changes = changes_of(&[turn.id]).await?.remove(&turn.id).unwrap_or_default();
+            self.read_at = Some(made);
         }
+
+        Ok(Some(payload_of(&turn, &self.changes)))
     }
 
     /// The runner of another process cannot tell us, so its row is read once a second.
@@ -180,20 +193,80 @@ impl TurnWatch {
     }
 }
 
-/// The turn as the person sees it, with its changes as they are now. A change that no part names yet comes last: a
-/// tool can finish just as the turn is stopped, and what it did must be there to undo (BH-AGT-36).
+/// The turn as the person sees it, with its changes as they are now.
 pub async fn shown(turn: &AiTurn) -> laravel::Result<TurnPayload> {
-    let changes = changes::for_turn(turn.id).await?;
-    let mut payload = TurnPayload::new(turn, &changes);
+    Ok(shown_all(std::slice::from_ref(turn)).await?.remove(0))
+}
+
+/// Turns as the person sees them, all their changes read together.
+pub async fn shown_all(turns: &[AiTurn]) -> laravel::Result<Vec<TurnPayload>> {
+    let ids: Vec<Uuid> = turns.iter().map(|turn| turn.id).collect();
+    let mut changes = changes_of(&ids).await?;
+
+    Ok(turns
+        .iter()
+        .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default()))
+        .collect())
+}
+
+/// The changes of these turns in the order they were made, each with its item as it is now: three queries, however
+/// many turns there are.
+async fn changes_of(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
+    let made: Vec<AiChange> = AiChange::query()
+        .filter(AiChange::turn_id.is_in(turns.to_vec()))
+        .order_by(AiChange::position.asc())
+        .get()
+        .await?;
+
+    let ids = |kind| {
+        made.iter()
+            .filter(move |change| change.item_kind == kind)
+            .map(|change| change.item_id)
+            .collect::<Vec<_>>()
+    };
+    let tasks: HashMap<Uuid, Task> = Task::query()
+        .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .map(|task| (task.id, task))
+        .collect();
+    let events: HashMap<Uuid, Appointment> = Appointment::query()
+        .filter(Appointment::id.is_in(ids(ItemKind::Event)) & Appointment::deleted_at.is_null())
+        .get()
+        .await?
+        .into_iter()
+        .map(|event| (event.id, event))
+        .collect();
+
+    let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
+    for change in &made {
+        let item = match change.item_kind {
+            ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
+            ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
+        };
+        by_turn
+            .entry(change.turn_id)
+            .or_default()
+            .push(ChangePayload::new(change, item));
+    }
+
+    Ok(by_turn)
+}
+
+/// A change that no part names yet comes last: a tool can finish just as the turn is stopped, and what it did must be
+/// there to undo (BH-AGT-36).
+fn payload_of(turn: &AiTurn, changes: &[ChangePayload]) -> TurnPayload {
+    let mut payload = TurnPayload::new(turn, changes);
 
     payload.parts.extend(
         changes
-            .into_iter()
+            .iter()
             .filter(|change| !names(&turn.parts, change.id))
-            .map(|change| PartPayload::Change { change }),
+            .map(|change| PartPayload::Change { change: change.clone() }),
     );
 
-    Ok(payload)
+    payload
 }
 
 fn names(parts: &[StoredPart], change: Uuid) -> bool {
@@ -228,6 +301,9 @@ impl Ending {
         }
         if answer.finish_reason == FinishReason::ContentFilter {
             return Self::failed(NoticeCode::Declined);
+        }
+        if answer.finish_reason == FinishReason::Length {
+            return Self::stopped(Some(NoticeCode::LengthLimit));
         }
 
         Self {
@@ -391,13 +467,14 @@ impl Runner {
         calls.retain(|call| step.tool_results.iter().any(|result| result.id == call.id));
 
         let text = std::mem::take(&mut self.step);
+        let mut messages = Vec::new();
         if !text.is_empty() || !calls.is_empty() {
-            self.finished
-                .push(Message::assistant_step(text, String::new(), calls, Vec::new(), None));
+            messages.push(Message::assistant_step(text, String::new(), calls, Vec::new(), None));
         }
         if !step.tool_results.is_empty() {
-            self.finished.push(Message::tool_results(step.tool_results));
+            messages.push(Message::tool_results(step.tool_results));
         }
+        self.finished.extend(prompt::sendable(messages));
 
         let count = |tokens: u64| i64::try_from(tokens).unwrap_or(i64::MAX);
         self.turn.input_tokens += count(step.usage.input_tokens);
@@ -414,14 +491,16 @@ impl Runner {
             row = row.filter(AiTurn::stop_requested.eq(false));
         }
 
-        let cut_off = (!self.step.is_empty()).then(|| Message::assistant(self.step.clone()));
+        let cut_off = (!self.step.trim().is_empty()).then(|| Message::assistant(self.step.clone()));
         let messages: Vec<&Message> = self.finished.iter().chain(&cut_off).collect();
+        let mut messages = serde_json::to_value(messages)?;
+        without_nul(&mut messages);
 
         let written = update!(row {
             status: self.turn.status,
             activity: self.turn.activity.clone(),
             parts: self.turn.parts.clone(),
-            messages: serde_json::to_value(messages)?,
+            messages,
             notice_code: self.turn.notice_code,
             input_tokens: self.turn.input_tokens,
             output_tokens: self.turn.output_tokens,
@@ -436,7 +515,7 @@ impl Runner {
     }
 
     fn notice_of(&self, error: &laravel::Error) -> NoticeCode {
-        let notice = notice_of(error, self.turn.provider);
+        let notice = classify_error(error, self.turn.provider);
         let status = error.downcast_ref::<ProviderError>().and_then(|error| error.status);
 
         // Never the error itself: a provider can repeat the key or the person's words in it.
@@ -446,68 +525,17 @@ impl Runner {
     }
 }
 
-fn activity_of(tool: &str) -> &'static str {
-    match tool {
-        "get_schedule" => "Looking at your schedule",
-        "find_tasks" => "Looking through your tasks",
-        "add_task" => "Adding a task",
-        "edit_task" => "Changing a task",
-        "add_event" => "Adding an event",
-        "edit_event" => "Changing an event",
-        "ask_to_delete" => "Preparing a question for you",
-        _ => THINKING,
-    }
-}
-
-/// Which sentence of BH-AGT-35 an error of the provider is.
-fn notice_of(error: &laravel::Error, provider: Provider) -> NoticeCode {
-    if error.is::<InsufficientCredits>() {
-        return NoticeCode::NoCredit;
-    }
-    if let Some(limited) = error.downcast_ref::<RateLimited>() {
-        // OpenAI says "out of credit" with the status of "too many requests".
-        return if provider == Provider::Openai && limited.message.contains("exceeded your current quota") {
-            NoticeCode::NoCredit
-        } else {
-            NoticeCode::RateLimited
-        };
-    }
-    if error.is::<Overloaded>() || error.is::<ConnectionError>() || error.is::<task::TimedOut>() {
-        return NoticeCode::Unavailable;
-    }
-    let Some(error) = error.downcast_ref::<ProviderError>() else {
-        return NoticeCode::Other;
-    };
-
-    let code = error.code.as_deref().unwrap_or_default();
-    let message = error.message.to_lowercase();
-    let says = |words: &[&str]| words.iter().any(|words| message.contains(words));
-
-    // The status alone does not tell these apart: they all come as a 400, or without one from inside a stream.
-    if code == "context_length_exceeded"
-        || says(&[
-            "prompt is too long",
-            "context window",
-            "maximum context length",
-            "maximum number of tokens",
-        ])
-    {
-        return NoticeCode::TooLong;
-    }
-    if code == "invalid_api_key" || says(&["api key not valid", "incorrect api key"]) {
-        return NoticeCode::KeyRefused;
-    }
-    if code == "model_not_found" || (says(&["model"]) && says(&["does not exist"])) {
-        return NoticeCode::ModelGone;
-    }
-
-    match error.status {
-        Some(401 | 403) => NoticeCode::KeyRefused,
-        Some(402) => NoticeCode::NoCredit,
-        Some(404) => NoticeCode::ModelGone,
-        Some(413) => NoticeCode::TooLong,
-        Some(429) => NoticeCode::RateLimited,
-        Some(408 | 500..=599) => NoticeCode::Unavailable,
-        _ => NoticeCode::Other,
+/// PostgreSQL stores no NUL character, in text or in a key of `jsonb`; a model can send one in a tool's arguments.
+fn without_nul(value: &mut Value) {
+    match value {
+        Value::String(text) if text.contains('\0') => *text = text.replace('\0', ""),
+        Value::Array(items) => items.iter_mut().for_each(without_nul),
+        Value::Object(fields) => {
+            for (key, mut field) in std::mem::take(fields) {
+                without_nul(&mut field);
+                fields.insert(key.replace('\0', ""), field);
+            }
+        }
+        _ => {}
     }
 }

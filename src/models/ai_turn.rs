@@ -34,6 +34,7 @@ pub enum NoticeCode {
     ModelGone,
     NoKey,
     StepLimit,
+    LengthLimit,
     Interrupted,
     Other,
 }
@@ -49,7 +50,8 @@ impl NoticeCode {
             Self::TooLong => "This chat is too long. Start a new one.",
             Self::ModelGone => "The provider no longer offers this model. Choose another one.",
             Self::NoKey => "The agent needs an AI key. Add one in Settings > AI models.",
-            Self::StepLimit => "The agent stopped after 25 steps.",
+            Self::StepLimit => "The agent stopped at its step limit.",
+            Self::LengthLimit => "The answer reached its longest length and stopped there. Ask it to go on.",
             Self::Interrupted => "The answer was interrupted. Try again.",
             Self::Other => "Something went wrong. Try again.",
         }

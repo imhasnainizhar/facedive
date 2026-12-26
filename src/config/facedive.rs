@@ -139,6 +139,11 @@ impl Facedive {
         }
     }
 
+    /// The local model server, if the installation has one.
+    pub fn local_url(&self) -> Option<&str> {
+        self.local_ai_url.as_ref().map(LocalAiUrl::as_str)
+    }
+
     /// Plans, prices, credits and limits are shown to people only on the platform (BR-ACC-02).
     pub fn shows_plans(&self) -> bool {
         self.mode == Mode::Platform

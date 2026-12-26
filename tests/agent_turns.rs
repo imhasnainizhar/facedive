@@ -24,6 +24,10 @@ enum Say {
     Words(&'static str),
     Thought(&'static str),
     AddTask(&'static str),
+    /// A call the token limit cut in the middle: its arguments stay a piece of text.
+    CutCall,
+    /// The answer reached the token limit.
+    Length,
     Hang,
     Fail(laravel::ai::ProviderError),
     Limit(&'static str),
@@ -68,6 +72,17 @@ impl TextProvider for Script {
                     answer.tool_calls.push(call.clone());
                     events.push(Ok(StepEvent::ToolCall(call)));
                 }
+                Say::CutCall => {
+                    let call = ToolCall {
+                        id: uuid7().to_string(),
+                        name: "add_task".into(),
+                        arguments: json!("{\"title\": \"Rep"),
+                        result_id: None,
+                    };
+                    answer.tool_calls.push(call.clone());
+                    events.push(Ok(StepEvent::ToolCall(call)));
+                }
+                Say::Length => answer.finish_reason = laravel::ai::FinishReason::Length,
                 Say::Hang => return Ok(stream::iter(events).chain(stream::once(std::future::pending())).boxed()),
                 Say::Fail(error) => {
                     events.push(Err(error.into()));
@@ -588,6 +603,174 @@ async fn of_two_messages_sent_at_once_one_is_answered(app: Application) -> larav
     let (theirs, answers) = outcome?;
     answers[0].assert_ok().assert_json_path("turn.id", theirs.to_string());
     answers[1].assert_status(409).assert_json_path("code", "busy");
+
+    Ok(())
+}
+
+/// A provider whose connection is cut after some words, as a stream that breaks or goes silent is.
+struct Cut;
+
+impl TextProvider for Cut {
+    async fn stream_step(&self, _request: &StepRequest) -> laravel::Result<StepStream> {
+        let _http = laravel::http::client::fake().with("*", laravel::http::client::failed_connection());
+        let cut = laravel::http::client::get("https://provider.example/stream")
+            .await
+            .unwrap_err();
+        let words = Ok(StepEvent::TextDelta {
+            id: "text".into(),
+            delta: "Starting an answer ".into(),
+        });
+
+        Ok(stream::iter([words, Err(cut.into())]).boxed())
+    }
+}
+
+#[laravel::test]
+async fn a_connection_cut_in_the_middle_of_an_answer_says_the_provider_is_not_answering_and_keeps_the_words(
+    _app: Application,
+) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+    let turn = running_turn(&chat, Provider::Anthropic).await?;
+    run::start(turn.clone(), ProviderTarget::custom_named("anthropic", Cut)).await?;
+
+    let failed = ended(&turn).await?;
+
+    assert_eq!(failed["notice"]["code"], "unavailable");
+    assert_eq!(parts(&failed), ["text: Starting an answer "]);
+
+    Ok(())
+}
+
+/// What replaying the chat must not hand a provider: text of white space only, and a call whose arguments are not an
+/// object. Anthropic answers 400 to both, for every later message of the chat.
+fn assert_sendable(asked: &[Message]) {
+    for message in asked {
+        for part in &message.content {
+            match part {
+                ContentPart::Text { text } => assert!(!text.trim().is_empty(), "white space only in {message:?}"),
+                ContentPart::ToolCall(call) => assert!(call.arguments.is_object(), "{call:?}"),
+                _ => {}
+            }
+        }
+    }
+    assert_acceptable(asked);
+}
+
+/// Sends a second message in `chat` and returns what the provider was asked.
+async fn replayed(app: &Application, user: &User, chat: &AiChat, first: &AiTurn) -> laravel::Result<Vec<Message>> {
+    let fake = PlannerAgent::fake().reply("Fine.");
+    let next = send(
+        app,
+        user,
+        json!({ "key": uuid7(), "chatId": chat.id, "message": "Go on" }),
+    )
+    .await;
+    ended(&turn_of(&next).await?).await?;
+    until(first, |_| true).await?;
+
+    Ok(fake.recorded()[0].messages.clone())
+}
+
+#[laravel::test]
+async fn an_answer_of_white_space_is_not_replayed(app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+    let turn = started(&chat, vec![vec![Say::Words("\n\n"), Say::Hang]]).await?;
+    until(&turn, |turn| !parts(turn).is_empty()).await?;
+    run::stop(&turn).await?;
+
+    let asked = replayed(&app, &user, &chat, &turn).await?;
+
+    assert_sendable(&asked);
+    assert_eq!(
+        asked.len(),
+        3,
+        "the message, a closing answer, the new message: {asked:?}"
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_call_cut_off_by_the_token_limit_is_not_replayed(app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+    let turn = started(&chat, vec![vec![Say::CutCall], vec![Say::Words("Done.")]]).await?;
+    assert_eq!(ended(&turn).await?["status"], "done");
+
+    let asked = replayed(&app, &user, &chat, &turn).await?;
+
+    assert_sendable(&asked);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nul_character_in_a_tool_call_does_not_end_the_turn(_app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+    let turn = started(&chat, vec![vec![Say::AddTask("Re\0port")], vec![Say::Words("Done.")]]).await?;
+
+    assert_eq!(ended(&turn).await?["status"], "done");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_nul_character_in_the_message_is_never_a_server_error(app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let _fake = PlannerAgent::fake().reply("Fine.");
+
+    let sent = send(&app, &user, json!({ "key": uuid7(), "message": "Plan\u{0}my week" })).await;
+
+    assert!(sent.status().as_u16() < 500, "{}", sent.status());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_answer_that_reached_the_token_limit_says_so(_app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let turn = started(
+        &chat_of(&user).await?,
+        vec![vec![Say::Words("Half an ans"), Say::Length]],
+    )
+    .await?;
+
+    let cut = ended(&turn).await?;
+
+    assert_eq!(cut["status"], "stopped");
+    assert_eq!(cut["notice"]["code"], "length_limit");
+    assert_eq!(
+        cut["notice"]["message"],
+        "The answer reached its longest length and stopped there. Ask it to go on."
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_error_inside_a_running_openai_stream_is_told_by_its_words(_app: Application) -> laravel::Result<()> {
+    let user = person("ada@example.com").await?;
+    let chat = chat_of(&user).await?;
+
+    for (said, notice) in [
+        (
+            "You exceeded your current quota, please check your plan and billing details.",
+            "no_credit",
+        ),
+        (
+            "Rate limit reached for gpt-5 in organization org-1 on tokens per min.",
+            "rate_limited",
+        ),
+    ] {
+        let turn = running_turn(&chat, Provider::Openai).await?;
+        let error = ProviderError::new("openai", None, said, true);
+        run::start(turn.clone(), script(vec![vec![Say::Fail(error)]])).await?;
+
+        assert_eq!(ended(&turn).await?["notice"]["code"], notice);
+    }
 
     Ok(())
 }
