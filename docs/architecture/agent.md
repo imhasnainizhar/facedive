@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-26
 
 # The AI agent: contract, data and design
 
@@ -35,7 +35,7 @@ type Chat = { id: string; title: string; model: Model; updatedAt: string }
 type Turn = { id: string; chatId: string; message: string; status: 'running' | 'done' | 'stopped' | 'failed'
               activity: string | null; parts: Part[]; notice: { code: NoticeCode; message: string } | null; createdAt: string }
 type Part = { kind: 'text'; text: string } | { kind: 'change'; change: Change }
-type Change = { id: string; action: 'add' | 'edit' | 'delete'; itemKind: 'task' | 'event'; title: string; detail: string
+type Change = { id: string; action: 'add' | 'edit' | 'delete'; itemKind: 'task' | 'event'; itemId: string; title: string; detail: string
                 state: 'asked' | 'applied' | 'undone' | 'kept'; undoable: boolean; item: Task | Event | null }
 type NoticeCode = 'key_refused' | 'no_credit' | 'rate_limited' | 'unavailable' | 'declined' | 'too_long'
                 | 'model_gone' | 'no_key' | 'step_limit' | 'interrupted' | 'other'
@@ -52,8 +52,8 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 | POST /agent/turns | { key: uuid, chatId?: uuid, message, model?: { provider, id } } | 201 { chat, turn }; same key again: 200 with the same turn | 422; 404 chat; 409 { code: "busy" \| "no_key" \| "no_model", message } |
 | GET /agent/turns/{id}/events | | SSE. Every event is `turn` with a whole Turn as JSON; the last has a status other than running, then the stream closes | 404 |
 | POST /agent/turns/{id}/stop | | 200 { turn }; also when it already ended | 404 |
-| POST /agent/turns/{id}/undo | | 200 { changes: Change[], left: number } | 404 |
-| POST /agent/changes/{id}/undo | | 200 { change } | 404; 409 { code: "changed_since", message } |
+| POST /agent/turns/{id}/undo | | 200 { changes: Change[], left: number }: the ones undone now, and how many could not be because the item changed since or 30 days passed | 404 |
+| POST /agent/changes/{id}/undo | | 200 { change } | 404; 409 { code: "changed_since" \| "too_old", message } |
 | POST /agent/changes/{id}/answer | { delete: boolean } | 200 { change }; same answer again: 200 unchanged | 404; 409 { code: "answered", message } on the opposite answer |
 | GET /agent/chats | | 200 { chats: Chat[] }, latest first, 50 | |
 | GET /agent/chats/{id} | | 200 { chat, turns: Turn[] } | 404 |
@@ -94,7 +94,7 @@ Dates are `YYYY-MM-DD`, times `HH:MM`, both on the person's clock; the server tu
 - **Checkpoints:** the row is written after every step and at least once a second while text arrives, with `beat_at`. A running turn whose `beat_at` is older than 60 seconds is closed as failed, `interrupted`, by whoever looks at it next, so a crash cannot block a person (AGT-20).
 - **One running turn per person is a unique index,** not a check in code.
 - **Deleting never happens in the model's loop.** `ask_to_delete` stores questions (`asked`) and tells the model that the person decides. The person's own press deletes, through the planner. No wording in a title or a chat can reach that code (AGT-02, 08). Rejected: the framework's paused tool calls, which hold the whole chat until answered.
-- **Undo compares fields, not timestamps.** `before` and `after` hold only the fields the change touched. Undo applies `before` only if those fields still equal `after`; otherwise it answers changed_since (AGT-11, 12). Undoing an add needs every field unchanged. All of it in one transaction that locks the item.
+- **Undo compares fields, not timestamps.** `before` and `after` hold only the fields the change touched. Undo applies `before` only if those fields still equal `after`; otherwise it answers changed_since (AGT-11, 12). Undoing an add needs every field unchanged. All of it in one transaction that locks the item. Both hold the model's field names (`due_on`, `starts_at`); for a delete, `before` is the whole item and `after` is null.
 - **We store the messages, not the framework.** Its conversation tables have no owner and no constraints. `messages` holds the framework's own message values of finished steps; earlier turns are replayed in full, **without their reasoning parts**. Newer models refuse a chat whose reasoning was trimmed or edited, and reasoning from one provider means nothing to another; leaving all of it out for earlier turns avoids both. Within a turn nothing is touched. Nothing is ever dropped from the front of a chat: a chat that no longer fits says so (`too_long`).
 - **`context` goes with the message, never into the instructions:** the date, time and zone, and what the person did since the last turn (deleted, kept, undid). It is stored, so replays are identical and the provider's cache keeps working.
 - **Keys and models come from the provider.** Saving a key asks the provider for its models: a refusal means a bad key (AGT-28). The list is cached for an hour per person and provider. Models that cannot chat with tools are left out by what the provider reports or by name; typing a name is always possible (AGT-26).

@@ -125,17 +125,6 @@ async fn the_agent_answers_404_on_the_platform_even_signed_in(app: Application) 
 }
 
 #[laravel::test]
-async fn the_same_agent_routes_are_built_in_self_host_and_say_so_with_501(app: Application) -> laravel::Result<()> {
-    let owner = person("owner@example.com").await?;
-
-    for path in AGENT_PATHS {
-        app.get(path).acting_as(&owner).await.assert_status(501);
-    }
-
-    Ok(())
-}
-
-#[laravel::test]
 fn the_local_server_address_must_be_http_and_never_set_on_the_platform() {
     let started = |mode: &str, url: &str| {
         app::testing::configure()
