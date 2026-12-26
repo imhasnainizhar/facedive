@@ -1,6 +1,8 @@
 //! The person's own calendar: their zone, their month, their week, and the trash.
 
 mod done;
+pub mod events;
+pub mod tasks;
 mod trash;
 
 use laravel::str::Uuid;
@@ -26,6 +28,12 @@ pub const OUTSIDE_CALENDAR: &str = "Choose a date from 1900 to 2199.";
 
 pub fn in_calendar(day: Date) -> bool {
     (FIRST_DAY..=LAST_DAY).contains(&day)
+}
+
+/// A change as it was and as it is now, for callers that must record or undo it.
+pub struct Edited<T> {
+    pub before: T,
+    pub after: T,
 }
 
 /// A malformed id is the same 404 as an unknown one (BR-ACC-08).
