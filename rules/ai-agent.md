@@ -42,7 +42,7 @@ The agent is a chat beside the calendar that plans a person's time by changing t
 - BR-AGT-04 In self-host the agent uses the person's own AI keys: Anthropic, OpenAI or Google. Once saved, a key is never shown again in full, only its last 4 characters. (U-16)
 - BR-AGT-28 A key is checked with its provider before it is saved. A refused key is not saved, and the person is told.
 - BR-AGT-29 A key is stored so that a copy of the database alone does not reveal it, and never appears in logs or error messages.
-- BR-AGT-30 A person can replace or remove a key at any time. Removing it stops the agent from using that provider from the next message on.
+- BR-AGT-30 A person can replace or remove a key at any time, except that a key a working run is using is removed only after that run ends (BR-RUN-32). Removing it stops the agent from using that provider from the next message on.
 - BR-AGT-31 Whoever runs the installation can point it at a local model server. People cannot enter an address themselves, so nobody can use Facedive to reach machines inside that network. `ASSUMED 2026-12-26`
 - BH-AGT-32 Without a key or local server, the panel says that the agent needs an AI key and leads to Settings > AI models.
 - BH-AGT-33 Settings > AI models says that chats, and the tasks and events the agent looks at, are sent to the chosen provider.
