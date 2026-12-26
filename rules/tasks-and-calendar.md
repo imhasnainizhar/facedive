@@ -1,0 +1,39 @@
+Rev: 1 | Updated: 2026-12-26
+
+# Tasks and calendar
+
+## Tasks
+- BR-TSK-01 A task has a title of 1 to 200 characters after surrounding spaces are removed.
+- BR-TSK-02 A task is either to do or done. Both moves are allowed, any number of times.
+- BR-TSK-03 A task may have a date. It may have a start time only if it has a date.
+- BR-TSK-04 A task with a start time has a length from 5 minutes to 24 hours, both included. The length is 60 minutes unless changed.
+- BR-TSK-05 A task must end by midnight at the end of its own day. `ASSUMED 2026-12-26`
+- BR-TSK-06 A task keeps its clock time when the person's time zone changes: 09:00 stays 09:00. `ASSUMED 2026-12-26`
+- BR-TSK-07 A task may have one tag: Work, Personal, Admin or Health. `ASSUMED 2026-12-26`
+- BR-TSK-08 On Basic, a person can create 50 new tasks in a calendar month, counted in their own time zone. The 51st is refused.
+- BR-TSK-09 Deleting a task does not give its place in the monthly count back. Undoing a delete does not use another.
+- BH-TSK-10 At the limit the person reads "You have used your 50 new tasks for this month" and what they typed is not lost.
+- BH-TSK-11 Deleting a task shows a message with Undo for 10 seconds. Undo brings it back exactly as it was. `ASSUMED 2026-12-26`
+- BR-TSK-12 A deleted task is gone for good after 30 days. `ASSUMED 2026-12-26`
+- BH-TSK-13 A task with a start time appears on the calendar on its day, starting at its time and as tall as its length, as soon as it is saved.
+- BH-TSK-14 A task with a date and no start time appears in the all-day row of its day.
+- BH-TSK-15 The list groups unfinished tasks as Overdue, Today, This week, Later and No date. Empty groups are hidden, except Today. `ASSUMED 2026-12-26`
+- BH-TSK-16 Done tasks stay on the calendar, greyed and struck through, and sit under Done in the list. `ASSUMED 2026-12-26`
+- BH-TSK-17 Making the same change twice, such as a double click on Add, never makes two tasks.
+- Repeating tasks. `DEFERRED 2026-12-26`
+
+## Events
+- BR-EVT-01 A person can create, change and delete their own events. An event has a title, a start and an end after the start. `ASSUMED 2026-12-26`
+- BR-EVT-02 An event keeps its real moment when the person's time zone changes, so it is shown at a different clock time. `ASSUMED 2026-12-26`
+- BR-EVT-03 Events do not count towards the monthly task limit. `ASSUMED 2026-12-26`
+- BH-EVT-04 Tasks, events, Google Calendar events and suggestions can be told apart without relying on colour.
+
+## Calendar
+- BH-CAL-01 The calendar shows one week, Monday to Sunday, with today marked and a line at the current time. `ASSUMED 2026-12-26`
+- BH-CAL-02 Previous, next and Today move between weeks.
+- BH-CAL-03 Clicking an empty slot starts a new task at that day and quarter hour.
+- BH-CAL-04 Two items at the same time are both readable and clickable; neither hides the other.
+- BH-CAL-05 Calendar and List show the same tasks. A change in one is there in the other at once.
+- NF-CAL-06 With 200 items in a week, the week is ready to use within 1 second on a mid-range laptop. `ASSUMED 2026-12-26`
+- NF-CAL-07 Everything can be done with a keyboard alone, and meets WCAG 2.2 AA contrast.
+- BH-CAL-08 At 390 pixels wide nothing is cut off, and the page does not scroll sideways except inside the week grid.
