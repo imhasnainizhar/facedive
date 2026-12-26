@@ -3,14 +3,18 @@
 // alone (BH-EVT-04).
 
 import type { IconName } from '@/components/ui';
+import { POWER_MARK, RUN_STATE, runWord } from '@/features/runs/state';
 import { eventForm, taskForm } from './form';
 import type { KindForm } from './form';
 import { TAG_TINT } from './tints';
-import type { Event, Task } from '@/types';
+import type { Event, Run, Task } from '@/types';
 
 export type ItemOf = { task: Task; event: Event };
 export type ItemKind = keyof ItemOf;
-export type ItemRef = { kind: ItemKind; id: string };
+/** What a block on the calendar can be: a run is shown beside the items but is not one (it is not edited or dragged). */
+export type CalendarKind = ItemKind | 'run';
+/** For a run `id` is its `runKey`. */
+export type ItemRef = { kind: CalendarKind; id: string };
 
 type Kind<K extends ItemKind> = {
     label: string;
@@ -49,3 +53,18 @@ export const KINDS: { [K in ItemKind]: Kind<K> } = {
         form: eventForm,
     },
 };
+
+/** An agent run on the calendar. Opened in its own panel, never edited like a task (BH-RUN-22). */
+export const RUN_KIND = {
+    label: 'Agent run',
+    spokenName: (run: Run) => `Agent run, ${runWord(run)}, ${POWER_MARK[run.power].word}`,
+    icon: (run: Run) => RUN_STATE[run.state].icon,
+    /** An outline instead of a fill, dashed until the run has started. */
+    look: (run: Run) =>
+        run.state === 'planned'
+            ? 'border border-dashed border-white/30 bg-white/[.02]'
+            : 'border border-white/20 bg-white/[.04]',
+};
+
+/** A run's own id, or for a coming slot the plan and the day. */
+export const runKey = (run: Run): string => run.id ?? `${run.planId}@${run.slotOn ?? ''}`;
