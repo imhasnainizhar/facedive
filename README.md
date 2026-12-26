@@ -77,3 +77,9 @@ Tests use the `facedive_test` database and give every test its own copy, so they
 | `src/http/handlers/` | one file per area: auth, pages, tasks, events, settings |
 | `src/models/`, `database/migrations/` | models and the schema, with every constraint in the database |
 | `resources/js/` | `types.ts`, `pages/`, `components/ui`, `components/shell`, `features/*` |
+
+## License
+
+Facedive is open source under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You can run it, change it and share it. If you run a changed version for other people over a network, you must offer them its source.
+
+Copyright (C) 2026 Hasnain Izhar
