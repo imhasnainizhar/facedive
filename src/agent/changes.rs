@@ -18,15 +18,21 @@ use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
 use crate::http::payloads::{ChangePayload, ItemPayload, UndoAllPayload};
 use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Event, ItemKind, Task, User};
-use crate::planner;
 use crate::planner::events::{self, EditEvent};
 use crate::planner::tasks::{self, EditTask};
+use crate::planner::{self, TRASH_DAYS};
 
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
 
-const TOO_OLD: &str = "This is more than 30 days old, so it can no longer be undone";
 const ALREADY_ANSWERED: &str = "You already answered this question the other way";
+
+fn too_old() -> laravel::Error {
+    conflict(
+        "too_old",
+        format!("This is more than {TRASH_DAYS} days old, so it can no longer be undone"),
+    )
+}
 
 /// The agent added `item`. `before` is empty, `after` holds every field.
 pub async fn record_add(user: &User, turn_id: Uuid, item: &Item) -> laravel::Result<AiChange> {
@@ -216,44 +222,52 @@ pub async fn answer(user: &User, change_id: &str, delete: bool) -> laravel::Resu
 
 /// The changes of a turn in the order they were made, each with its item as it is now.
 pub async fn for_turn(turn_id: Uuid) -> laravel::Result<Vec<ChangePayload>> {
-    let changes = AiChange::query()
-        .filter(AiChange::turn_id.eq(turn_id))
+    Ok(of_turns(&[turn_id]).await?.remove(&turn_id).unwrap_or_default())
+}
+
+/// The changes of these turns in the order they were made, each with its item as it is now: three queries, however
+/// many turns there are.
+pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
+    let made: Vec<AiChange> = AiChange::query()
+        .filter(AiChange::turn_id.is_in(turns.to_vec()))
         .order_by(AiChange::position.asc())
         .get()
         .await?;
 
     let ids = |kind| {
-        changes
-            .iter()
+        made.iter()
             .filter(move |change| change.item_kind == kind)
             .map(|change| change.item_id)
+            .collect::<Vec<_>>()
     };
     let tasks: HashMap<Uuid, Task> = Task::query()
-        .filter(Task::id.is_in(ids(ItemKind::Task).collect::<Vec<_>>()) & Task::deleted_at.is_null())
+        .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
         .get()
         .await?
         .into_iter()
         .map(|task| (task.id, task))
         .collect();
     let events: HashMap<Uuid, Event> = Event::query()
-        .filter(Event::id.is_in(ids(ItemKind::Event).collect::<Vec<_>>()) & Event::deleted_at.is_null())
+        .filter(Event::id.is_in(ids(ItemKind::Event)) & Event::deleted_at.is_null())
         .get()
         .await?
         .into_iter()
         .map(|event| (event.id, event))
         .collect();
 
-    Ok(changes
-        .iter()
-        .map(|change| {
-            let item = match change.item_kind {
-                ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
-                ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
-            };
+    let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
+    for change in &made {
+        let item = match change.item_kind {
+            ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
+            ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
+        };
+        by_turn
+            .entry(change.turn_id)
+            .or_default()
+            .push(ChangePayload::new(change, item));
+    }
 
-            ChangePayload::new(change, item)
-        })
-        .collect())
+    Ok(by_turn)
 }
 
 /// The person's own change, held against other answers and undos until the transaction ends.
@@ -288,7 +302,7 @@ async fn undo_one(user: &User, mut change: AiChange) -> laravel::Result<AiChange
         return Ok(change);
     }
     if change.undo_expired() {
-        return Err(conflict("too_old", TOO_OLD));
+        return Err(too_old());
     }
 
     let changed_since = || conflict("changed_since", CHANGED_SINCE);
@@ -325,7 +339,7 @@ async fn undo_one(user: &User, mut change: AiChange) -> laravel::Result<AiChange
                 ItemKind::Event => events::restore(user, &id).await.map(drop),
             };
             match restored {
-                Err(error) if error.status() == StatusCode::NOT_FOUND => return Err(conflict("too_old", TOO_OLD)),
+                Err(error) if error.status() == StatusCode::NOT_FOUND => return Err(too_old()),
                 other => other?,
             }
         }

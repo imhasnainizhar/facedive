@@ -5,26 +5,9 @@ use laravel::str::uuid7;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-async fn person(email: &str) -> laravel::Result<User> {
-    create!(User {
-        name: "Ada",
-        email,
-        password: "a-long-password",
-        timezone: "UTC"
-    })
-    .await
-}
+mod common;
 
-async fn chat_of(owner: &User) -> laravel::Result<AiChat> {
-    create!(AiChat {
-        user: owner,
-        title: "Plan my week",
-        provider: Provider::Anthropic,
-        model: "claude-sonnet-5-5",
-        model_name: "Claude Sonnet 5.5",
-    })
-    .await
-}
+use common::{chat_of, person};
 
 async fn turn_in(chat: &AiChat, status: TurnStatus) -> laravel::Result<AiTurn> {
     let finished_at = (status != TurnStatus::Running).then(|| laravel::now().timestamp());

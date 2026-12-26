@@ -48,7 +48,10 @@ function isLimit(value: unknown): value is Limit {
 }
 
 const send = (method: string, path: string, body?: unknown) =>
-    request(method, path, body, 'That item no longer exists.');
+    request(method, path, body, {
+        gone: 'That item no longer exists.',
+        forbidden: 'You cannot change this item.',
+    });
 
 function unexpected(): Failure {
     return { ok: false, message: GENERIC, code: null };

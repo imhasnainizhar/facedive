@@ -7,7 +7,7 @@ use laravel::time::{Timestamp, ToSpan};
 use crate::models::{Event, Task};
 
 /// How long something deleted can still be restored.
-const TRASH_DAYS: i64 = 30;
+pub const TRASH_DAYS: i64 = 30;
 
 pub fn trash_cutoff() -> Timestamp {
     laravel::now().minus(TRASH_DAYS.days()).timestamp()

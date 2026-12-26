@@ -18,6 +18,8 @@ This is a full-stack Laravel for Rust application with an Inertia + React + Type
 - `src/http/handlers/` — Request handlers organized by resource.
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
+- `src/agent/` — The AI agent: tools, runner, providers, undo. Its modules are listed in `docs/architecture/agent.md`.
+- `src/planner/` — The only code that creates, edits, deletes and restores tasks and events; handlers and agent tools both call it.
 - `src/config/` — Application configuration structs.
 - `src/console/` — Console commands.
 - `src/events/` & `src/listeners/` — Application events and listeners.

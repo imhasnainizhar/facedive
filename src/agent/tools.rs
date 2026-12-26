@@ -24,6 +24,7 @@ use crate::planner::{self, parse_id};
 /// A longer answer says that it was cut instead of flooding the chat.
 const MAX_SCHEDULE_ROWS: usize = 100;
 const MAX_FOUND_TASKS: usize = 50;
+const MAX_ASKED_ITEMS: usize = 50;
 const MAX_DAYS: i32 = 31;
 const GOOGLE: &str = "This event comes from Google Calendar, so it can't be changed here.";
 
@@ -33,13 +34,15 @@ pub struct PlannerAgent {
     pub turn_id: Uuid,
 }
 
-#[ai::agent(max_steps = 25)]
+// The step limit is `run::MAX_STEPS`, set on each call.
+#[ai::agent]
 impl Agent for PlannerAgent {
     fn instructions(&self) -> String {
         super::prompt::instructions()
     }
 
     fn tools(&self) -> Tools<Self> {
+        // A tool added here also needs its sentence in `notice::activity_of`, or the panel says "Thinking" while it runs.
         ai::tools![
             get_schedule,
             find_tasks,
@@ -503,12 +506,13 @@ pub async fn edit_event(
 #[ai::tool(sequential)]
 pub async fn ask_to_delete(
     agent: &PlannerAgent,
+    // `max_items` takes only a literal: keep it, and the line below, equal to `MAX_ASKED_ITEMS`.
     /// At most 50 items.
     #[validate(max_items = 50)]
     items: Vec<ItemRef>,
 ) -> laravel::Result<Value> {
-    if items.len() > 50 {
-        return Err(refuse("Ask about at most 50 items at a time."));
+    if items.len() > MAX_ASKED_ITEMS {
+        return Err(refuse(format!("Ask about at most {MAX_ASKED_ITEMS} items at a time.")));
     }
     let user = agent.person().await?;
 

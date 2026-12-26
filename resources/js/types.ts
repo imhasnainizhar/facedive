@@ -1,3 +1,5 @@
+import type { PROVIDERS } from '@/features/agent/api';
+
 // The contract's types (docs/architecture/interface-contract.md), word for word. Mirrored by src/http/payloads.rs.
 export type Tag = 'work' | 'personal' | 'admin' | 'health';
 export type Task = {
@@ -45,7 +47,7 @@ export type CalendarProps = {
 };
 
 // The AI agent (docs/architecture/agent.md), word for word. Mirrored by src/http/payloads/agent.rs.
-export type Provider = 'anthropic' | 'openai' | 'google' | 'local';
+export type Provider = (typeof PROVIDERS)[number];
 export type Model = { provider: Provider; id: string; name: string };
 export type Chat = { id: string; title: string; model: Model; updatedAt: string };
 export type NoticeCode =

@@ -1,49 +1,25 @@
-// A JSON request to one of the settings actions in docs/architecture/interface-contract.md. The CSRF token travels
-// in the XSRF-TOKEN cookie that the server sets; fetch does not send it by itself.
+// A JSON request to one of the settings actions in docs/architecture/interface-contract.md.
 
-import { xsrfToken } from '@/lib/http';
+import { send } from '@/lib/http';
+import type { FieldErrors, Outcome } from '@/lib/http';
 
-export type FieldErrors = Record<string, string>;
+export type { FieldErrors };
 export type Saved<T> = { ok: true; body: T } | { ok: false; message: string; errors: FieldErrors };
 
-const GENERIC = 'Something went wrong. Please try again.';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null;
-}
-
-/** `{ message, errors: { field: string[] } }`, reduced to the first message of each field. */
-function fieldErrors(body: unknown): FieldErrors {
-    if (!isRecord(body) || !isRecord(body.errors)) return {};
-    const found: FieldErrors = {};
-    for (const [field, messages] of Object.entries(body.errors)) {
-        const message = Array.isArray(messages) ? messages[0] : messages;
-        if (typeof message === 'string') found[field] = message;
+/** A reply as a form wants it: the field's own sentence when the server gave one, `parse` failing as unreadable. */
+export function saved<T>(result: Outcome<unknown>, parse: (body: unknown) => T | null, field: string): Saved<T> {
+    if (!result.ok) {
+        const message = result.errors?.[field] ?? result.message;
+        return { ok: false, message, errors: { ...result.errors, [field]: message } };
     }
-    return found;
+    const body = parse(result.value);
+    return body === null
+        ? { ok: false, message: 'Something went wrong. Please try again.', errors: {} }
+        : { ok: true, body };
 }
 
 export async function patchJson(url: string, data: Record<string, string>): Promise<Saved<unknown>> {
-    let response: Response;
-    try {
-        response = await fetch(url, {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-                'X-XSRF-TOKEN': xsrfToken(),
-                'X-Requested-With': 'XMLHttpRequest',
-            },
-            body: JSON.stringify(data),
-            credentials: 'same-origin',
-        });
-    } catch {
-        return { ok: false, message: 'Could not reach the server.', errors: {} };
-    }
-
-    const body: unknown = await response.json().catch(() => null);
-    if (response.ok) return { ok: true, body };
-
-    const message = isRecord(body) && typeof body.message === 'string' && body.message !== '' ? body.message : GENERIC;
-    return { ok: false, message, errors: fieldErrors(body) };
+    const result = await send('PATCH', url, data);
+    if (result.ok) return { ok: true, body: result.value };
+    return { ok: false, message: result.message, errors: result.errors ?? {} };
 }

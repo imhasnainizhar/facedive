@@ -16,11 +16,12 @@ use laravel::task;
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
+use crate::agent::changes;
 use crate::agent::notice::{THINKING, activity_of, classify_error};
 use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
-use crate::http::payloads::{ChangePayload, ItemPayload, PartPayload, TurnPayload};
-use crate::models::{AiChange, AiTurn, Event as Appointment, ItemKind, NoticeCode, StoredPart, Task, TurnStatus};
+use crate::http::payloads::{ChangePayload, PartPayload, TurnPayload};
+use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
@@ -173,7 +174,7 @@ impl TurnWatch {
             .filter(|part| matches!(part, StoredPart::Change { .. }))
             .count();
         if self.ended || self.read_at != Some(made) {
-            self.changes = changes_of(&[turn.id]).await?.remove(&turn.id).unwrap_or_default();
+            self.changes = changes::for_turn(turn.id).await?;
             self.read_at = Some(made);
         }
 
@@ -201,57 +202,12 @@ pub async fn shown(turn: &AiTurn) -> laravel::Result<TurnPayload> {
 /// Turns as the person sees them, all their changes read together.
 pub async fn shown_all(turns: &[AiTurn]) -> laravel::Result<Vec<TurnPayload>> {
     let ids: Vec<Uuid> = turns.iter().map(|turn| turn.id).collect();
-    let mut changes = changes_of(&ids).await?;
+    let mut changes = changes::of_turns(&ids).await?;
 
     Ok(turns
         .iter()
         .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default()))
         .collect())
-}
-
-/// The changes of these turns in the order they were made, each with its item as it is now: three queries, however
-/// many turns there are.
-async fn changes_of(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
-    let made: Vec<AiChange> = AiChange::query()
-        .filter(AiChange::turn_id.is_in(turns.to_vec()))
-        .order_by(AiChange::position.asc())
-        .get()
-        .await?;
-
-    let ids = |kind| {
-        made.iter()
-            .filter(move |change| change.item_kind == kind)
-            .map(|change| change.item_id)
-            .collect::<Vec<_>>()
-    };
-    let tasks: HashMap<Uuid, Task> = Task::query()
-        .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
-        .get()
-        .await?
-        .into_iter()
-        .map(|task| (task.id, task))
-        .collect();
-    let events: HashMap<Uuid, Appointment> = Appointment::query()
-        .filter(Appointment::id.is_in(ids(ItemKind::Event)) & Appointment::deleted_at.is_null())
-        .get()
-        .await?
-        .into_iter()
-        .map(|event| (event.id, event))
-        .collect();
-
-    let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
-    for change in &made {
-        let item = match change.item_kind {
-            ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
-            ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
-        };
-        by_turn
-            .entry(change.turn_id)
-            .or_default()
-            .push(ChangePayload::new(change, item));
-    }
-
-    Ok(by_turn)
 }
 
 /// A change that no part names yet comes last: a tool can finish just as the turn is stopped, and what it did must be

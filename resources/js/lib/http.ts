@@ -1,13 +1,24 @@
-// The JSON request every feature sends: the CSRF token travels in the XSRF-TOKEN cookie that the server sets, and
-// every failure comes back as a sentence a person can read.
+// The one place the app calls the server: a JSON request whose CSRF token travels in the XSRF-TOKEN cookie that the
+// server sets, and whose failure comes back as a sentence a person can read.
 
-export type Failure = { ok: false; message: string; code: string | null };
+/** The first sentence the server gave for each field of a refused form. */
+export type FieldErrors = Record<string, string>;
+export type Failure = {
+    ok: false;
+    message: string;
+    code: string | null;
+    /** The HTTP status; absent when no answer came or the answer could not be read. */
+    status?: number;
+    errors?: FieldErrors;
+};
 export type Outcome<T = undefined> = { ok: true; value: T } | Failure;
 
 /** The code of a failure that says the thing is no longer there. */
 export const GONE = 'gone';
 /** The code of a failure for which no answer came: the request may or may not have been stored. */
 export const OFFLINE = 'offline';
+/** The code of a success whose body is not what the contract says: the request was stored, the answer is lost. */
+export const UNREADABLE = 'unreadable';
 
 export const GENERIC = 'Something went wrong. Please try again.';
 
@@ -22,17 +33,59 @@ export function xsrfToken(): string {
     return match?.[1] === undefined ? '' : decodeURIComponent(match[1]);
 }
 
-/** The sentence and code of a refused request: the server's own when it gave one. */
-export function failure(status: number, body: unknown, gone = 'That no longer exists.'): Failure {
-    if (status === 404) return { ok: false, message: gone, code: GONE };
-    if (isRecord(body) && isString(body.message) && body.message !== '') {
-        return { ok: false, message: body.message, code: isString(body.code) ? body.code : null };
-    }
-    return { ok: false, message: GENERIC, code: null };
+/** Whether the server may have stored the request although the person got no usable answer. */
+export function mayBeStored(failed: Failure): boolean {
+    return failed.code === OFFLINE || failed.code === UNREADABLE || (failed.status ?? 0) >= 500;
 }
 
-/** `gone` is the sentence for a 404, for a caller whose things have a better name than "that". */
-export async function send(method: string, path: string, body?: unknown, gone?: string): Promise<Outcome<unknown>> {
+/** The sentences for a caller whose things have a better name than "that". */
+export type Words = { gone?: string; forbidden?: string };
+
+function fieldErrors(body: unknown): FieldErrors | undefined {
+    if (!isRecord(body) || !isRecord(body.errors)) return undefined;
+    const found: FieldErrors = {};
+    for (const [field, messages] of Object.entries(body.errors)) {
+        const message = Array.isArray(messages) ? messages[0] : messages;
+        if (isString(message) && message !== '') found[field] = message;
+    }
+    return found;
+}
+
+/** The sentence and code of a refused request: the server's own when it gave one. */
+export function failure(
+    status: number,
+    body: unknown,
+    { gone = 'That no longer exists.', forbidden }: Words = {},
+): Failure {
+    if (status === 404) return { ok: false, message: gone, code: GONE, status };
+    const errors = fieldErrors(body);
+    const withErrors = errors === undefined ? {} : { errors };
+    if (isRecord(body) && isString(body.message) && body.message !== '') {
+        return {
+            ok: false,
+            message: body.message,
+            code: isString(body.code) ? body.code : null,
+            status,
+            ...withErrors,
+        };
+    }
+    return {
+        ok: false,
+        message: status === 403 && forbidden !== undefined ? forbidden : GENERIC,
+        code: null,
+        status,
+        ...withErrors,
+    };
+}
+
+export type Options = Words & { headers?: Record<string, string> };
+
+export async function send(
+    method: string,
+    path: string,
+    body?: unknown,
+    { headers, ...words }: Options = {},
+): Promise<Outcome<unknown>> {
     let response: Response;
     let text: string;
     try {
@@ -44,6 +97,7 @@ export async function send(method: string, path: string, body?: unknown, gone?: 
                 'Content-Type': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
                 'X-XSRF-TOKEN': xsrfToken(),
+                ...headers,
             },
             body: body === undefined ? null : JSON.stringify(body),
         });
@@ -64,5 +118,5 @@ export async function send(method: string, path: string, body?: unknown, gone?: 
             parsed = null;
         }
     }
-    return response.ok ? { ok: true, value: parsed } : failure(response.status, parsed, gone);
+    return response.ok ? { ok: true, value: parsed } : failure(response.status, parsed, words);
 }

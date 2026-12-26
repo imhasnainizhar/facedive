@@ -1,22 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
-import { SelectControl } from '@/components/ui/Select';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
 import type { Model, Provider } from '@/types';
+import { PROVIDERS, PROVIDER_NAMES } from './api';
+import { ROW_CLASSES, TypedModelForm } from './TypedModelForm';
 
-export const PROVIDER_NAMES: Record<Provider, string> = {
-    anthropic: 'Anthropic',
-    openai: 'OpenAI',
-    google: 'Google',
-    local: 'Local models',
-};
-
-const ORDER: readonly Provider[] = ['anthropic', 'openai', 'google', 'local'];
-/** Above this many models the list gets a search field. */
+/** From this many models the list gets a search field. */
 const SEARCHABLE_FROM = 9;
 
 type Props = {
@@ -32,33 +25,46 @@ type Props = {
     compact?: boolean;
     /** Open the list above the control, for one that sits at the bottom of the screen. */
     up?: boolean;
+    /** The list of models could not be fetched at all; the picker says so instead of "no models". */
+    unreachable?: boolean;
+    /** Asks for the list again; offered beside the sentence for an unreachable list. */
+    onRetry?: () => void;
 };
-
-const ROW =
-    'flex min-h-8 w-full items-center gap-2 rounded-row px-2 text-left text-ui text-text hover:bg-hover focus-visible:bg-selected focus-visible:outline-none active:bg-selected pointer-coarse:min-h-11';
 
 /** The providers a typed name can go to: the ones that have models or a list that failed, else the three with keys. */
 function providersOf(models: readonly Model[], failed: Props['failed']): Provider[] {
-    const present = ORDER.filter(
+    const present = PROVIDERS.filter(
         (provider) =>
             models.some((model) => model.provider === provider) || failed.some((f) => f.provider === provider),
     );
-    return present.length > 0 ? present : ORDER.filter((provider) => provider !== 'local');
+    return present.length > 0 ? present : PROVIDERS.filter((provider) => provider !== 'local');
+}
+
+function emptyText(loading: boolean, unreachable: boolean, words: string): string {
+    if (loading) return 'Loading models';
+    if (unreachable) return 'The list of models could not be loaded.';
+    return words === '' ? 'No models yet. Add a key in Settings, AI models.' : 'No model matches.';
 }
 
 /** Choose a model: grouped by provider, searchable when long, and a way to type a name the provider did not list. */
-export function ModelPicker({ value, models, failed, loading, onPick, label, compact = false, up = false }: Props) {
+export function ModelPicker({
+    value,
+    models,
+    failed,
+    loading,
+    onPick,
+    label,
+    compact = false,
+    up = false,
+    unreachable = false,
+    onRetry,
+}: Props) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
-    const [typing, setTyping] = useState(false);
-    const [typedProvider, setTypedProvider] = useState<Provider | null>(null);
-    const [typedName, setTypedName] = useState('');
     const root = useRef<HTMLDivElement>(null);
     const trigger = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const popoverId = useId();
-    const nameId = useId();
-    const providerId = useId();
 
     const searchable = models.length >= SEARCHABLE_FROM;
     const words = query.trim().toLowerCase();
@@ -72,22 +78,15 @@ export function ModelPicker({ value, models, failed, loading, onPick, label, com
         [models, words],
     );
     const providers = providersOf(models, failed);
-    const chosenProvider = typedProvider !== null && providers.includes(typedProvider) ? typedProvider : providers[0];
-    const groups = ORDER.map((provider) => ({
+    const groups = PROVIDERS.map((provider) => ({
         provider,
         models: shown.filter((model) => model.provider === provider),
         problem: failed.find((entry) => entry.provider === provider),
     })).filter((group) => group.models.length > 0 || group.problem !== undefined);
 
-    useEffect(() => {
-        if (typing) document.getElementById(nameId)?.focus();
-    }, [typing, nameId]);
-
     function close(returnFocus: boolean) {
         setOpen(false);
         setQuery('');
-        setTyping(false);
-        setTypedName('');
         if (returnFocus) trigger.current?.focus();
     }
 
@@ -129,13 +128,6 @@ export function ModelPicker({ value, models, failed, loading, onPick, label, com
         if (!typingInField && event.key === 'End') return move(stops.length - 1);
     }
 
-    function submitTyped(event: FormEvent) {
-        event.preventDefault();
-        const id = typedName.trim();
-        if (id === '' || chosenProvider === undefined) return;
-        pick({ provider: chosenProvider, id, name: id });
-    }
-
     return (
         <div
             ref={root}
@@ -165,7 +157,7 @@ export function ModelPicker({ value, models, failed, loading, onPick, label, com
                     compact ? 'h-7 text-small font-medium' : 'h-9 text-ui',
                 )}
             >
-                <span className={cx('min-w-0 truncate', value === null && 'text-secondary')}>
+                <span className={cx('min-w-0 truncate', value === null && !open && 'text-secondary')}>
                     {value?.name ?? (loading ? 'Loading models' : 'Choose a model')}
                 </span>
                 {loading ? <Spinner /> : <Icon name="chevron-down" size={14} className="flex-none text-secondary" />}
@@ -216,7 +208,7 @@ export function ModelPicker({ value, models, failed, loading, onPick, label, com
                                             aria-selected={chosen}
                                             title={model.id}
                                             onClick={() => pick(model)}
-                                            className={ROW}
+                                            className={ROW_CLASSES}
                                         >
                                             <span className="min-w-0 flex-1 truncate">{model.name}</span>
                                             {chosen ? (
@@ -234,72 +226,20 @@ export function ModelPicker({ value, models, failed, loading, onPick, label, com
                         ))}
                     </div>
                     {groups.length === 0 ? (
-                        <p role="status" className="flex items-center gap-2 px-2 py-2 text-ui text-secondary">
-                            {loading ? <Spinner /> : null}
-                            {loading
-                                ? 'Loading models'
-                                : words === ''
-                                  ? 'No models yet. Add a key in Settings, AI models.'
-                                  : 'No model matches.'}
-                        </p>
+                        <div role="status" className="flex flex-col items-start gap-2 px-2 py-2 text-ui text-secondary">
+                            <p className="flex items-center gap-2">
+                                {loading ? <Spinner /> : null}
+                                {emptyText(loading, unreachable, words)}
+                            </p>
+                            {unreachable && !loading && onRetry !== undefined ? (
+                                <Button data-nav onClick={onRetry}>
+                                    Try again
+                                </Button>
+                            ) : null}
+                        </div>
                     ) : null}
                     <div className="mt-1 border-t border-hairline pt-1">
-                        {typing ? (
-                            <form onSubmit={submitTyped} className="flex flex-col gap-2 p-2">
-                                <div className="flex flex-col gap-1">
-                                    <label htmlFor={providerId} className="text-small font-medium">
-                                        Provider
-                                    </label>
-                                    <SelectControl
-                                        id={providerId}
-                                        data-nav
-                                        className={FIELD_CLASSES}
-                                        value={chosenProvider ?? ''}
-                                        onChange={(event) => {
-                                            const next = providers.find((provider) => provider === event.target.value);
-                                            if (next !== undefined) setTypedProvider(next);
-                                        }}
-                                        options={providers.map((provider) => ({
-                                            value: provider,
-                                            label: PROVIDER_NAMES[provider],
-                                        }))}
-                                    />
-                                </div>
-                                <div className="flex flex-col gap-1">
-                                    <label htmlFor={nameId} className="text-small font-medium">
-                                        Model name
-                                    </label>
-                                    <input
-                                        id={nameId}
-                                        data-nav
-                                        type="text"
-                                        autoComplete="off"
-                                        autoCapitalize="off"
-                                        spellCheck={false}
-                                        value={typedName}
-                                        onChange={(event) => setTypedName(event.target.value)}
-                                        className={FIELD_CLASSES}
-                                    />
-                                </div>
-                                <div>
-                                    <Button type="submit" data-nav disabled={typedName.trim() === ''}>
-                                        Use this model
-                                    </Button>
-                                </div>
-                            </form>
-                        ) : (
-                            <button
-                                data-nav
-                                type="button"
-                                onClick={() => {
-                                    setTyping(true);
-                                }}
-                                className={ROW}
-                            >
-                                <Icon name="plus" size={16} className="flex-none text-secondary" />
-                                Use another model
-                            </button>
-                        )}
+                        <TypedModelForm providers={providers} onUse={pick} />
                     </div>
                 </div>
             ) : null}

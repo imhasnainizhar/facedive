@@ -5,10 +5,11 @@ import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
-import { ModelPicker, PROVIDER_NAMES } from '@/features/agent/ModelPicker';
+import { PROVIDER_NAMES } from '@/features/agent/api';
+import { ModelPicker } from '@/features/agent/ModelPicker';
 import { loadModels, useModels } from '@/features/agent/models';
 import type { Provider, ProviderState, SharedProps } from '@/types';
-import { chooseModel, loadAi, parseAiState, removeKey, saveKey } from './aiApi';
+import { chooseModel, isReady, loadAi, parseAiState, removeKey, saveKey, withKeyChange } from './aiApi';
 import type { AiState, KeyChange } from './aiApi';
 
 type KeyedProvider = Exclude<Provider, 'local'>;
@@ -96,7 +97,7 @@ function KeyRow({ provider, note, state, onChanged }: KeyRowProps) {
                         <input
                             type="password"
                             name={`${provider}-key`}
-                            autoComplete="off"
+                            autoComplete="new-password"
                             autoCapitalize="off"
                             spellCheck={false}
                             aria-label={`${name} API key`}
@@ -204,32 +205,34 @@ export function AiPane() {
     const agent = page.props.agent;
     const [ai, setAi] = useState<AiState | null>(() => parseAiState({ props: page.props }));
     const [failure, setFailure] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
     const [modelError, setModelError] = useState<string | null>(null);
     const list = useModels();
-
-    async function load() {
-        setFailure(null);
-        const result = await loadAi(page.version ?? null);
-        if (result.ok) setAi(result.body);
-        else setFailure(result.message);
-    }
+    const version = page.version ?? null;
+    const missing = ai === null;
+    const ready = ai === null ? null : isReady(ai);
+    const agentReady = agent?.ready;
 
     useEffect(() => {
-        if (ai === null) void load();
-        // Only on first show: the page's own props decide what is already known.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+        if (!missing) return;
+        let current = true;
+        void loadAi(version).then((result) => {
+            if (!current) return;
+            if (result.ok) setAi(result.body);
+            else setFailure(result.message);
+        });
+        return () => {
+            current = false;
+        };
+    }, [missing, version, attempt]);
+
+    useEffect(() => {
+        if (ready !== null && ready !== agentReady) router.replaceProp('agent.ready', ready);
+    }, [ready, agentReady]);
 
     function changed(change: KeyChange) {
-        if (ai === null) return;
-        const providers = ai.providers.some((entry) => entry.id === change.provider.id)
-            ? ai.providers.map((entry) => (entry.id === change.provider.id ? change.provider : entry))
-            : [...ai.providers, change.provider];
-        setAi({ ...ai, providers });
-        router.replaceProp('agent', {
-            ready: ai.localServer || providers.some((entry) => entry.connected),
-            model: change.model,
-        });
+        setAi((now) => (now === null ? now : withKeyChange(now, change)));
+        router.replaceProp('agent.model', change.model);
         void loadModels({ force: true });
     }
 
@@ -254,7 +257,14 @@ export function AiPane() {
                 ) : (
                     <div className="flex flex-col items-start gap-3">
                         <p className="text-danger">{failure}</p>
-                        <Button onClick={() => void load()}>Try again</Button>
+                        <Button
+                            onClick={() => {
+                                setFailure(null);
+                                setAttempt((count) => count + 1);
+                            }}
+                        >
+                            Try again
+                        </Button>
                     </div>
                 )}
             </div>
@@ -276,6 +286,8 @@ export function AiPane() {
                     models={list.models}
                     failed={list.failed}
                     loading={list.loading}
+                    unreachable={list.unreachable}
+                    onRetry={() => void list.reload()}
                     onPick={(model) => void pick(model)}
                 />
             </div>
