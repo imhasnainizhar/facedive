@@ -215,7 +215,7 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
             style={{ '--kb': `${inset}px` } as React.CSSProperties}
             className={cx(
                 // Beside the item panel where there is room; elsewhere over it while the person is in this one.
-                'absolute bottom-20 right-[var(--agent-right)] z-20 focus-within:z-40 flex w-[380px] max-w-[calc(100%-2rem)] flex-col rounded-panel bg-popover text-text shadow-float outline-none',
+                'absolute bottom-20 right-[var(--agent-right)] z-20 md:focus-within:z-40 flex w-[380px] max-w-[calc(100%-2rem)] flex-col rounded-panel bg-popover text-text shadow-float outline-none',
                 'max-h-[min(600px,calc(100%-6rem))]',
                 'max-md:inset-x-0 max-md:bottom-[var(--kb)] max-md:top-[var(--topbar-height)] max-md:w-auto max-md:max-w-none max-md:max-h-none max-md:rounded-none',
             )}
@@ -284,18 +284,28 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
     );
 }
 
-/** What is behind a full-screen panel cannot be reached: inert while the panel covers a phone. */
+/**
+ * What is behind a full-screen panel cannot be reached: inert while the panel covers a phone. Not while an item panel
+ * is open: it lies on top and must stay usable.
+ */
 function useInertBehind(active: boolean, behind: RefObject<HTMLElement | null>): void {
     useEffect(() => {
         const element = behind.current;
         if (!active || element === null) return;
         const phone = window.matchMedia('(max-width: 767.98px)');
+        const root = document.documentElement;
         const apply = () => {
-            element.inert = phone.matches;
+            element.inert = phone.matches && root.dataset[ITEM_PANEL_FLAG] === undefined;
         };
         apply();
         phone.addEventListener('change', apply);
+        const flag = new MutationObserver(apply);
+        flag.observe(root, {
+            attributes: true,
+            attributeFilter: [`data-${ITEM_PANEL_FLAG.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`],
+        });
         return () => {
+            flag.disconnect();
             phone.removeEventListener('change', apply);
             element.inert = false;
         };
@@ -317,7 +327,10 @@ export function AgentDock({ ready, onSettings, behind }: DockProps) {
     useInertBehind(agent.isOpen, behind);
 
     useEffect(() => {
-        if (wasOpen.current && !agent.isOpen) button.current?.focus();
+        // Only a focus that fell with the panel comes back to the button; one the person put elsewhere stays.
+        if (wasOpen.current && !agent.isOpen && (document.activeElement ?? document.body) === document.body) {
+            button.current?.focus();
+        }
         wasOpen.current = agent.isOpen;
         if (!agent.isOpen) wasClosed();
     }, [agent.isOpen]);

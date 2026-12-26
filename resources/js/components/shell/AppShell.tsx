@@ -113,6 +113,8 @@ export function AppShell({ current, title, icon, children }: Props) {
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);
+    const sidebar = useRef<HTMLDivElement>(null);
+    const menuButton = useRef<HTMLButtonElement>(null);
 
     useEffect(() => router.on('navigate', () => setMenuOpen(false)), []);
     useEffect(() => {
@@ -120,12 +122,25 @@ export function AppShell({ current, title, icon, children }: Props) {
         // Taken first: the menu is on top of the agent's panel, so the panel keeps this Escape.
         const onKey = (event: KeyboardEvent) => {
             if (event.key !== 'Escape') return;
+            // A menu inside the sidebar closes first, on its own Escape.
+            if (sidebar.current?.querySelector('[role="menu"]') != null) return;
             event.preventDefault();
             setMenuOpen(false);
+            menuButton.current?.focus();
         };
         document.addEventListener('keydown', onKey, true);
         return () => document.removeEventListener('keydown', onKey, true);
     }, [menuOpen]);
+
+    // Past the phone width the sidebar is always shown, so a menu left open would only wait for an Escape.
+    useEffect(() => {
+        const wide = window.matchMedia('(min-width: 768px)');
+        const onChange = () => {
+            if (wide.matches) setMenuOpen(false);
+        };
+        wide.addEventListener('change', onChange);
+        return () => wide.removeEventListener('change', onChange);
+    }, []);
 
     function openSettings() {
         setMenuOpen(false);
@@ -154,6 +169,7 @@ export function AppShell({ current, title, icon, children }: Props) {
         <div className="flex h-dvh overflow-hidden bg-page text-text">
             <Head title={title} />
             <div
+                ref={sidebar}
                 className={cx(
                     'z-40 w-[var(--sidebar-width)] shrink-0 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:shadow-float',
                     menuOpen ? '' : 'max-md:hidden',
@@ -177,6 +193,7 @@ export function AppShell({ current, title, icon, children }: Props) {
             <div className="relative flex min-w-0 flex-1 flex-col">
                 <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 px-3">
                     <button
+                        ref={menuButton}
                         type="button"
                         aria-label="Menu"
                         aria-expanded={menuOpen}

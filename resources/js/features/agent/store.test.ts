@@ -39,6 +39,7 @@ function setup(held: Task[] = []) {
                           ok: false,
                           message: 'This was changed again since, so it was left as it is',
                           code: 'changed_since',
+                          status: 409,
                       }
                     : { ok: true, value: back },
             );

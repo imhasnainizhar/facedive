@@ -65,6 +65,8 @@ export function ModelPicker({
     const trigger = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const popoverId = useId();
+    /** Try again was pressed and its answer is not in yet. */
+    const retrying = useRef(false);
 
     const searchable = models.length >= SEARCHABLE_FROM;
     const words = query.trim().toLowerCase();
@@ -108,6 +110,15 @@ export function ModelPicker({
         document.addEventListener('pointerdown', onPointerDown);
         return () => document.removeEventListener('pointerdown', onPointerDown);
     }, [open]);
+
+    // Try again leaves the page once the list is there: focus goes into the list, so Escape closes only the list.
+    useEffect(() => {
+        if (!open) retrying.current = false;
+        if (!open || loading || !retrying.current) return;
+        retrying.current = false;
+        const inside = panel.current?.contains(document.activeElement) === true;
+        if (!inside) panel.current?.querySelector<HTMLElement>('[data-nav]')?.focus({ preventScroll: true });
+    }, [open, loading, unreachable, models.length]);
 
     function onKeyDown(event: KeyboardEvent) {
         if (event.key === 'Escape') {
@@ -231,8 +242,15 @@ export function ModelPicker({
                                 {loading ? <Spinner /> : null}
                                 {emptyText(loading, unreachable, words)}
                             </p>
-                            {unreachable && !loading && onRetry !== undefined ? (
-                                <Button data-nav onClick={onRetry}>
+                            {unreachable && onRetry !== undefined ? (
+                                <Button
+                                    data-nav
+                                    loading={loading}
+                                    onClick={() => {
+                                        retrying.current = true;
+                                        onRetry();
+                                    }}
+                                >
                                     Try again
                                 </Button>
                             ) : null}

@@ -5,7 +5,7 @@ import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, se
 import type { Failure, Outcome } from '@/lib/http';
 import type { Change, Chat, Model, NoticeCode, Part, Provider, Turn } from '@/types';
 
-export { GONE, OFFLINE, mayBeStored };
+export { GONE, OFFLINE, UNREADABLE, mayBeStored };
 export type { Failure, Outcome };
 
 /** Every provider, in the order a picker shows them. `Provider` in types.ts is derived from this list. */
@@ -109,7 +109,8 @@ async function checked<T>(
 }
 
 export type Sent = { chat: Chat; turn: Turn };
-export type Opened = { chat: Chat; turns: Turn[] };
+/** `unreadable`: the ids of turns the server sent that this page does not understand (an update may have added a value). */
+export type Opened = { chat: Chat; turns: Turn[]; unreadable?: string[] };
 export type Undone = { changes: Change[]; left: number };
 export type NewTurn = { key: string; chatId: string | null; message: string; model: Model | null };
 
@@ -125,6 +126,10 @@ export type AgentApi = {
 };
 
 const oneChange = (body: Record<string, unknown>) => (isChange(body.change) ? body.change : null);
+
+function unreadableIds(turns: readonly unknown[]): string[] {
+    return turns.flatMap((each) => (!isTurn(each) && isRecord(each) && isString(each.id) ? [each.id] : []));
+}
 
 export const agentApi: AgentApi = {
     sendTurn: ({ key, chatId, message, model }) =>
@@ -147,7 +152,7 @@ export const agentApi: AgentApi = {
     openChat: (id) =>
         checked(send('GET', `/agent/chats/${id}`), (body) =>
             isChat(body.chat) && Array.isArray(body.turns)
-                ? { chat: body.chat, turns: body.turns.filter(isTurn) }
+                ? { chat: body.chat, turns: body.turns.filter(isTurn), unreadable: unreadableIds(body.turns) }
                 : null,
         ),
     deleteChat: async (id) => {

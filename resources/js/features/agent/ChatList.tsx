@@ -107,10 +107,15 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                                 type="button"
                                 onClick={() => onOpen(chat.id)}
                                 aria-current={chat.id === openId ? 'true' : undefined}
-                                className={cx(ROW, 'min-w-0 flex-1', chat.id === openId && 'bg-selected')}
+                                className={cx(ROW, 'group min-w-0 flex-1', chat.id === openId && 'bg-selected')}
                             >
                                 <span className="min-w-0 flex-1 truncate">{chat.title}</span>
-                                <span className="flex-none text-small tabular-nums text-secondary">
+                                <span
+                                    className={cx(
+                                        'flex-none text-small tabular-nums group-hover:text-text',
+                                        chat.id === openId ? 'text-text' : 'text-secondary',
+                                    )}
+                                >
                                     {DAY.format(new Date(chat.updatedAt))}
                                 </span>
                             </button>
