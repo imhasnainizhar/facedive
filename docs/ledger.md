@@ -44,4 +44,6 @@ the project uses them), constraint (scope, limits).
 | U-35 | "Keep it private for now" (the repository; still open source later, U-32) | constraint | active until the user says to make it public | |
 | U-36 | "rememebr in memory always create multiple commits from my side to count my contributions" | working | active, strengthens U-33 | saved to memory |
 | U-37 | "Merge into main" (the finished step 1 work, up to c3f3152; later steps each wait for their own yes) | working | done 2026-12-26 | |
-| U-38 | "Merge step 2 into main" (the AI agent, before a test with a real AI; later steps each wait for their own yes) | working | active | |
+| U-38 | "Merge step 2 into main" (the AI agent, before a test with a real AI; later steps each wait for their own yes) | working | done 2026-12-26 | |
+| U-39 | "start making next phases." (the go for step 3 and the phases after it, without waiting for a key; merges into main still each wait for their own yes) | working | active | |
+| U-40 | "i want as much possible as much things done before afternoon. i m going to sleep" (work on through the phases unattended; decide open points, mark them ASSUMED and list them at the end) | working | active | |
