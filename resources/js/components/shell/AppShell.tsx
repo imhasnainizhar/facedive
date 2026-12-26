@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { Icon, Menu, cx } from '@/components/ui';
 import type { IconName } from '@/components/ui';
 import { BRAND_NAME } from '@/brand';
+import { AgentDock } from '@/features/agent/AgentPanel';
+import { agentOf } from '@/features/agent/store';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import type { SettingsSection } from '@/features/settings/SettingsDialog';
 import type { SharedProps } from '@/types';
@@ -47,7 +49,9 @@ function NavLink({ row, current }: { row: NavRow; current: ShellSection }) {
     );
 }
 
-function Sidebar({ current, name, onSettings }: { current: ShellSection; name: string; onSettings: () => void }) {
+type SidebarProps = { current: ShellSection; name: string; onSettings: () => void; onAgent: (() => void) | null };
+
+function Sidebar({ current, name, onSettings, onAgent }: SidebarProps) {
     return (
         <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar px-1.5 pb-3 pt-2">
             <div className="mb-1.5 flex h-[34px] items-center">
@@ -75,6 +79,12 @@ function Sidebar({ current, name, onSettings }: { current: ShellSection; name: s
                     ]}
                 />
             </div>
+            {onAgent === null ? null : (
+                <button type="button" onClick={onAgent} className={cx(ROW_CLASSES, 'text-secondary')}>
+                    <Icon name="sparkles" size={18} />
+                    Agent
+                </button>
+            )}
             <p className="px-2 pb-1 pt-[18px] text-small font-medium text-secondary">Private</p>
             <ul className="flex flex-col gap-0.5">
                 {PRIVATE_ROWS.map((row) => (
@@ -99,7 +109,7 @@ function Sidebar({ current, name, onSettings }: { current: ShellSection; name: s
 
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
-    const { user } = usePage<SharedProps>().props;
+    const { user, agent } = usePage<SharedProps>().props;
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
 
@@ -113,10 +123,16 @@ export function AppShell({ current, title, icon, children }: Props) {
         return () => document.removeEventListener('keydown', onKey);
     }, [menuOpen]);
 
-    function openSettings() {
+    function openSettings(section: SettingsSection = 'appearance') {
         setMenuOpen(false);
         // The Settings page is the dialog already; a second one would stack on it.
-        if (current !== 'settings') setSettings('appearance');
+        if (current !== 'settings') setSettings(section);
+        else if (section === 'ai') router.visit('/settings/ai');
+    }
+
+    function openAgent() {
+        setMenuOpen(false);
+        if (user !== null) agentOf(user.id).actions.open();
     }
 
     // A new name or time zone changes what the page behind shows, so its props are asked for again.
@@ -134,7 +150,12 @@ export function AppShell({ current, title, icon, children }: Props) {
                     menuOpen ? '' : 'max-md:hidden',
                 )}
             >
-                <Sidebar current={current} name={user?.name ?? 'Your'} onSettings={openSettings} />
+                <Sidebar
+                    current={current}
+                    name={user?.name ?? 'Your'}
+                    onSettings={() => openSettings()}
+                    onAgent={agent === null ? null : openAgent}
+                />
             </div>
             {menuOpen ? (
                 <button
@@ -144,7 +165,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                     className="fixed inset-0 z-30 bg-black/40 md:hidden"
                 />
             ) : null}
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="relative flex min-w-0 flex-1 flex-col">
                 <header className="flex h-[var(--topbar-height)] shrink-0 items-center gap-2 px-3">
                     <button
                         type="button"
@@ -161,6 +182,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                     </div>
                 </header>
                 <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
+                {agent === null ? null : <AgentDock ready={agent.ready} onSettings={() => openSettings('ai')} />}
             </div>
             {settings === null ? null : (
                 <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />

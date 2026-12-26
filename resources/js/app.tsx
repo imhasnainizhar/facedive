@@ -2,6 +2,8 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 import { useEffect } from 'react';
 import { ToastProvider, useToast } from '@/components/ui/Toast';
+import { resetModels } from '@/features/agent/models';
+import { closeAgent } from '@/features/agent/store';
 import { closeStore } from '@/features/calendar/store';
 import { accentOfProps, applyAccent } from '@/features/settings/accent';
 import { endAccentPickers } from '@/features/settings/appearance';
@@ -23,6 +25,8 @@ function EndOfSession({ first }: { first: string | null }) {
             owner = now;
             clear();
             closeStore();
+            closeAgent();
+            resetModels();
             endAccentPickers();
         };
         const offNavigate = router.on('navigate', seen);
