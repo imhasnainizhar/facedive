@@ -96,7 +96,8 @@ impl ResetLink {
 
 #[laravel::auth::page(login)]
 pub async fn show_login() -> Page {
-    inertia::render("auth/Login", props! {})
+    // Whatever ended the last session, the browser must not keep its pages for the next person's Back button.
+    inertia::render("auth/Login", props! {}).clear_history()
 }
 
 pub async fn show_register(facedive: Section<Facedive>) -> laravel::Result<Page> {
@@ -128,6 +129,7 @@ pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Resu
 
     cache::forget(&attempts).await?;
     auth.login(&user).remember(form.remember).await?;
+    inertia::clear_history()?;
 
     forget_foreign_intended(form.request())?;
     Ok(Redirect::intended(pages::calendar, ()))
@@ -174,6 +176,7 @@ pub async fn register(
     };
 
     auth.login(&user).await?;
+    inertia::clear_history()?;
 
     Ok(redirect!(pages::calendar))
 }
@@ -194,7 +197,8 @@ pub async fn forgot_password(
         passwords
             .send_reset_link_with(&form.email, async |user, token| {
                 // The framework encodes the query; behind `#` it never reaches a server, so no log can hold the token.
-                let url = route!(show_reset, token = &token, email = &form.email)?.replacen('?', "#", 1);
+                let link = route!(show_reset, token = &token, email = &form.email)?.replacen('?', "#", 1);
+                let url = format!("{}{}", public_address(), path_of(&link));
 
                 mail::to(&user).queue(ResetLink { url }).await
             })
@@ -222,6 +226,18 @@ pub async fn reset_password(
     }
 
     Ok(redirect!(show_login).with("status", "Your password has been changed. Sign in with the new one."))
+}
+
+/// Where a link in a mail starts. The request's own host is a stranger's to choose.
+fn public_address() -> String {
+    laravel::config().app.url.clone()
+}
+
+/// A generated address without its scheme and host.
+fn path_of(url: &str) -> &str {
+    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
+
+    after_scheme.find('/').map_or("/", |start| &after_scheme[start..])
 }
 
 /// Platform sign-up is always open. Self-host lets the first person in, then only when whoever runs it opens it

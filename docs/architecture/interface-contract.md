@@ -1,4 +1,4 @@
-Rev: 7 | Updated: 2026-12-26
+Rev: 8 | Updated: 2026-12-26
 
 # Interface contract, milestone 1
 
@@ -16,7 +16,7 @@ Server: Laravel Rust 0.5.0 (crate `laravel-rust`), pinned exactly. Pages: Inerti
 |---|---|---|
 | / | Landing when signed out; redirect to /calendar when signed in | none |
 | /login, /register, /forgot-password, /reset-password | auth/Login, auth/Register, auth/Forgot, auth/Reset | register: signupOpen |
-| /calendar?week=YYYY-MM-DD&view=calendar\|list | Calendar | weekStart, today, tasks: Task[], events: Event[], listTasks: Task[], moreDone: string \| null, limit: Limit \| null |
+| /calendar?week=YYYY-MM-DD&view=calendar\|list | Calendar | loadedAt: string, weekStart, today, tasks: Task[], events: Event[], listTasks: Task[], moreDone: string \| null, limit: Limit \| null |
 | /settings/{section} | Settings; section is appearance or account | none |
 
 Shared props on every page: `mode`, `user: { id, name, email, timezone, accent, plan } | null` (plan is null in self-host), `flash: { status: string | null }`.
@@ -48,6 +48,9 @@ Another person's item answers 404, the same as one that does not exist (ACC-08).
 
 Responses are shaped only in `src/http/payloads.rs`, which mirrors `resources/js/types.ts`. 
 ## Decisions
+- **`loadedAt` differs on every full load of the calendar.** The browser keeps its old lists when a reply holds equal ones, so equal lists cannot say that the server was asked again. `loadedAt` can, and the store compares only that. A visit that asks for `weekStart` alone does not get it.
+- **Links in emails start with `APP_URL`,** never with the host of the request, which a stranger can choose. A public installation sets `APP_ENV=production`, `APP_DEBUG=false` and `APP_URL`.
+- **The sign-in page, sign-in and sign-up clear the browser's page history,** as sign-out does: a session can also end by itself, and Back must not show it.
 - **The reset link is `/reset-password#token=...&email=...`.** The part after `#` is never sent to a server, so the token cannot reach request logs, error lines or a referrer. The page reads it, removes it from the address bar and sends it in the POST body. Rejected: the token in the path, which the framework prints in its request log.
 - **A closed sign-up is a form error on email**, so the page shows it beside the field.
 - **Emails stop at 190 characters**, the length the reset store can key on.
