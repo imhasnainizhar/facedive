@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-27
+Rev: 2 | Updated: 2026-12-27
 
 # Agent runs: contract, data and design
 
@@ -86,7 +86,7 @@ trait Power {
 enum Trouble { No(Reason), Later, Unknown }  // refused for good; certainly not done, try later; cannot tell
 enum Seen { Working, Waiting, Done { result, cost_cents }, Failed { reason, result, cost_cents }, Stopped { result, cost_cents } }
 ```
-The routine has no session to follow: it implements a separate `fire(&Run) -> Result<url, Trouble>`.
+The routine has no session to follow: it implements a separate `fire(&Run) -> Result<Option<url>, Trouble>`; an address outside claude.ai is dropped, but the run did start.
 
 ## Decisions
 - **Coming slots are worked out, not stored.** A row exists only once a slot is claimed or cancelled. Rejected: writing rows weeks ahead, which an edit, a zone change or a repeat without end would have to rewrite.
@@ -102,7 +102,7 @@ The routine has no session to follow: it implements a separate `fire(&Run) -> Re
 - **Spending limit per run**, 2 dollars unless the person changes it, handed to the provider when the session is made (Claude `budget`, OpenAI `spend_control`). It can be passed slightly, by the request that was under way.
 - **What a run can do**: the provider's own workspace and web access. No connection to Facedive until the connector milestone (BR-RUN-28), so it has nothing to ask about.
 - **The work sent** is the person's instructions, after one line with the date, time and zone. They are the person's own words, so nothing in them is hidden or escaped.
-- **Claude's agent and environment are made once per person and model** and kept in run_agents; `revision` goes up when our design of the agent changes. A 404 on them, or a new key, removes the rows and makes them again.
+- **Claude's agent and environment are made once per person and model** and kept in run_agents; `revision` goes up when our design of the agent changes. A 404 on them, which a key of another account also gives, removes the rows and makes them again.
 - **A routine's token cannot be checked without starting the routine**, so Settings says that the first run is the check.
 - **Clock changes** follow Jiff's "compatible" rule: a skipped time moves later, a repeated one takes the first (BR-RUN-11). When a person changes time zone, `next_at` of their plans is worked out again; a slot already claimed stays claimed.
 - **The calendar polls** `GET /runs` for the days on screen: every 5 seconds while a run is live or due, otherwise at the next start on screen or after a minute, and never while the tab is hidden. Rejected: SSE per page, which holds a connection open all day for a few changes.
