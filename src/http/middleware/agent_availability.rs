@@ -13,3 +13,13 @@ pub async fn agent_gate(request: Request, next: Next) -> laravel::Result<Respons
 
     Ok(next.run(request).await)
 }
+
+/// The connector's addresses answer 404 on the platform, signed in or not (BR-CON-01).
+#[middleware]
+pub async fn connect_gate(request: Request, next: Next) -> laravel::Result<Response> {
+    if !laravel::config().section::<Facedive>().connector_on() {
+        return Err(laravel::abort(404));
+    }
+
+    Ok(next.run(request).await)
+}
