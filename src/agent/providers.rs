@@ -21,7 +21,7 @@ use crate::http::payloads::{
     FailedProviderPayload, KeyChangedPayload, ModelPayload, ModelsPayload, ProviderStatePayload,
 };
 use crate::models::{AiKey, Provider, User};
-use catalog::{AskError, Listed};
+use catalog::{AskError, ProviderModel};
 
 /// The provider a turn talks to, built for this person only: their own key for a hosted provider, or the
 /// installation's local server for `Provider::Local`. 409 `no_key` when there is neither.
@@ -123,8 +123,9 @@ pub async fn save_key(user: &mut User, provider: Provider, key: &str) -> laravel
 
 /// Removes the key. When it served the default model, the default moves to another connected provider or to none.
 pub async fn remove_key(user: &mut User, provider: Provider) -> laravel::Result<KeyChangedPayload> {
-    let next = if user.ai_provider == Some(provider) {
-        Some(default_elsewhere(user, provider).await?)
+    let default_goes = user.ai_provider == Some(provider);
+    let next = if default_goes {
+        default_elsewhere(user, provider).await?
     } else {
         None
     };
@@ -134,7 +135,7 @@ pub async fn remove_key(user: &mut User, provider: Provider) -> laravel::Result<
             .filter(AiKey::user_id.eq(user.id) & AiKey::provider.eq(provider))
             .delete()
             .await?;
-        if let Some(next) = &next {
+        if default_goes {
             store_default(
                 user,
                 next.as_ref()
@@ -183,12 +184,7 @@ fn no_key() -> laravel::Error {
 }
 
 fn local_url() -> Option<String> {
-    let config = laravel::config();
-    config
-        .section::<Facedive>()
-        .local_ai_url
-        .as_ref()
-        .map(|url| url.as_str().to_owned())
+    laravel::config().section::<Facedive>().local_url().map(str::to_owned)
 }
 
 /// The cache key is the person and the provider, never the key.
@@ -216,7 +212,7 @@ fn failure_message(provider: Provider, error: AskError) -> String {
 }
 
 /// The providers the person can use now: those with a saved key, then the local server.
-async fn connected(user: &User) -> laravel::Result<Vec<Provider>> {
+pub async fn connected(user: &User) -> laravel::Result<Vec<Provider>> {
     let keys = AiKey::query().filter(AiKey::user_id.eq(user.id)).get().await?;
     let mut connected: Vec<Provider> = Provider::WITH_KEYS
         .into_iter()
@@ -230,9 +226,9 @@ async fn connected(user: &User) -> laravel::Result<Vec<Provider>> {
 }
 
 /// The models of one provider, newest first, from the cache or from the provider.
-async fn listed(user: &User, provider: Provider) -> laravel::Result<Result<Vec<Listed>, AskError>> {
+async fn listed(user: &User, provider: Provider) -> laravel::Result<Result<Vec<ProviderModel>, AskError>> {
     let cache_key = cache_key(user.id, provider);
-    if let Ok(Some(list)) = cache::get::<Vec<Listed>>(&cache_key).await {
+    if let Ok(Some(list)) = cache::get::<Vec<ProviderModel>>(&cache_key).await {
         return Ok(Ok(list));
     }
 
@@ -255,7 +251,7 @@ async fn listed(user: &User, provider: Provider) -> laravel::Result<Result<Vec<L
 }
 
 /// The default model on another connected provider, or none: the first provider that can be asked and has a model.
-async fn default_elsewhere(user: &User, leaving: Provider) -> laravel::Result<Option<(Provider, Listed)>> {
+async fn default_elsewhere(user: &User, leaving: Provider) -> laravel::Result<Option<(Provider, ProviderModel)>> {
     for provider in connected(user)
         .await?
         .into_iter()

@@ -58,6 +58,7 @@ export type NoticeCode =
     | 'model_gone'
     | 'no_key'
     | 'step_limit'
+    | 'length_limit'
     | 'interrupted'
     | 'other';
 export type Change = {

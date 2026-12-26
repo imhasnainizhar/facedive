@@ -1,6 +1,8 @@
 //! Everything the model is told: the instructions, what goes with each message, and the earlier turns of the chat.
 
-use laravel::ai::{Message, Role};
+use std::collections::HashSet;
+
+use laravel::ai::{ContentPart, Message, Role};
 use laravel::prelude::*;
 
 use crate::models::{AiChange, AiChat, AiTurn, ChangeAction, ChangeState, ItemKind, TurnStatus, User};
@@ -112,11 +114,38 @@ pub async fn history(turn: &AiTurn) -> laravel::Result<Vec<Message>> {
 
     for turn in earlier {
         history.push(Message::user(message(&turn.context, &turn.message)));
-        history.extend(serde_json::from_value::<Vec<Message>>(turn.messages)?);
+        history.extend(sendable(serde_json::from_value::<Vec<Message>>(turn.messages)?));
         if history.last().is_some_and(|last| last.role != Role::Assistant) {
             history.push(Message::assistant(CUT_OFF));
         }
     }
 
     Ok(history)
+}
+
+/// What a provider answers 400 to, and keeps answering to every later message of the chat, left out: text of white
+/// space only, and a call whose arguments are no object (the token limit cut it), with its result.
+pub fn sendable(messages: Vec<Message>) -> Vec<Message> {
+    let cut: HashSet<String> = messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|part| match part {
+            ContentPart::ToolCall(call) if !call.arguments.is_object() => Some(call.id.clone()),
+            _ => None,
+        })
+        .collect();
+
+    messages
+        .into_iter()
+        .filter_map(|mut message| {
+            message.content.retain(|part| match part {
+                ContentPart::Text { text } => !text.trim().is_empty(),
+                ContentPart::ToolCall(call) => !cut.contains(&call.id),
+                ContentPart::ToolResult(result) => !cut.contains(&result.id),
+                _ => true,
+            });
+
+            (!message.content.is_empty()).then_some(message)
+        })
+        .collect()
 }

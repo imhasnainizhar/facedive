@@ -1,4 +1,5 @@
-use laravel::model::{BelongsTo, model};
+use laravel::db;
+use laravel::model::{BelongsTo, Model, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -35,13 +36,23 @@ impl AiChat {
             .or_abort(404)
     }
 
-    /// The chat's turns, oldest first.
+    /// The chat's turns, oldest first, with `messages` left empty: only the next replay reads them, and they are the
+    /// biggest part of a long chat.
     pub async fn turns(&self) -> laravel::Result<Vec<AiTurn>> {
-        AiTurn::query()
+        let columns: Vec<&str> = AiTurn::META
+            .columns
+            .iter()
+            .map(|column| column.name)
+            .filter(|name| *name != "messages")
+            .collect();
+
+        db::table(AiTurn::META.table)
+            .select(columns)
+            .add_select([db::raw!("'[]'::jsonb").alias("messages")])
             .filter(AiTurn::chat_id.eq(self.id))
             .order_by(AiTurn::created_at.asc())
             .order_by(AiTurn::id.asc())
-            .get()
+            .get::<AiTurn>()
             .await
     }
 

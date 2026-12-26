@@ -1,16 +1,9 @@
-//! The AI agent: a chat that plans a person's time by changing their tasks and events (docs/architecture/agent.md).
-//!
-//! | Module | Owns |
-//! |---|---|
-//! | `changes` | `ai_changes`: record, undo, undo all, answer a delete question |
-//! | `tools` | the tools the model sees; each takes the person from the running agent, never from an argument |
-//! | `run` | one turn from start to end: stream, checkpoints, stop, failure |
-//! | `prompt` | what the model is told: instructions, context, earlier turns |
-//! | `providers` | keys, key check, model lists, the provider object for a turn |
-//!
-//! This file holds what a chat does with them: send a message, list, delete.
+//! The AI agent: a chat that plans a person's time by changing their tasks and events. The modules and what each owns
+//! are in docs/architecture/agent.md; this file holds what a chat does with them: send a message, list, delete.
 
 pub mod changes;
+pub mod item;
+pub mod notice;
 pub mod prompt;
 pub mod providers;
 pub mod refusal;
@@ -20,14 +13,33 @@ pub mod tools;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
+use laravel::validation::invalid;
 
 use crate::config::facedive::Facedive;
-use crate::http::handlers::agent::{ModelChoice, NewTurn};
 use crate::http::payloads::{AgentStatePayload, ModelPayload};
-use crate::models::{AiChat, AiKey, AiTurn, NoticeCode, User};
+use crate::models::{AiChat, AiTurn, NoticeCode, Provider, User};
 
-/// How many chats the list shows.
-const LISTED: u64 = 50;
+const MAX_CHATS_LISTED: u64 = 50;
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ModelChoice {
+    pub provider: Provider,
+    #[validate(required, max_length(120))]
+    pub id: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTurn {
+    #[validate(required)]
+    pub key: Uuid,
+    pub chat_id: Option<Uuid>,
+    #[validate(required, max_length(4000))]
+    pub message: String,
+    pub model: Option<ModelChoice>,
+}
 
 /// The shared prop `agent`: `None` on the platform, where nothing about the agent is shown (BR-AGT-34).
 pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
@@ -37,10 +49,8 @@ pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
         return Ok(None);
     }
 
-    let has_key = AiKey::query().filter(AiKey::user_id.eq(user.id)).count().await? > 0;
-
     Ok(Some(AgentStatePayload {
-        ready: has_key || facedive.local_ai_url.is_some(),
+        ready: !providers::connected(user).await?.is_empty(),
         model: ModelPayload::default_of(user),
     }))
 }
@@ -59,6 +69,12 @@ pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
         return Ok(sent);
     }
 
+    // PostgreSQL stores no NUL character.
+    let message = input.message.replace('\0', "");
+    if message.trim().is_empty() {
+        invalid!(message => "Write a message.");
+    }
+
     let chat = match input.chat_id {
         Some(id) => Some(AiChat::find_own(user, &id.to_string()).await?),
         None => None,
@@ -67,7 +83,7 @@ pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
     let provider = providers::provider_for(user, model.provider).await?;
     let context = prompt::context(user, chat.as_ref()).await?;
 
-    let sent = match store(user, chat, input, &model, &context).await {
+    let sent = match store(user, chat, input, &message, &model, &context).await {
         // Another request got there first. The same key is the same message; any other means an answer is being
         // written, because the database holds a person to one running turn (BR-AGT-20).
         Err(error) if db::is_unique_violation(&error) => {
@@ -84,7 +100,7 @@ pub async fn latest_chats(user: &User) -> laravel::Result<Vec<AiChat>> {
     AiChat::query()
         .filter(AiChat::user_id.eq(user.id))
         .order_by(AiChat::updated_at.desc())
-        .limit(LISTED)
+        .limit(MAX_CHATS_LISTED)
         .get()
         .await
 }
@@ -103,6 +119,7 @@ async fn store(
     user: &User,
     chat: Option<AiChat>,
     input: &NewTurn,
+    message: &str,
     model: &ModelPayload,
     context: &str,
 ) -> laravel::Result<Sent> {
@@ -122,7 +139,7 @@ async fn store(
             None => {
                 create!(AiChat {
                     user: user,
-                    title: AiChat::title_from(&input.message),
+                    title: AiChat::title_from(message),
                     provider: model.provider,
                     model: &model.id,
                     model_name: &model.name,
@@ -134,9 +151,9 @@ async fn store(
             chat_id: chat.id,
             user_id: user.id,
             idempotency_key: input.key,
-            message: &input.message,
+            message,
             context,
-            activity: Some(run::THINKING.to_owned()),
+            activity: Some(notice::THINKING.to_owned()),
             provider: model.provider,
             model: &model.id,
             beat_at: now,

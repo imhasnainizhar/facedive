@@ -9,7 +9,7 @@ use crate::models::Provider;
 
 /// One model a provider offers. `created` sorts as text: an RFC 3339 date, or a zero-padded Unix time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Listed {
+pub struct ProviderModel {
     pub id: String,
     pub name: String,
     pub created: Option<String>,
@@ -50,7 +50,7 @@ const PREFERRED: [(Provider, &[&str]); 3] = [
 ];
 
 /// The models `key` can use at a hosted provider.
-pub async fn ask_hosted(provider: Provider, key: &str) -> Result<Vec<Listed>, AskError> {
+pub async fn ask_hosted(provider: Provider, key: &str) -> Result<Vec<ProviderModel>, AskError> {
     let request = match provider {
         Provider::Anthropic => client::get("https://api.anthropic.com/v1/models?limit=1000")
             .header("x-api-key", key)
@@ -64,11 +64,11 @@ pub async fn ask_hosted(provider: Provider, key: &str) -> Result<Vec<Listed>, As
 }
 
 /// The models of the installation's own server. It needs no key.
-pub async fn ask_local(base_url: &str) -> Result<Vec<Listed>, AskError> {
+pub async fn ask_local(base_url: &str) -> Result<Vec<ProviderModel>, AskError> {
     ask(Provider::Local, client::get(format!("{base_url}/models"))).await
 }
 
-async fn ask(provider: Provider, request: PendingRequest) -> Result<Vec<Listed>, AskError> {
+async fn ask(provider: Provider, request: PendingRequest) -> Result<Vec<ProviderModel>, AskError> {
     let response = request.timeout(15.seconds()).await.map_err(|_| AskError::Unreachable)?;
 
     // Google answers a bad key with 400.
@@ -87,14 +87,14 @@ async fn ask(provider: Provider, request: PendingRequest) -> Result<Vec<Listed>,
     Ok(listed)
 }
 
-fn read(provider: Provider, body: &Value) -> Vec<Listed> {
+fn read(provider: Provider, body: &Value) -> Vec<ProviderModel> {
     let text = |entry: &Value, field: &str| entry[field].as_str().map(str::to_owned);
 
     match provider {
         Provider::Anthropic => entries(body, "data")
             .filter_map(|entry| {
                 let id = text(entry, "id")?;
-                Some(Listed {
+                Some(ProviderModel {
                     name: text(entry, "display_name").unwrap_or_else(|| id.clone()),
                     created: text(entry, "created_at"),
                     id,
@@ -109,7 +109,7 @@ fn read(provider: Provider, body: &Value) -> Vec<Listed> {
             })
             .filter_map(|entry| {
                 let id = text(entry, "name")?.trim_start_matches("models/").to_owned();
-                Some(Listed {
+                Some(ProviderModel {
                     name: text(entry, "displayName").unwrap_or_else(|| id.clone()),
                     created: None,
                     id,
@@ -119,7 +119,7 @@ fn read(provider: Provider, body: &Value) -> Vec<Listed> {
         Provider::Openai | Provider::Local => entries(body, "data")
             .filter_map(|entry| {
                 let id = text(entry, "id")?;
-                can_chat(&id).then(|| Listed {
+                can_chat(&id).then(|| ProviderModel {
                     name: id.clone(),
                     created: entry["created"].as_i64().map(|seconds| format!("{seconds:020}")),
                     id,
@@ -139,7 +139,7 @@ fn can_chat(id: &str) -> bool {
 }
 
 /// The model to start with among `listed` (newest first): the first preferred one, else the newest.
-pub fn default_of(provider: Provider, listed: &[Listed]) -> Option<&Listed> {
+pub fn default_of(provider: Provider, listed: &[ProviderModel]) -> Option<&ProviderModel> {
     PREFERRED
         .iter()
         .find(|(of, _)| *of == provider)
