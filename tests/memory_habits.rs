@@ -3,15 +3,16 @@
 mod common;
 
 use app::memory::habits;
-use app::models::{Event, EventSource, OnlineHour, Tag, Task, TaskStatus, User};
+use app::models::{Event, EventSource, Tag, Task, TaskStatus, User};
 use common::person;
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::str::uuid7;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, date};
 
-/// 18:00 on that day in New York is the next day in UTC, and winter there ends within the window.
+/// New York, because 20:00 there is already the next day in UTC and its clocks change within the window.
 fn new_york(day: Date, hour: i64, minutes: i64) -> laravel::Result<Timestamp> {
     let midnight = day.to_zoned_datetime(laravel::time::tz::TimeZone::get("America/New_York")?)?;
 
@@ -73,8 +74,8 @@ async fn habits_are_counted_on_the_persons_clock_after_two_weeks(app: Applicatio
         .await?;
     }
 
-    app.travel_to(new_york(date(2027, 3, 9), 12, 0)?);
-    assert_eq!(told(&ada).await?, [], "thirteen days are too few");
+    app.travel_to(new_york(date(2027, 3, 1), 12, 0)?);
+    assert_eq!(told(&ada).await?, [], "four days are too few");
 
     app.travel_to(new_york(date(2027, 3, 24), 12, 0)?);
     let expected = [
@@ -100,12 +101,10 @@ async fn hours_online_are_told_as_being_here_after_two_weeks(app: Application) -
     app.travel_to("2027-03-01T12:00:00Z".parse::<Timestamp>()?);
     let (ada, eve) = (person("ada@example.com").await?, person("eve@example.com").await?);
     let here = async |user: &User, day: Date, hours: &[i32]| {
-        create!(OnlineHour {
-            user_id: user.id,
-            day,
-            hours: hours.iter().map(|hour| 1 << hour).sum::<i32>(),
-        })
-        .await
+        let (user_id, hours) = (user.id, hours.iter().map(|hour| 1 << hour).sum::<i32>());
+        db::query!("INSERT INTO online_hours (user_id, day, hours) VALUES ({user_id}, {day}, {hours})")
+            .insert()
+            .await
     };
     // From 8 to 18 with a break, one of the days until midnight.
     for day in [1, 3, 5, 8] {
@@ -128,6 +127,50 @@ async fn hours_online_are_told_as_being_here_after_two_weeks(app: Application) -
         )]
     );
     assert_eq!(told(&eve).await?, []);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_busy_day_is_not_a_habit(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-03-01T12:00:00Z".parse::<Timestamp>()?);
+    let ada = person("ada@example.com").await?;
+    let task = async |day: Date, start: i16| {
+        create!(Task {
+            user: &ada,
+            title: "Invoices",
+            status: TaskStatus::Done,
+            done_at: Some(day.to_zoned_datetime(laravel::time::tz::TimeZone::UTC)?.timestamp() + 13.hours()),
+            due_on: Some(day),
+            start_minute: Some(start),
+            duration_minutes: Some(45),
+            tag: Some(Tag::Admin),
+        })
+        .await
+    };
+    task(date(2027, 3, 1), 540).await?;
+
+    // Three weeks later, five things on one Friday.
+    app.travel_to("2027-03-26T20:00:00Z".parse::<Timestamp>()?);
+    for start in [540, 600, 660, 720, 780] {
+        task(date(2027, 3, 26), start).await?;
+    }
+
+    assert_eq!(told(&ada).await?, []);
+
+    // Enough days to say something of the whole, but still one Friday.
+    for day in [2, 3, 8, 9] {
+        task(date(2027, 3, day), 540).await?;
+    }
+    let told: Vec<String> = told(&ada).await?.into_iter().map(|(text, _)| text).collect();
+    assert_eq!(
+        told,
+        [
+            "Usually plans work between 09:00 and 12:45",
+            "Usually finishes admin tasks in the afternoon",
+            "Admin tasks usually take 45 minutes"
+        ]
+    );
 
     Ok(())
 }

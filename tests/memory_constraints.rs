@@ -1,6 +1,5 @@
 use app::models::{
-    AiChat, AiTurn, Memory, MemoryKind, MemorySource, OnlineHour, Provider, Suggestion, SuggestionState, Task,
-    TaskStatus, User,
+    AiChat, AiTurn, Memory, MemoryKind, MemorySource, Provider, Suggestion, SuggestionState, Task, TaskStatus, User,
 };
 use laravel::db::{self, col};
 use laravel::model::{create, update};
@@ -80,12 +79,10 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
     .await;
 
     let hours = async |hours: i32, day: Date| {
-        create!(OnlineHour {
-            user_id: owner.id,
-            day,
-            hours
-        })
-        .await
+        let user_id = owner.id;
+        db::query!("INSERT INTO online_hours (user_id, day, hours) VALUES ({user_id}, {day}, {hours})")
+            .insert()
+            .await
     };
     hours(0, DAY).await?;
     hours((1 << 24) - 1, date(2027, 1, 5)).await?;
@@ -123,6 +120,27 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
         model: "claude-sonnet-5-5",
     })
     .await?;
+    let stranger = User::factory().create().await?;
+    for (user, key, constraint) in [
+        (&stranger, None, "memories_turn_of_the_person"),
+        (&owner, Some(turn.id), "memories_user_key_unique"),
+    ] {
+        refused(constraint, constraint, async || {
+            for _ in 0..2 {
+                create!(Memory {
+                    user: user,
+                    key,
+                    kind: MemoryKind::Preference,
+                    text: "Likes mornings",
+                    source: MemorySource::Chat,
+                    turn_id: Some(turn.id),
+                })
+                .await?;
+            }
+            Ok(())
+        })
+        .await;
+    }
     for (start, minutes, why, constraint) in [
         (600, 30, "", "suggestions_why_length"),
         (600, 30, &long[..121], "suggestions_why_length"),

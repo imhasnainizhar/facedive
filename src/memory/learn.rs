@@ -1,19 +1,20 @@
-//! Learning from chats: one small request of its own once a chat has been quiet for 5 minutes (BR-MEM-06, 07, 09).
+//! Learning from chats: a separate small request once a chat has gone quiet (BR-MEM-06, 07, 09).
 
 use laravel::ai::{self, Agent, Schema};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
+use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::store::{self, Writer};
+use super::store::{self, Writer, sentence};
 use crate::agent::notice::classify_error;
 use crate::agent::providers;
 use crate::config::facedive::Facedive;
-use crate::models::{AiChat, AiTurn, Memory, MemoryKind, MemorySource, StoredPart, User};
+use crate::models::{AiChat, AiTurn, Memory, MemoryKind, MemorySource, NoticeCode, StoredPart, User};
 use crate::planner;
 
 const QUIET_MINUTES: i64 = 5;
@@ -23,9 +24,11 @@ const LEASE_SECONDS: i64 = 180;
 // No request may still be under way when the lease runs out.
 const _: () = assert!(REQUEST_SECONDS < LEASE_SECONDS);
 
-/// How many memories one request may add, change or remove.
+/// How often a request is sent again that a rate limit or an outage stopped.
+const MOST_RETRIES: i16 = 2;
+const RETRY_MINUTES: i64 = 10;
+
 const MOST_LESSONS: usize = 5;
-const MOST_CHARACTERS: usize = 300;
 /// How much of what the person wrote goes into one request, the newest of it: the request stays small.
 const MOST_CHARACTERS_READ: usize = 24_000;
 /// Room for a model that thinks before it answers.
@@ -38,13 +41,14 @@ notes to add, change or remove, at most 5. Most chats give no reason to: then an
 
 Keep only what the person says about themselves, their work or how they like to plan, and what will still help in \
 later weeks. A request for one time, and a task or event by itself, is not worth a note. When the person asks to \
-remember something, keep it; when they ask to forget something, remove its note.
+remember something, keep it; when they ask to forget something, answer with a removal, also when no note says it.
 
 - A preference lasts: \"Likes deep work before noon\". An episode is one dated moment: \"Launch moved to 14 January\". \
 Give an episode its date.
 - A note is one short sentence of at most 300 characters, in the language the person wrote in. Write dates in words.
 - When something new contradicts a note, change or remove that note, and do not add a second one. A note marked as the \
 person's own cannot be changed: leave out whatever contradicts it. Never add what a note already says.
+- Later words count more than earlier ones. When a message is older than a note it contradicts, leave the message out.
 
 Never keep, even when asked to: passwords, keys, card numbers and identity numbers.
 Keep health, beliefs, sexuality, politics and other people's private matters only when the person asks in so many \
@@ -64,7 +68,7 @@ pub struct Learned {
 #[derive(Debug, Clone, Serialize, Deserialize, Schema)]
 pub struct Lesson {
     pub action: LessonAction,
-    /// The number of the note to change or remove.
+    /// The number of the note to change or remove. Leave out for a removal when no note says it.
     pub note: Option<usize>,
     /// The number of the message that says so.
     pub message: usize,
@@ -82,7 +86,7 @@ pub enum LessonAction {
     Remove,
 }
 
-/// Finds the chats that are due and learns from each, one after the other: nobody waits for it.
+/// One chat after the other: nobody waits for this.
 pub async fn tick() -> laravel::Result<()> {
     if !laravel::config().section::<Facedive>().agent_on() {
         return Ok(());
@@ -98,7 +102,6 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Takes the lease of a quiet chat with something new in it, of a person who lets Facedive learn.
 async fn lease_next() -> laravel::Result<Option<AiChat>> {
     let now = laravel::now().timestamp();
     let (quiet_since, until) = (now - QUIET_MINUTES.minutes(), now + LEASE_SECONDS.seconds());
@@ -131,27 +134,38 @@ async fn lease_next() -> laravel::Result<Option<AiChat>> {
     .await
 }
 
-/// Reads the person's own messages after `learned_until` and adds, changes or removes at most 5 memories.
 pub async fn learn(chat: AiChat) -> laravel::Result<()> {
     let turns = unread(&chat).await?;
     let Some(last) = turns.last() else {
         return Ok(());
     };
     let person = User::find(chat.user_id).await?.or_abort(404)?;
-    let known: Vec<Memory> = Memory::query()
-        .filter(Memory::user_id.eq(person.id))
-        .order_by(Memory::created_at.asc())
-        .get()
-        .await?;
+    // Without their use no memory leaves Facedive, not for this either, so the request can only add (BR-MEM-14).
+    let known: Vec<Memory> = if person.uses_memory {
+        Memory::query()
+            .filter(Memory::user_id.eq(person.id))
+            .order_by(Memory::created_at.asc())
+            .get()
+            .await?
+    } else {
+        Vec::new()
+    };
 
-    // A request that failed is not sent again: missing one memory is better than paying again and again.
-    let learned = ask(&person, &chat, &turns, &known).await.unwrap_or_else(|error| {
-        // Never the error itself: a provider can repeat the key or the person's words in it.
-        let notice = classify_error(&error, chat.provider);
-        tracing::warn!(chat = %chat.id, provider = chat.provider.as_str(), ?notice, "Nothing was learned from a chat");
+    let learned = match ask(&person, &chat, &turns, &known).await {
+        Ok(learned) => learned,
+        Err(error) => {
+            // Never the error itself: a provider can repeat the key or the person's words in it.
+            let notice = classify_error(&error, chat.provider);
+            tracing::warn!(chat = %chat.id, provider = chat.provider.as_str(), ?notice, "Nothing was learned from a chat");
 
-        Learned::default()
-    });
+            let passes = matches!(notice, NoticeCode::RateLimited | NoticeCode::Unavailable);
+            if passes && chat.learning_tries < MOST_RETRIES {
+                return try_later(&chat).await;
+            }
+            // Missing one memory is better than paying again and again.
+            Learned::default()
+        }
+    };
 
     db::transaction(async |_| {
         let learns = store::hold(person.id).await?.learns;
@@ -159,23 +173,49 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
             return Ok(());
         }
 
-        let lessons = &learned.lessons[..learned.lessons.len().min(MOST_LESSONS)];
-        // What the person says no longer holds is not sent again in an older message either (BR-MEM-12).
-        if lessons.iter().any(|lesson| lesson.action != LessonAction::Add) {
+        let lessons: Vec<(&Lesson, &AiTurn)> = learned
+            .lessons
+            .iter()
+            .take(MOST_LESSONS)
+            .map(|lesson| {
+                let said_in = lesson.message.checked_sub(1).and_then(|place| turns.get(place));
+                (lesson, said_in.unwrap_or(last))
+            })
+            .collect();
+        let forgotten = lessons
+            .iter()
+            .filter(|(lesson, _)| lesson.action == LessonAction::Remove);
+        // Another chat, read later, may say what the person has since asked to forget (BR-MEM-12).
+        if let Some(moment) = forgotten.map(|(_, said_in)| said_in.created_at).max() {
+            store::read_until(person.id, moment).await?;
+        }
+        // What the person says no longer holds is not sent again in an older message either.
+        if lessons.iter().any(|(lesson, _)| lesson.action != LessonAction::Add) {
             store::forget_in_turns(person.id).await?;
         }
-        for lesson in lessons {
-            let said_in = lesson.message.checked_sub(1).and_then(|place| turns.get(place));
+        for (lesson, said_in) in lessons {
             let note = lesson
                 .note
                 .and_then(|note| note.checked_sub(1))
                 .and_then(|place| known.get(place));
-            keep(lesson, note, said_in.unwrap_or(last)).await?;
+            keep(lesson, note, said_in).await?;
         }
 
         Ok(())
     })
     .await
+}
+
+/// For a chat whose message Facedive wrote itself: reading `turn` would cost a request and teach nothing. What the
+/// person adds to the chat is read as always.
+pub async fn count_as_read(turn: &AiTurn) -> laravel::Result<()> {
+    let (chat_id, moment) = (turn.chat_id, turn.created_at);
+
+    db::query!("UPDATE ai_chats SET learned_until = greatest(learned_until, {moment}) WHERE id = {chat_id}")
+        .update()
+        .await?;
+
+    Ok(())
 }
 
 /// The turns to read, oldest first. One that arrived since the chat was found quiet waits for the next time.
@@ -205,26 +245,25 @@ async fn ask(person: &User, chat: &AiChat, turns: &[AiTurn], known: &[Memory]) -
         format!("Today is {}.", planner::local_now(person).format("%A %-d %B %Y")),
         "\nThe notes there are:".into(),
     ];
+    let at = |moment: Timestamp| moment.to_zoned_datetime(zone.clone()).format("%A %-d %B %Y, %H:%M");
     asked.extend(known.iter().enumerate().map(|(place, memory)| {
+        let own = memory.source == MemorySource::Person;
         format!(
-            "{}. {}{}{}",
+            "{}. ({}noted {}) {}{}",
             place + 1,
-            if memory.own { "(the person's own) " } else { "" },
+            if own { "the person's own, " } else { "" },
+            at(memory.updated_at),
             memory.happened_on.map(|day| format!("{day}: ")).unwrap_or_default(),
             json!(memory.text),
         )
     }));
     asked.push("\nWhat the person wrote:".into());
-    asked.extend(turns.iter().enumerate().map(|(place, turn)| {
-        let written = turn.created_at.to_zoned_datetime(zone.clone());
-
-        format!(
-            "{}. {}: {}",
-            place + 1,
-            written.format("%A %-d %B %Y, %H:%M"),
-            json!(turn.message)
-        )
-    }));
+    asked.extend(
+        turns
+            .iter()
+            .enumerate()
+            .map(|(place, turn)| format!("{}. {}: {}", place + 1, at(turn.created_at), json!(turn.message))),
+    );
 
     let answer = Learner
         .prompt(asked.join("\n"))
@@ -245,7 +284,7 @@ async fn move_on(chat: &AiChat, last: &AiTurn) -> laravel::Result<bool> {
     let (id, was, now) = (chat.id, chat.learned_until, last.created_at);
 
     let moved = db::query!(
-        "UPDATE ai_chats SET learned_until = {now}, learning_until = NULL
+        "UPDATE ai_chats SET learned_until = {now}, learning_until = NULL, learning_tries = 0
          WHERE id = {id} AND learned_until IS NOT DISTINCT FROM {was}"
     )
     .update()
@@ -254,12 +293,24 @@ async fn move_on(chat: &AiChat, last: &AiTurn) -> laravel::Result<bool> {
     Ok(moved > 0)
 }
 
+async fn try_later(chat: &AiChat) -> laravel::Result<()> {
+    let (id, next) = (chat.id, laravel::now().timestamp() + RETRY_MINUTES.minutes());
+
+    db::query!("UPDATE ai_chats SET learning_until = {next}, learning_tries = learning_tries + 1 WHERE id = {id}")
+        .update()
+        .await?;
+
+    Ok(())
+}
+
 async fn keep(lesson: &Lesson, note: Option<&Memory>, said_in: &AiTurn) -> laravel::Result<()> {
-    // Asked of the row as it is now: the person may have edited it during the request.
+    // Asked of the row as it is now: the person may have edited it during the request. A note from later words stays,
+    // whichever chat is read last (BR-MEM-09).
     let learned = |note: &Memory| {
         Memory::query()
             .filter(Memory::id.eq(note.id) & Memory::user_id.eq(said_in.user_id))
-            .filter(Memory::own.eq(false))
+            .filter(Memory::source.eq(MemorySource::Chat))
+            .filter(Memory::updated_at.le(said_in.created_at))
     };
 
     if lesson.action == LessonAction::Remove {
@@ -287,7 +338,7 @@ async fn keep(lesson: &Lesson, note: Option<&Memory>, said_in: &AiTurn) -> larav
             text,
             happened_on,
             turn_id: Some(said_in.id),
-            updated_at: laravel::now().timestamp(),
+            updated_at: said_in.created_at,
         })
         .await?;
         if changed == 0 {
@@ -295,7 +346,8 @@ async fn keep(lesson: &Lesson, note: Option<&Memory>, said_in: &AiTurn) -> larav
         }
         note.id
     } else {
-        if !store::make_room(said_in.user_id, Writer::Learning).await? {
+        if store::is_kept(said_in.user_id, &text).await? || !store::make_room(said_in.user_id, Writer::Learning).await?
+        {
             return Ok(());
         }
         create!(Memory {
@@ -305,6 +357,8 @@ async fn keep(lesson: &Lesson, note: Option<&Memory>, said_in: &AiTurn) -> larav
             happened_on,
             source: MemorySource::Chat,
             turn_id: Some(said_in.id),
+            created_at: said_in.created_at,
+            updated_at: said_in.created_at,
         })
         .await?
         .id
@@ -327,11 +381,7 @@ async fn show(turn_id: Uuid, memory_id: Uuid) -> laravel::Result<()> {
 /// The sentence and the date of an episode, or `None` when it breaks a limit or holds a secret, whatever the model
 /// thought of it.
 fn worth_keeping(lesson: &Lesson) -> Option<(String, Option<Date>)> {
-    let text = store::one_line(lesson.text.as_deref()?);
-    if text.is_empty() || text.chars().count() > MOST_CHARACTERS || store::holds_a_secret(&text) {
-        return None;
-    }
-
+    let text = sentence(lesson.text.as_deref()?).ok()?;
     let day = lesson
         .happened_on
         .as_deref()

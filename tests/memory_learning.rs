@@ -7,6 +7,7 @@ use app::memory::learn::{self, Learned, Learner, Lesson, LessonAction};
 use app::models::{AiChat, AiKey, AiTurn, Memory, MemoryKind, MemorySource, Provider, StoredPart, TurnStatus, User};
 use common::{chat_of, person};
 use laravel::ai::{Agent, Reply};
+use laravel::http::client;
 use laravel::model::create;
 use laravel::str::uuid7;
 use laravel::task;
@@ -14,14 +15,20 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::date;
 
+const ANTHROPIC: &str = "api.anthropic.com/*";
+
 fn monday_at_nine() -> Timestamp {
     "2027-01-04T09:00:00Z".parse().expect("a timestamp")
 }
 
 /// Someone with a key, whose clock is ten hours ahead of UTC.
 async fn learner(app: &Application) -> laravel::Result<(User, AiChat)> {
+    learner_called(app, "ada@example.com").await
+}
+
+async fn learner_called(app: &Application, email: &str) -> laravel::Result<(User, AiChat)> {
     app.travel_to(monday_at_nine());
-    let mut user = person("ada@example.com").await?;
+    let mut user = person(email).await?;
     laravel::model::update!(user {
         timezone: "Australia/Brisbane"
     })
@@ -69,13 +76,12 @@ fn learned(lessons: impl Into<Vec<Lesson>>) -> Learned {
     }
 }
 
-async fn a_memory(user: &User, text: &str, own: bool) -> laravel::Result<Memory> {
+async fn a_memory(user: &User, text: &str, source: MemorySource) -> laravel::Result<Memory> {
     create!(Memory {
         user: user,
         kind: MemoryKind::Preference,
         text,
-        source: MemorySource::Chat,
-        own,
+        source,
     })
     .await
 }
@@ -156,7 +162,7 @@ async fn secrets_are_refused_whatever_the_model_says(app: Application) -> larave
 #[laravel::test]
 async fn a_deleted_memory_does_not_come_back(app: Application) -> laravel::Result<()> {
     let (user, chat) = learner(&app).await?;
-    let forgotten = a_memory(&user, "Likes mornings", false).await?;
+    let forgotten = a_memory(&user, "Likes mornings", MemorySource::Chat).await?;
     says(&chat, "I like mornings").await?;
     app.travel(6.minutes());
     // As the learning pass found it, before the person deletes the memory.
@@ -217,9 +223,9 @@ async fn nothing_said_while_learning_is_off_is_learned(app: Application) -> lara
 #[laravel::test]
 async fn learning_changes_what_it_learned_and_never_what_the_person_wrote(app: Application) -> laravel::Result<()> {
     let (user, chat) = learner(&app).await?;
-    a_memory(&user, "Likes mornings", false).await?;
+    a_memory(&user, "Likes mornings", MemorySource::Chat).await?;
     app.travel(1.minute());
-    a_memory(&user, "Never works on Fridays", true).await?;
+    a_memory(&user, "Never works on Fridays", MemorySource::Person).await?;
     says(&chat, "I like evenings now, and Fridays are fine").await?;
     let on = |action, note, text: Option<&str>| Lesson {
         action,
@@ -278,19 +284,18 @@ async fn a_quiet_chat_costs_one_request(app: Application) -> laravel::Result<()>
 async fn learning_makes_room_only_among_the_episodes_it_learned(app: Application) -> laravel::Result<()> {
     let (user, chat) = learner(&app).await?;
     for place in 0..198 {
-        a_memory(&user, &format!("Preference {place}"), false).await?;
+        a_memory(&user, &format!("Preference {place}"), MemorySource::Chat).await?;
     }
-    for (text, day, own) in [
-        ("The person's own, longest ago", date(2020, 1, 1), true),
-        ("Learned", date(2026, 1, 1), false),
+    for (text, day, source) in [
+        ("The person's own, longest ago", date(2020, 1, 1), MemorySource::Person),
+        ("Learned", date(2026, 1, 1), MemorySource::Chat),
     ] {
         create!(Memory {
             user: &user,
             kind: MemoryKind::Episode,
             text,
             happened_on: Some(day),
-            source: MemorySource::Chat,
-            own,
+            source,
         })
         .await?;
     }
@@ -335,6 +340,165 @@ async fn the_chat_shows_what_was_remembered_and_replays_as_before(app: Applicati
 
     app.delete("/memories").acting_as(&user).await.assert_no_content();
     assert_eq!(shown().await?, line("", true));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn with_their_use_off_no_memory_goes_to_the_learning_request(app: Application) -> laravel::Result<()> {
+    let (user, chat) = learner(&app).await?;
+    a_memory(&user, "Likes mornings", MemorySource::Chat).await?;
+    app.patch("/settings/memory")
+        .acting_as(&user)
+        .json(json!({ "uses": false }))
+        .await
+        .assert_ok();
+    says(&chat, "I like the start of the day, and tea").await?;
+    let fake = Learner::fake().reply(learned([
+        Lesson {
+            action: LessonAction::Remove,
+            note: Some(1),
+            ..add("")
+        },
+        add("likes mornings"),
+        add("Likes tea"),
+    ]));
+
+    app.travel(6.minutes());
+    learn::tick().await?;
+
+    let asked = format!("{:?}", fake.recorded()[0]);
+    assert!(!asked.contains("Likes mornings"), "{asked}");
+    assert_eq!(texts(&user).await?, ["Likes mornings", "Likes tea"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_chat_read_late_does_not_bring_back_what_was_removed_since(app: Application) -> laravel::Result<()> {
+    let (user, busy_chat) = learner(&app).await?;
+    let other_chat = chat_of(&user).await?;
+    a_memory(&user, "Likes mornings", MemorySource::Chat).await?;
+    let _fake = Learner::fake().reply_with(|asked| {
+        if asked.text.contains("Forget that") {
+            learned([Lesson {
+                action: LessonAction::Remove,
+                note: Some(1),
+                ..add("")
+            }])
+        } else if asked.text.contains("I like mornings") {
+            learned([add("Likes mornings")])
+        } else {
+            Learned::default()
+        }
+    });
+
+    says(&busy_chat, "I like mornings").await?;
+    app.travel(10.minutes());
+    says(&other_chat, "Forget that I like the start of the day").await?;
+    app.travel(1.minute());
+    says(&busy_chat, "Thanks").await?;
+    app.travel(270.seconds());
+    learn::tick().await?;
+    assert_eq!(texts(&user).await?, Vec::<String>::new());
+    app.travel(1.minute());
+    learn::tick().await?;
+
+    assert_eq!(texts(&user).await?, Vec::<String>::new());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn of_two_chats_the_later_words_count_whichever_is_read_last(app: Application) -> laravel::Result<()> {
+    for (said_after, kept) in [(0, "Likes evenings"), (12, "Likes mornings")] {
+        let (user, busy_chat) = learner_called(&app, &format!("{said_after}@example.com")).await?;
+        let other_chat = chat_of(&user).await?;
+        a_memory(&user, "Likes afternoons", MemorySource::Chat).await?;
+        let change = |text| Lesson {
+            action: LessonAction::Change,
+            note: Some(1),
+            ..add(text)
+        };
+        let _fake = Learner::fake().reply_with(move |asked| {
+            if asked.text.contains("I like evenings") {
+                learned([change("Likes evenings")])
+            } else {
+                learned([change("Likes mornings")])
+            }
+        });
+
+        // The other chat speaks after 10 minutes and is read first.
+        app.travel_to(monday_at_nine() + said_after.minutes());
+        says(&busy_chat, "I like mornings").await?;
+        app.travel_to(monday_at_nine() + 10.minutes());
+        says(&other_chat, "I like evenings").await?;
+        app.travel_to(monday_at_nine() + 14.minutes());
+        says(&busy_chat, "Thanks").await?;
+        app.travel_to(monday_at_nine() + 16.minutes());
+        learn::tick().await?;
+        assert_eq!(texts(&user).await?, ["Likes evenings"]);
+        app.travel_to(monday_at_nine() + 20.minutes());
+        learn::tick().await?;
+
+        assert_eq!(texts(&user).await?, [kept]);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_request_that_a_limit_or_an_outage_stopped_is_sent_twice_more(app: Application) -> laravel::Result<()> {
+    let (user, chat) = learner(&app).await?;
+
+    for (status, requests) in [(429, 3), (529, 3), (400, 1), (401, 1)] {
+        let http = client::fake().with(ANTHROPIC, status);
+        app.travel(1.second());
+        says(&chat, "I like mornings").await?;
+        app.travel(6.minutes());
+        learn::tick().await?;
+        app.travel(9.minutes());
+        learn::tick().await?;
+        http.assert_sent_count(1);
+        for _ in 0..4 {
+            app.travel(2.minutes());
+            learn::tick().await?;
+            app.travel(9.minutes());
+        }
+        http.assert_sent_count(requests);
+    }
+
+    // The next message is read as if nothing had failed.
+    says(&chat, "I like evenings").await?;
+    let _fake = Learner::fake().reply(learned([add("Likes evenings")]));
+    app.travel(6.minutes());
+    learn::tick().await?;
+    assert_eq!(texts(&user).await?, ["Likes evenings"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_message_that_counts_as_read_costs_no_request_and_the_next_one_is_read(
+    app: Application,
+) -> laravel::Result<()> {
+    let (_user, chat) = learner(&app).await?;
+    let fake = Learner::fake().reply(Learned::default());
+    let drafted = says(&chat, "Plan my week").await?;
+    learn::count_as_read(&drafted).await?;
+
+    app.travel(6.minutes());
+    learn::tick().await?;
+    fake.assert_not_prompted();
+
+    says(&chat, "Never before ten").await?;
+    app.travel(6.minutes());
+    learn::tick().await?;
+    let asked = &fake.recorded()[0].text;
+    assert!(
+        asked.contains("Never before ten") && !asked.contains("Plan my week"),
+        "{asked}"
+    );
 
     Ok(())
 }
