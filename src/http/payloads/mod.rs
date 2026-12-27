@@ -2,8 +2,10 @@
 //! `resources/js/types.ts`. Models never go to the browser directly: they carry columns the contract leaves out.
 
 mod agent;
+mod runs;
 
 pub use agent::*;
+pub use runs::*;
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;

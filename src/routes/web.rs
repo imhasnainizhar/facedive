@@ -1,7 +1,9 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
-use crate::http::handlers::{agent, ai_settings, auth, done_tasks, events, pages, settings, tasks};
+use crate::http::handlers::{
+    agent, ai_settings, auth, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
+};
 use crate::http::middleware::agent_gate;
 
 /// Every route of docs/architecture/interface-contract.md. Handlers that answer 501 are not built yet.
@@ -43,7 +45,7 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/account", settings::update_account);
     });
 
-    // Nothing about the agent exists on the platform: the gate answers 404 before anything else, signed in or not.
+    // Nothing about the agent or its runs exists on the platform: the gate answers 404 before anything else, signed in or not.
     route.middleware(agent_gate).group(|route| {
         route.middleware(Authenticate).group(|route| {
             route.post("/agent/turns", agent::store_turn);
@@ -61,6 +63,24 @@ pub fn routes(route: &mut Router) {
             route.put("/settings/ai/keys/{provider}", ai_settings::save_key);
             route.delete("/settings/ai/keys/{provider}", ai_settings::remove_key);
             route.patch("/settings/ai", ai_settings::choose_model);
+
+            route.get("/runs", runs::index);
+            route.get("/runs/{id}", runs::show);
+            route.post("/runs/{id}/stop", runs::stop);
+            route.post("/runs/{id}/again", runs::again);
+
+            route.post("/run-plans", run_plans::store);
+            route.get("/run-plans/{id}", run_plans::show);
+            route.patch("/run-plans/{id}", run_plans::update);
+            route.delete("/run-plans/{id}", run_plans::destroy);
+            route.post("/run-plans/{id}/restore", run_plans::restore);
+            route.delete("/run-plans/{id}/days/{date}", run_plans::cancel_day);
+            route.post("/run-plans/{id}/days/{date}/restore", run_plans::restore_day);
+            route.post("/run-plans/{id}/start", run_plans::start);
+
+            route.get("/settings/runs", run_settings::show);
+            route.post("/settings/runs/routines", run_settings::save_routine);
+            route.delete("/settings/runs/routines/{id}", run_settings::remove_routine);
         });
     });
 

@@ -90,6 +90,17 @@ impl FromStr for LocalAiUrl {
     }
 }
 
+/// Never parses: reading `FACEDIVE_RUNS_STAND_IN_URL` as this records a start-up problem naming the variable.
+struct OnlyWhenLocal;
+
+impl FromStr for OnlyWhenLocal {
+    type Err = &'static str;
+
+    fn from_str(_: &str) -> Result<Self, Self::Err> {
+        Err("it would send real keys to another server, so leave it empty unless APP_ENV=local")
+    }
+}
+
 /// Never parses: reading `FACEDIVE_LOCAL_AI_URL` as this records a start-up problem naming the variable.
 struct NotOnThePlatform;
 
@@ -118,6 +129,10 @@ pub struct Facedive {
     /// Self-host only: a local model server offered to everyone on the installation as provider `local`.
     #[env("FACEDIVE_LOCAL_AI_URL")]
     pub local_ai_url: Option<LocalAiUrl>,
+
+    /// Local checks only: all three powers of agent runs go to this stand-in server (docs/architecture/runs.md).
+    #[env("FACEDIVE_RUNS_STAND_IN_URL")]
+    pub runs_stand_in_url: Option<LocalAiUrl>,
 }
 
 impl Facedive {
@@ -137,11 +152,19 @@ impl Facedive {
         if env.get::<String>("FACEDIVE_MODE").as_deref() == Some("platform") {
             env.get::<NotOnThePlatform>("FACEDIVE_LOCAL_AI_URL");
         }
+        if env.get::<String>("APP_ENV").as_deref() != Some("local") {
+            env.get::<OnlyWhenLocal>("FACEDIVE_RUNS_STAND_IN_URL");
+        }
     }
 
     /// The local model server, if the installation has one.
     pub fn local_url(&self) -> Option<&str> {
         self.local_ai_url.as_ref().map(LocalAiUrl::as_str)
+    }
+
+    /// The stand-in server that stands for every provider of agent runs, if this is a local installation that has one.
+    pub fn runs_stand_in(&self) -> Option<&str> {
+        self.runs_stand_in_url.as_ref().map(LocalAiUrl::as_str)
     }
 
     /// Plans, prices, credits and limits are shown to people only on the platform (BR-ACC-02).
