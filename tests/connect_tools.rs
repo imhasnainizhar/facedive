@@ -1,6 +1,6 @@
 use app::connect::grants;
-use app::models::{AiChange, ChangeState, ConnectCall, Event, EventSource, Task, TaskStatus, User};
-use laravel::db::values;
+use app::models::{AiChange, ChangeAction, ChangeState, ConnectCall, Event, EventSource, Task, TaskStatus, User};
+use laravel::db::{DatabaseManager, values};
 use laravel::model::create;
 use laravel::str::uuid7;
 use laravel::task;
@@ -235,6 +235,39 @@ async fn two_calls_at_once_make_one_item(app: Application) -> laravel::Result<()
     Ok(())
 }
 
+fn overlapping_adds() -> Application {
+    common::overlapping("connect_adds")
+}
+
+/// Recording a change names the person, for which the database holds their row with `KEY SHARE`. An add that waited for
+/// that while the recording waits for the add's connection would deadlock.
+#[laravel::test(app = overlapping_adds)]
+async fn a_task_can_be_added_while_a_change_of_the_person_is_being_recorded(app: Application) -> laravel::Result<()> {
+    let outcome = in_own_database(&app, "connect_adds", async || {
+        let owner = person("owner@example.com").await?;
+        let (_, token) = app_of(&owner, "Claude").await?;
+        let databases = app.resolve::<DatabaseManager>().await;
+        let database = &laravel::config().database;
+        let outside = databases.connect(database.connections[&database.default].clone())?;
+        let mut recording = outside.begin().await?;
+        recording.query("SELECT 1 FROM users FOR KEY SHARE").select().await?;
+
+        let added = task::timeout(
+            5.seconds(),
+            tool(&app, &token, "add_task", json!({ "title": "Call the bank" })),
+        )
+        .await;
+        recording.commit().await?;
+
+        Ok(added.is_ok())
+    })
+    .await;
+
+    assert!(outcome?, "the add waited for the recording");
+
+    Ok(())
+}
+
 #[laravel::test]
 async fn asking_to_delete_deletes_nothing_and_says_where_the_person_answers(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
@@ -324,6 +357,53 @@ async fn a_delete_question_is_refused_when_the_item_is_no_longer_what_the_person
     let again = ask().await;
     answer(&again, true).await.assert_ok();
     assert_eq!(live().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn asking_again_about_an_item_that_changed_since_asks_a_new_question(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+    let (task, _) = tool(&app, &token, "add_task", json!({ "title": "Old draft" })).await;
+    let id = task["id"].clone();
+    let items = json!({ "items": [{ "kind": "task", "id": id }] });
+    let questions = async || {
+        AiChange::query()
+            .filter(AiChange::action.eq(ChangeAction::Delete))
+            .order_by(AiChange::position)
+            .get()
+            .await
+    };
+
+    tool(&app, &token, "ask_to_delete", items.clone()).await;
+    tool(&app, &token, "edit_task", json!({ "id": id, "title": "Final draft" })).await;
+    let (asked, _) = tool(&app, &token, "ask_to_delete", items.clone()).await;
+    assert_eq!(asked["asked"][0]["title"], "Final draft", "{asked}");
+    let (repeated, _) = tool(&app, &token, "ask_to_delete", items).await;
+    assert_eq!(repeated["asked"], json!([]));
+
+    let states: Vec<_> = questions().await?.iter().map(|question| question.state).collect();
+    assert_eq!(states, [ChangeState::Kept, ChangeState::Asked]);
+    let new = questions().await?.remove(1);
+    app.post(format!("/agent/changes/{}/answer", new.id))
+        .acting_as(&owner)
+        .json(json!({ "delete": true }))
+        .await
+        .assert_ok();
+    assert_eq!(Task::query().filter(Task::deleted_at.is_null()).count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn asking_to_delete_nothing_is_refused(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+
+    let (answer, refused) = tool(&app, &token, "ask_to_delete", json!({ "items": [] })).await;
+
+    assert!(refused, "{answer}");
 
     Ok(())
 }

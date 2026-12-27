@@ -128,7 +128,10 @@ export type AgentApi = {
 /** A delete the person said yes to, refused because the item is no longer the one that was asked about. */
 export function notDeleted(result: Outcome<Change>, { itemKind }: Change, asker: string): Outcome<Change> {
     if (result.ok || result.code !== 'changed_since') return result;
-    return { ...result, message: `This ${itemKind} has changed since ${asker} asked. Nothing was deleted.` };
+    return {
+        ...result,
+        message: `This ${itemKind} has changed since ${asker} asked. Nothing was deleted: keep it, or ask for the deletion again.`,
+    };
 }
 
 const oneChange = (body: Record<string, unknown>) => (isChange(body.change) ? body.change : null);
