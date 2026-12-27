@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod changes;
+pub mod input;
 pub mod item;
 pub mod notice;
 pub mod prompt;
@@ -17,8 +18,9 @@ use laravel::str::Uuid;
 use laravel::validation::invalid;
 
 use crate::config::facedive::Facedive;
-use crate::http::payloads::{AgentStatePayload, HabitPayload, ModelPayload};
+use crate::http::payloads::{AgentStatePayload, ModelPayload};
 use crate::memory;
+use crate::memory::suggest::Draft;
 use crate::models::{AiChat, AiTurn, NoticeCode, Provider, User};
 
 const MAX_CHATS_LISTED: u64 = 50;
@@ -67,6 +69,11 @@ pub struct Sent {
 
 /// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`.
 pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
+    send_as(user, input, None).await
+}
+
+/// `draft` makes the turn one that only suggests times for those days (BH-MEM-16).
+pub(crate) async fn send_as(user: &User, input: &NewTurn, draft: Option<Draft>) -> laravel::Result<Sent> {
     AiTurn::close_dead(user.id).await?;
     if let Some(sent) = repeat_of(user, input.key).await? {
         return Ok(sent);
@@ -85,9 +92,8 @@ pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
     let model = model_for(user, chat.as_ref(), input.model.as_ref()).await?;
     let provider = providers::provider_for(user, model.provider).await?;
     let context = prompt::context(user, chat.as_ref()).await?;
-    let habits = memory::habits_of(user).await;
 
-    let sent = match store(user, chat, input, &message, &model, &context, &habits).await {
+    let sent = match store(user, chat, (input.key, &message, draft), &model, &context).await {
         // Another request got there first. The same key is the same message; any other means an answer is being
         // written, because the database holds a person to one running turn (BR-AGT-20).
         Err(error) if db::is_unique_violation(&error) => {
@@ -116,21 +122,25 @@ pub async fn delete_chat(chat: AiChat) -> laravel::Result<()> {
         run::stop(turn).await?;
     }
 
-    chat.delete().await
+    db::transaction(async |_| {
+        // Memories learned from the chat lose their turn, so this writes them too.
+        memory::store::hold(chat.user_id).await?;
+
+        chat.delete().await
+    })
+    .await
 }
 
 async fn store(
     user: &User,
     chat: Option<AiChat>,
-    input: &NewTurn,
-    message: &str,
+    (key, message, draft): (Uuid, &str, Option<Draft>),
     model: &ModelPayload,
     context: &str,
-    habits: &[HabitPayload],
 ) -> laravel::Result<Sent> {
     db::transaction(async |_| {
         // Read while nobody can delete a memory, so none is sent that is deleted at the same moment (BR-MEM-12).
-        let known = memory::known(&memory::store::hold(user.id).await?, habits).await?;
+        let known = memory::known(&memory::store::hold(user.id).await?).await?;
         let now = laravel::now().timestamp();
         let chat = match chat.clone() {
             Some(mut chat) => {
@@ -157,16 +167,21 @@ async fn store(
         let turn = create!(AiTurn {
             chat_id: chat.id,
             user_id: user.id,
-            idempotency_key: input.key,
+            idempotency_key: key,
             message,
             context,
             known,
+            draft_first: draft.map(|draft| draft.first),
+            draft_last: draft.map(|draft| draft.last),
             activity: Some(notice::THINKING.to_owned()),
             provider: model.provider,
             model: &model.id,
             beat_at: now,
         })
         .await?;
+        if draft.is_some() {
+            memory::learn::count_as_read(&turn).await?;
+        }
 
         Ok(Sent {
             chat,

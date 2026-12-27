@@ -1,14 +1,17 @@
 //! "Plan my week": what the agent may suggest, and what the person's answer does with it (BR-MEM-17 to 21).
 
+mod common;
+
 use app::agent::run;
 use app::agent::tools::{self, PlannerAgent};
+use app::memory::learn::{self, Learned, Learner};
 use app::models::{
     AiChange, AiKey, AiTurn, ChangeAction, Event, EventSource, Provider, Suggestion, SuggestionState, Task, TaskStatus,
-    User,
+    TurnStatus, User,
 };
+use common::in_own_database;
 use laravel::ai::{Agent, Reply};
-use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager};
+use laravel::db::{self, AssertSqlSafe, Connection};
 use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::str::{Uuid, uuid7};
@@ -93,7 +96,6 @@ async fn ended(turn_id: Uuid) -> laravel::Result<AiTurn> {
     AiTurn::find_or_fail(turn_id).await
 }
 
-/// Presses Plan my week while the model answers with these calls, and waits for the end.
 async fn drafted_with(app: &Application, user: &User, calls: Vec<(&str, Value)>) -> laravel::Result<AiTurn> {
     let replies = calls
         .into_iter()
@@ -115,7 +117,6 @@ async fn drafted(app: &Application, user: &User, times: Vec<Value>) -> laravel::
     drafted_with(app, user, vec![("suggest_times", json!({ "times": times }))]).await
 }
 
-/// What the model read back from its tool calls.
 fn read_by_the_model(turn: &AiTurn) -> String {
     turn.messages.to_string()
 }
@@ -233,7 +234,6 @@ async fn a_block_that_is_taken_past_skipped_or_not_the_persons_to_place_is_refus
     }
     assert_eq!(read.matches("overlaps an event").count(), 2, "{read}");
     assert!(!read.contains("Their secret"), "{read}");
-    // Nothing is on the calendar yet.
     let report = Task::find_or_fail(open.id).await?;
     assert_eq!((report.due_on, report.start_minute), (None, None));
     assert_eq!(Task::query().filter(Task::user_id.eq(user.id)).count().await?, 3);
@@ -259,7 +259,6 @@ async fn accepting_records_a_change_of_the_draft_that_can_be_undone(app: Applica
     .await?;
     let ids: Vec<Uuid> = suggestions_of(&user).await?.iter().map(|s| s.id).collect();
 
-    // Another person's ids are nothing to them: not shown, accepted or dismissed.
     assert!(shown(&app, &other).await.is_empty());
     assert_eq!(accept(&app, &other, &ids).await, json!({ "changes": [], "left": 0 }));
     app.post("/suggestions/dismiss")
@@ -374,7 +373,8 @@ async fn drafting_again_replaces_the_open_ones_and_they_are_gone_after_their_day
     )
     .await?;
 
-    // The same task and time again, in two calls of one turn: the second adds to the first.
+    // The task and both times are in the first draft, which no longer counts; of two calls in one turn, the second adds
+    // to the first.
     drafted_with(
         &app,
         &user,
@@ -467,46 +467,194 @@ async fn times_are_suggested_only_in_the_turn_plan_my_week_started_and_it_change
     Ok(())
 }
 
-/// The shared test database runs a whole test on one connection, where two presses cannot overlap.
-fn own_database() -> String {
-    format!("facedive_drafts_{}", std::process::id())
+#[laravel::test]
+async fn trying_a_failed_draft_again_drafts_again(app: Application) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let user = person("ada@example.com").await?;
+    let http = client::fake().with("api.anthropic.com/*", 401);
+    let sent = app
+        .post("/week-draft")
+        .acting_as(&user)
+        .json(json!({ "weekStart": MONDAY }))
+        .await;
+    let turn = ended(serde_json::from_value(
+        sent.assert_created().json()["turn"]["id"].clone(),
+    )?)
+    .await?;
+    assert_eq!(turn.status, TurnStatus::Failed);
+    drop(http);
+
+    let chat = app.get(format!("/agent/chats/{}", turn.chat_id)).acting_as(&user).await;
+    let failed = &chat.assert_ok().json()["turns"][0];
+    assert_eq!(failed["draftWeek"], "2027-03-26");
+
+    // Saturday: the week the draft was for is planned from the day it is now.
+    app.travel_to(at("2027-03-27T10:00:00Z"));
+    let _fake = PlannerAgent::fake().script([Reply::text("Have a look.")]);
+    app.post("/week-draft")
+        .acting_as(&user)
+        .json(json!({ "weekStart": failed["draftWeek"] }))
+        .await
+        .assert_created()
+        .assert_json_path("turn.draftWeek", "2027-03-27");
+
+    Ok(())
 }
 
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
+#[laravel::test]
+async fn a_draft_that_suggests_nothing_takes_the_earlier_suggestions_away_once_it_is_done(
+    app: Application,
+) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let user = person("ada@example.com").await?;
+    drafted(&app, &user, vec![block("Old", "2027-03-27", "09:00")]).await?;
+    let old: Vec<Uuid> = suggestions_of(&user).await?.iter().map(|s| s.id).collect();
 
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
+    app.travel_to(at("2027-03-26T10:05:00Z"));
+    let failing = client::fake().with("api.anthropic.com/*", 401);
+    let sent = app
+        .post("/week-draft")
+        .acting_as(&user)
+        .json(json!({ "weekStart": MONDAY }))
+        .await;
+    ended(serde_json::from_value(
+        sent.assert_created().json()["turn"]["id"].clone(),
+    )?)
+    .await?;
+    drop(failing);
+    assert_eq!(shown(&app, &user).await, ["Old"], "a failed draft replaces nothing");
+
+    app.travel_to(at("2027-03-26T10:10:00Z"));
+    drafted_with(&app, &user, vec![]).await?;
+
+    assert!(shown(&app, &user).await.is_empty());
+    assert_eq!(accept(&app, &user, &old).await, json!({ "changes": [], "left": 0 }));
+
+    Ok(())
 }
 
-fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "self-host"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+#[laravel::test]
+async fn a_task_with_a_day_stays_on_it_unless_that_day_has_passed(app: Application) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let user = person("ada@example.com").await?;
+    let on = async |title: &'static str, day: Date| {
+        create!(Task {
+            user: &user,
+            title,
+            status: TaskStatus::Todo,
+            due_on: Some(day),
+        })
+        .await
+    };
+    let today = on("Today", FRIDAY).await?;
+    let mut saturday = on("Saturday", SATURDAY).await?;
+    let overdue = on("Overdue", date(2027, 3, 24)).await?;
+
+    let turn = drafted(
+        &app,
+        &user,
+        vec![
+            placing(today.id, "2027-03-27", "09:00"),
+            placing(saturday.id, "2027-03-27", "11:00"),
+            placing(overdue.id, "2027-03-27", "13:00"),
+        ],
+    )
+    .await?;
+
+    assert_eq!(shown(&app, &user).await, ["Saturday", "Overdue"]);
+    let read = read_by_the_model(&turn);
+    assert!(read.contains("The person planned that task for 2027-03-26."), "{read}");
+
+    // The person moves it to Sunday after the draft.
+    update!(saturday {
+        due_on: Some(date(2027, 3, 28)),
+    })
+    .await?;
+    assert_eq!(shown(&app, &user).await, ["Overdue"]);
+
+    Ok(())
 }
 
-#[laravel::test(app = overlapping)]
+#[laravel::test]
+async fn a_draft_costs_no_learning_request(app: Application) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let user = person("ada@example.com").await?;
+    drafted(&app, &user, vec![block("Focus", "2027-03-27", "09:00")]).await?;
+
+    let learning = Learner::fake().reply(Learned::default());
+    app.travel_to(at("2027-03-26T10:10:00Z"));
+    learn::tick().await?;
+
+    learning.assert_not_prompted();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_suggestion_cannot_name_a_turn_or_a_task_of_someone_else(app: Application) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let user = person("ada@example.com").await?;
+    let other = person("bob@example.com").await?;
+    let turn = drafted(&app, &user, vec![]).await?;
+    let theirs = task_of(&other, "Their task", None).await?;
+
+    for (owner, task_id, constraint) in [
+        (&other, None, "suggestions_turn_of_same_user"),
+        (&user, Some(theirs.id), "suggestions_task_of_same_user"),
+    ] {
+        let refused = db::transaction(async |_| {
+            create!(Suggestion {
+                user: owner,
+                turn_id: turn.id,
+                task_id,
+                title: "Focus",
+                due_on: SATURDAY,
+                start_minute: 600,
+                duration_minutes: 60,
+                why: "why",
+            })
+            .await
+        })
+        .await
+        .expect_err(constraint)
+        .to_string();
+        assert!(refused.contains(constraint), "{refused}");
+    }
+
+    Ok(())
+}
+
+fn with_two_presses() -> Application {
+    common::overlapping("week_draft_presses")
+}
+
+fn with_an_edit() -> Application {
+    common::overlapping("week_draft_edit")
+}
+
+async fn until_waiting(other_tab: &Connection, requests: i64) -> laravel::Result<()> {
+    for _ in 0..500 {
+        let waiting: Option<i64> = other_tab
+            .query(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .scalar()
+            .await?;
+        if waiting >= Some(requests) {
+            break;
+        }
+        task::sleep(10.milliseconds()).await;
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = with_two_presses)]
 async fn two_presses_of_accept_at_once_add_a_block_once(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
+    let (first, second, tasks) = in_own_database(&app, "week_draft_presses", async || {
         app.travel_to(at(NOW));
-        let other_tab = databases.connect(ConnectionConfig::new(database_url(&own_database())))?;
+        let other_tab = db::default_connection()?;
         let user = person("ada@example.com").await?;
         drafted(&app, &user, vec![block("Focus", "2027-03-27", "09:00")]).await?;
         let ids: Vec<Uuid> = suggestions_of(&user).await?.iter().map(|s| s.id).collect();
@@ -520,20 +668,7 @@ async fn two_presses_of_accept_at_once_add_a_block_once(app: Application) -> lar
         .statement()
         .await?;
         let release_once_both_wait = async {
-            for _ in 0..500 {
-                let waiting: Option<i64> = other_tab
-                    .query(
-                        "SELECT count(*) FROM pg_stat_activity
-                         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    )
-                    .scalar()
-                    .await?;
-                if waiting >= Some(2) {
-                    break;
-                }
-                task::sleep(10.milliseconds()).await;
-            }
-
+            until_waiting(&other_tab, 2).await?;
             held.commit().await
         };
         let (first, second, released) = task::join!(
@@ -543,20 +678,68 @@ async fn two_presses_of_accept_at_once_add_a_block_once(app: Application) -> lar
         );
         released?;
 
-        let made = |answer: &Value| answer["changes"].as_array().map(Vec::len);
-        let mut both = [made(&first), made(&second)];
-        both.sort_unstable();
-        assert_eq!(both, [Some(0), Some(1)]);
-        assert_eq!(Task::query().count().await?, 1);
+        Ok((first, second, Task::query().count().await?))
+    })
+    .await?;
 
-        laravel::Result::Ok(())
-    }
-    .await;
+    let made = |answer: &Value| answer["changes"].as_array().map(Vec::len);
+    let mut both = [made(&first), made(&second)];
+    both.sort_unstable();
+    assert_eq!(both, [Some(0), Some(1)]);
+    assert_eq!(tasks, 1);
 
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
+    Ok(())
+}
+
+#[laravel::test(app = with_an_edit)]
+async fn accepting_waits_for_an_edit_of_the_same_task_instead_of_deadlocking(app: Application) -> laravel::Result<()> {
+    let (accepted, edited) = in_own_database(&app, "week_draft_edit", async || {
+        app.travel_to(at(NOW));
+        let other_tab = db::default_connection()?;
+        let user = person("ada@example.com").await?;
+        let report = task_of(&user, "Report", None).await?;
+        // The new block comes first: making it is what takes the person against every insert.
+        drafted(
+            &app,
+            &user,
+            vec![
+                block("Focus", "2027-03-27", "09:00"),
+                placing(report.id, "2027-03-27", "11:00"),
+            ],
+        )
+        .await?;
+        let ids: Vec<Uuid> = suggestions_of(&user).await?.iter().map(|s| s.id).collect();
+
+        // As the agent's edit_task: it holds the task, then adds a row that refers to the person.
+        let mut edit = other_tab.begin().await?;
+        edit.query(AssertSqlSafe(format!(
+            "SELECT id FROM tasks WHERE id = '{}' FOR UPDATE",
+            report.id
+        )))
         .statement()
         .await?;
+        let record_once_accept_waits = async {
+            until_waiting(&other_tab, 1).await?;
+            edit.query(AssertSqlSafe(format!(
+                "INSERT INTO online_hours (user_id, day, hours) VALUES ('{}', '2027-03-26', 1)",
+                user.id
+            )))
+            .statement()
+            .await?;
+            edit.commit().await
+        };
 
-    outcome
+        let press = app
+            .post("/suggestions/accept")
+            .acting_as(&user)
+            .json(json!({ "ids": ids }))
+            .into_future();
+        Ok(task::join!(press, record_once_accept_waits))
+    })
+    .await?;
+
+    edited?;
+    assert_eq!(accepted.assert_ok().json()["changes"].as_array().map(Vec::len), Some(2));
+
+    Ok(())
 }

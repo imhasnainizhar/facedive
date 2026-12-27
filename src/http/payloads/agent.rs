@@ -2,6 +2,7 @@
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde::Serialize;
 
 use super::{EventPayload, RememberedPayload, TaskPayload};
@@ -132,6 +133,8 @@ pub struct TurnPayload {
     pub activity: Option<String>,
     pub parts: Vec<PartPayload>,
     pub notice: Option<NoticePayload>,
+    /// The first day of the draft, for POST /week-draft when it is tried again; `None` for any other turn.
+    pub draft_week: Option<Date>,
     pub created_at: Timestamp,
 }
 
@@ -165,6 +168,7 @@ impl TurnPayload {
                 code,
                 message: code.message(),
             }),
+            draft_week: turn.draft_first,
             created_at: turn.created_at,
         }
     }

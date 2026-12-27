@@ -71,15 +71,16 @@ impl PlannerAgent {
             .or_abort(404)
     }
 
-    /// The framework runs a call of a tool that was not offered, so each tool that writes asks first.
-    async fn may_change(&self) -> laravel::Result<()> {
+    /// The person, for a tool that writes: refused in a draft, because the framework also runs a call of a tool that was
+    /// not offered.
+    async fn writer(&self) -> laravel::Result<User> {
         if suggest::draft_of(self.turn_id).await?.is_some() {
             return Err(refuse(
                 "Only suggest times now. Nothing is changed until the person accepts.",
             ));
         }
 
-        Ok(())
+        self.person().await
     }
 }
 
@@ -124,7 +125,6 @@ pub async fn add_task(
     minutes: Option<i16>,
     tag: Option<Tag>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = AddTask {
         title,
         date,
@@ -133,7 +133,7 @@ pub async fn add_task(
         tag,
     };
 
-    actions::add_task(&agent.person().await?, agent.source(), input)
+    actions::add_task(&agent.writer().await?, agent.source(), input)
         .await
         .map(|added| added.reply)
 }
@@ -160,7 +160,6 @@ pub async fn edit_task(
     /// the start time also clears the length.
     clear: Option<Vec<Clearable>>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = ChangeTask {
         id,
         title,
@@ -172,7 +171,7 @@ pub async fn edit_task(
         clear,
     };
 
-    actions::edit_task(&agent.person().await?, agent.source(), input).await
+    actions::edit_task(&agent.writer().await?, agent.source(), input).await
 }
 
 /// Adds an event. Every change can be undone by the person.
@@ -190,7 +189,6 @@ pub async fn add_event(
     /// End time, `HH:MM`.
     end: String,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = AddEvent {
         title,
         date,
@@ -199,7 +197,7 @@ pub async fn add_event(
         end,
     };
 
-    actions::add_event(&agent.person().await?, agent.source(), input)
+    actions::add_event(&agent.writer().await?, agent.source(), input)
         .await
         .map(|added| added.reply)
 }
@@ -221,7 +219,6 @@ pub async fn edit_event(
     /// End time, `HH:MM`.
     end: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = ChangeEvent {
         id,
         title,
@@ -231,7 +228,7 @@ pub async fn edit_event(
         end,
     };
 
-    actions::edit_event(&agent.person().await?, agent.source(), input).await
+    actions::edit_event(&agent.writer().await?, agent.source(), input).await
 }
 
 /// Asks the person whether to delete these items. Nothing is deleted by this call: the person decides.
@@ -243,8 +240,7 @@ pub async fn ask_to_delete(
     #[validate(max_items = 50)]
     items: Vec<ItemRef>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
-    actions::ask_to_delete(&agent.person().await?, agent.source(), &items).await
+    actions::ask_to_delete(&agent.writer().await?, agent.source(), &items).await
 }
 
 /// Suggests times for the days being planned. Nothing goes on the calendar until the person accepts. The blocks that
