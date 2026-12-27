@@ -153,17 +153,13 @@ async fn an_apps_change_is_undone_and_answered_by_its_own_person_only(_app: Appl
 
     let waiting = |user: &User| {
         let user = user.clone();
-        async move {
-            connect::shared(&user)
-                .await
-                .map(|state| state.map(|state| state.waiting))
-        }
+        async move { connect::shared(&user).await.map(|state| state.waiting) }
     };
-    assert_eq!(waiting(&owner).await?, Some(1));
-    assert_eq!(waiting(&stranger).await?, Some(0));
+    assert_eq!(waiting(&owner).await?, 1);
+    assert_eq!(waiting(&stranger).await?, 0);
 
     changes::answer(&owner, &ask, true).await?;
-    assert_eq!(waiting(&owner).await?, Some(0));
+    assert_eq!(waiting(&owner).await?, 0);
     assert_eq!(
         Task::find_live(&owner, &task_id).await.expect_err("deleted").status(),
         StatusCode::NOT_FOUND
@@ -191,20 +187,14 @@ async fn apps_reach_the_connector_without_a_session_or_csrf_token(app: Applicati
 }
 
 #[laravel::test(app = platform)]
-async fn connector_addresses_answer_404_on_the_platform(app: Application) -> laravel::Result<()> {
+async fn the_connector_is_there_on_the_platform_and_connecting_needs_pro(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
 
-    for path in [
-        "/.well-known/oauth-authorization-server",
-        "/mcp",
-        "/oauth/authorize",
-        "/settings/apps",
-    ] {
-        app.get(path).acting_as(&owner).await.assert_not_found();
+    for path in ["/.well-known/oauth-authorization-server", "/settings/apps"] {
+        app.get(path).acting_as(&owner).await.assert_ok();
     }
-    for path in ["/oauth/token", "/oauth/register", "/mcp"] {
-        app.post(path).await.assert_not_found();
-    }
+    app.get("/oauth/authorize").acting_as(&owner).await.assert_forbidden();
+    app.post("/mcp").await.assert_status(401);
 
     Ok(())
 }
