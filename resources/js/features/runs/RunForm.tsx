@@ -19,6 +19,7 @@ import {
     PROVIDER_OF,
     REPEAT_LABEL,
     actionKey,
+    chosenPower,
     emptyValues,
     forgetForm,
     keepForm,
@@ -171,8 +172,8 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
 
     const titleError = errors.title;
     const instructionsError = errors.instructions;
-    const power = values.power;
-    const provider = PROVIDER_OF[power];
+    const power = chosenPower(values.power, runs, target);
+    const provider = power === null ? null : PROVIDER_OF[power];
     const ready = (id: Power) => isReady(runs, id);
     const routines = runs?.routines ?? [];
     const words = lengthOf(values.instructions);
@@ -205,8 +206,8 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
 
     function choosePower(next: Power) {
         if (next === power) return;
-        change({ power: next, model: PROVIDER_OF[next] === provider ? values.model : '' });
-        setErrors((now) => ({ ...now, model: undefined, routineId: undefined, spend: undefined }));
+        change({ power: next, model: PROVIDER_OF[next] === PROVIDER_OF[values.power] ? values.model : '' });
+        setErrors((now) => ({ ...now, power: undefined, model: undefined, routineId: undefined, spend: undefined }));
     }
 
     function pickModel(model: Model) {
@@ -235,6 +236,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
             now: Date.now(),
             timeZone,
             retry: key.current.unsure(),
+            unchosen: power === null,
         });
         // Someone else is signed in now: this reply changes nothing and shows nothing.
         if (!sameSession(session)) return;
@@ -352,7 +354,6 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                 <div className="flex flex-col gap-1">
                     {POWERS.map((each) => {
                         const copy = POWER_COPY[each];
-                        const usable = ready(each) || each === power;
                         const inputId = `${powerLegend}-${each}`;
                         return (
                             <div
@@ -367,7 +368,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                                     type="radio"
                                     name={powerLegend}
                                     checked={power === each}
-                                    disabled={!usable}
+                                    disabled={!ready(each)}
                                     onChange={() => choosePower(each)}
                                     className="mt-1 size-4 shrink-0 accent-accent-fill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-5"
                                 />
@@ -375,15 +376,24 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                                     <label htmlFor={inputId} className="block text-ui font-medium text-text">
                                         {copy.name}
                                     </label>
-                                    <p className="text-small text-secondary">{copy.line}</p>
+                                    {/* The secondary grey is under 4.5:1 on the chosen row's fill (NF-CAL-07). */}
+                                    <p className={cx('text-small', power === each ? 'text-text' : 'text-secondary')}>
+                                        {copy.line}
+                                    </p>
                                     {ready(each) ? null : (
-                                        <p className="mt-1 text-small text-secondary">
+                                        <p
+                                            className={cx(
+                                                'mt-1 text-small',
+                                                power === each ? 'text-text' : 'text-secondary',
+                                            )}
+                                        >
                                             {copy.needs}{' '}
                                             <a
                                                 href={copy.where.href}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className={LINK_CLASSES}
+                                                // The accent is under 4.5:1 on the chosen row's fill too.
+                                                className={cx(LINK_CLASSES, power === each && 'text-text!')}
                                             >
                                                 {copy.where.label}
                                                 <span className="sr-only"> (opens in a new tab)</span>
@@ -395,6 +405,11 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                         );
                     })}
                 </div>
+                {errors.power !== undefined && power === null ? (
+                    <p role="alert" className="px-2 pt-1 text-small text-danger">
+                        {errors.power}
+                    </p>
+                ) : null}
             </fieldset>
 
             <div className="mt-3 flex flex-col gap-0.5">

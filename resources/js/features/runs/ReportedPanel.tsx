@@ -3,7 +3,7 @@
 import { clock, shortDate } from '../calendar/dates';
 import { PanelShell } from '../calendar/ItemPanel';
 import { wallAt } from '../calendar/zone';
-import { cleanName } from '../connect/consent';
+import { cleanName } from '@/lib/text';
 import type { Reported } from '@/types';
 
 type Props = { schedule: Reported; timeZone: string; onClose: () => void };
@@ -12,7 +12,7 @@ export function ReportedPanel({ schedule, timeZone, onClose }: Props) {
     const app = cleanName(schedule.app);
     const next = wallAt(Date.parse(schedule.nextAt), timeZone);
     const facts = [
-        ['Runs', schedule.runsWhen],
+        ['Runs', cleanName(schedule.runsWhen, 'No time given')],
         ['Next', `${shortDate(next.date)}, ${clock(next.minute)}`],
     ] as const;
 

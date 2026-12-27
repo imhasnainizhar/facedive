@@ -110,7 +110,8 @@ export function isRunDetail(value: unknown): value is RunDetail {
         isNullable(fields.startedAt, isDate) &&
         isNullable(fields.finishedAt, isDate) &&
         isNullable(fields.costCents, isNumber) &&
-        isNullable(fields.spendLimitCents, isNumber)
+        isNullable(fields.spendLimitCents, isNumber) &&
+        typeof fields.appGone === 'boolean'
     );
 }
 

@@ -6,7 +6,8 @@ import { instantAt } from '../calendar/zone';
 import { GONE, storedPlan } from './api';
 import type { Failure, NewPlan, Outcome, PlanChanges, RunsApi } from './api';
 import { sameSession } from './session';
-import type { Power, Provider, Repeats, RunPlan } from '@/types';
+import { isReady } from './state';
+import type { Power, Provider, Repeats, RunPlan, RunsState } from '@/types';
 
 export const TITLE_MAX = 200;
 export const INSTRUCTIONS_MAX = 10_000;
@@ -47,8 +48,13 @@ export type RunValues = {
 };
 
 export type RunErrors = Partial<
-    Record<'title' | 'instructions' | 'model' | 'routineId' | 'spend' | 'date' | 'time', string>
+    Record<'title' | 'instructions' | 'power' | 'model' | 'routineId' | 'spend' | 'date' | 'time', string>
 >;
+
+/** The power that is chosen: one that is ready, or the one the plan being edited already has; else none. */
+export function chosenPower(power: Power, runs: RunsState | null, target: Target): Power | null {
+    return isReady(runs, power) || (target.mode === 'edit' && target.plan.power === power) ? power : null;
+}
 
 export function emptyValues(seed: { date: string; minute: number }, power: Power): RunValues {
     return {
@@ -234,10 +240,16 @@ export async function savePlan(
     target: Target,
     values: RunValues,
     key: string,
-    { now, timeZone, retry = false }: { now: number; timeZone: string; retry?: boolean },
+    {
+        now,
+        timeZone,
+        retry = false,
+        unchosen = false,
+    }: { now: number; timeZone: string; retry?: boolean; unchosen?: boolean },
 ): Promise<Saved> {
     const checkTime = !retry && (target.mode === 'create' || startChanged(target.plan, values));
     const errors = runErrors(values, { checkTime, now, timeZone });
+    if (unchosen) errors.power = 'Choose who does it.';
     if (Object.keys(errors).length > 0) return { kind: 'invalid', errors };
     if (target.mode === 'create') {
         const created = await api.createPlan(newPlanOf(key, values));
