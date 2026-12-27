@@ -1,24 +1,26 @@
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
-import { Button, Icon, cx, useToast } from '@/components/ui';
+import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import RunPanel from '@/features/runs/RunPanel';
+import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
-import { addDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
+import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
 import { editTarget, newDraft } from './form';
 import type { Draft, FormValues, PanelTarget } from './form';
-import { groupTasks } from './groups';
+import { groupTasks, runRows, suggestedRunMinute } from './groups';
 import { ItemPanel } from './ItemPanel';
-import { KINDS } from './kinds';
+import { KINDS, runKey } from './kinds';
 import type { ItemKind, ItemOf, ItemRef } from './kinds';
 import { ListView } from './ListView';
 import { buildWeek } from './placement';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { CalendarProps } from '@/types';
+import type { CalendarProps, Run, SharedProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
@@ -130,6 +132,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const now = useNow(timeZone);
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
+    const runsOn = usePage<SharedProps>().props.runs !== null;
+    const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
+    const openedRun = useOpenRun();
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
     const [weekday, setWeekday] = useState<number | null>(null);
     const chosen =
@@ -139,8 +144,12 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const draft = opened ?? data.unsaved[0] ?? null;
 
     const columns = useMemo(
-        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, timeZone }),
-        [weekStart, data.tasks, data.events, timeZone],
+        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, timeZone }),
+        [weekStart, data.tasks, data.events, runs, timeZone],
+    );
+    const listRuns = useMemo(
+        () => (runsOn ? runRows(runs, weekDays(weekStart), timeZone) : null),
+        [runsOn, runs, weekStart, timeZone],
     );
     const groups = useMemo(() => groupTasks(data.listTasks, today), [data.listTasks, today]);
 
@@ -167,10 +176,26 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
     function open(target: PanelTarget) {
         close();
+        closeRun();
         setOpened(newDraft(target));
     }
 
+    function showRun(run: Run) {
+        close();
+        openRun(run);
+    }
+
+    function newRun(date: IsoDate) {
+        close();
+        newRunAt(date, suggestedRunMinute(date, now));
+    }
+
     function openItem({ kind, id }: ItemRef) {
+        if (kind === 'run') {
+            const run = runs.find((each) => runKey(each) === id);
+            if (run !== undefined) showRun(run);
+            return;
+        }
         const item = data.find(kind, id);
         if (item !== undefined) open(editTarget(kind, item));
     }
@@ -236,7 +261,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
     const editing = draft?.target.mode === 'edit' ? draft.target : null;
     const live = editing && editTarget(editing.kind, data.find(editing.kind, editing.item.id) ?? editing.item);
-    const selected = live === null ? null : { kind: live.kind, id: live.item.id };
+    const selected: ItemRef | null =
+        openedRun === null
+            ? live === null
+                ? null
+                : { kind: live.kind, id: live.item.id }
+            : { kind: 'run', id: runKey(openedRun) };
+    const newDate = view === 'calendar' && phone ? chosen : today;
 
     const weekButtons = (
         <WeekButtons
@@ -288,20 +319,46 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    <Button
-                        variant="primary"
-                        className="ml-1.5"
-                        onClick={() =>
-                            open({
-                                mode: 'create',
-                                kind: 'task',
-                                seed: { date: view === 'calendar' && phone ? chosen : today, startMinute: null },
-                            })
-                        }
-                    >
-                        <Icon name="plus" size={14} strokeWidth={2.4} />
-                        New
-                    </Button>
+                    {runsOn ? (
+                        <div className="ml-1.5">
+                            <Menu
+                                label="New"
+                                align="end"
+                                triggerClassName="bg-accent-fill! px-3! text-white! hover:bg-accent-fill! hover:brightness-110 active:bg-accent-fill! active:brightness-90 aria-expanded:bg-accent-fill!"
+                                trigger={
+                                    <>
+                                        <Icon name="plus" size={14} strokeWidth={2.4} />
+                                        New
+                                        <Icon name="chevron-down" size={14} />
+                                    </>
+                                }
+                                items={[
+                                    {
+                                        label: 'Task',
+                                        icon: 'check-square',
+                                        onSelect: () =>
+                                            open({
+                                                mode: 'create',
+                                                kind: 'task',
+                                                seed: { date: newDate, startMinute: null },
+                                            }),
+                                    },
+                                    { label: 'Agent run', icon: 'cpu', onSelect: () => newRun(newDate) },
+                                ]}
+                            />
+                        </div>
+                    ) : (
+                        <Button
+                            variant="primary"
+                            className="ml-1.5"
+                            onClick={() =>
+                                open({ mode: 'create', kind: 'task', seed: { date: newDate, startMinute: null } })
+                            }
+                        >
+                            <Icon name="plus" size={14} strokeWidth={2.4} />
+                            New
+                        </Button>
+                    )}
                 </div>
             </div>
 
@@ -349,6 +406,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     <div className="min-h-0 flex-1 overflow-y-auto">
                         <ListView
                             groups={groups}
+                            runs={listRuns}
+                            onOpenRun={showRun}
                             onOpen={(task) => openItem({ kind: 'task', id: task.id })}
                             onToggle={toggle}
                             onAdd={(group) =>
@@ -364,6 +423,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     </div>
                 )}
             </div>
+
+            {runsOn ? <RunPanel /> : null}
 
             {draft === null ? null : (
                 <ItemPanel

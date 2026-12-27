@@ -3,6 +3,8 @@
 import type { CSSProperties } from 'react';
 import { Icon, Menu, cx } from '@/components/ui';
 import type { MenuItem } from '@/components/ui';
+import { RunMark } from '@/features/runs/RunBlock';
+import { runWord } from '@/features/runs/state';
 import { TaskCheckbox } from './Checkbox';
 import { clock, MINUTES_PER_DAY, shortDate } from './dates';
 import type { IsoDate } from './dates';
@@ -77,7 +79,9 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
             />
             <div className="pointer-events-none flex items-start gap-1.5 px-1.5 @max-[96px]:px-1">
                 <span className="contents @max-[96px]:hidden">
-                    {item.icon === null ? (
+                    {item.run !== undefined ? (
+                        <RunMark run={item.run} className="mt-px" />
+                    ) : item.icon === null ? (
                         <TaskCheckbox
                             done={item.done}
                             title={item.title}
@@ -158,7 +162,8 @@ function menuRows(items: readonly DayItem[], onOpen: ItemActions['onOpen']): Men
     const seen = new Map<string, number>();
     return items.map((item) => {
         const time = item.startMinute > 0 ? `${clock(item.startMinute)} ` : '';
-        const words = `${time}${item.title}${item.done ? ' (done)' : ''}`;
+        const note = item.run === undefined ? (item.done ? ' (done)' : '') : ` (${runWord(item.run)})`;
+        const words = `${time}${item.title}${note}`;
         const count = (seen.get(words) ?? 0) + 1;
         seen.set(words, count);
         const icon = item.icon ?? (item.done ? 'check' : null);
