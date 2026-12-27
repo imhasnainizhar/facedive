@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -50,6 +50,8 @@ type Money = { state: 'ok' | 'low' | 'paused'; leftMicros: number } | null   // 
 | POST /billing/portal | | 200 { url } | 404 without a customer |
 | POST /billing/refresh | | 200 { plan: PlanInfo }: asks Stripe itself, for a page that is back before the webhook | |
 | POST /stripe/webhook | raw body | 200 | 400 on a bad signature; 500 makes Stripe send it again |
+
+Stripe sends people back to `/settings/plan?payment=done` after paying and `/settings/plan?payment=cancelled` after turning back; the portal returns to `/settings/plan`. The page then asks `POST /billing/refresh`.
 
 A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic person; a turn or run without money 402 `{ code: "no_money", message }`.
 
