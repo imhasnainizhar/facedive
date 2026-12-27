@@ -91,7 +91,7 @@ impl FromStr for LocalAiUrl {
 }
 
 /// Never parses: reading `FACEDIVE_RUNS_STAND_IN_URL` as this records a start-up problem naming the variable.
-struct OnlyWhenLocal;
+pub(super) struct OnlyWhenLocal;
 
 impl FromStr for OnlyWhenLocal {
     type Err = &'static str;
