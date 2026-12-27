@@ -4,10 +4,10 @@
 
 import type { IconName } from '@/components/ui';
 import { POWER_MARK, RUN_STATE, runWord } from '@/features/runs/state';
-import { cleanName } from '@/features/connect/consent';
 import { eventForm, taskForm } from './form';
 import type { KindForm } from './form';
 import { TAG_TINT } from './tints';
+import { cleanName } from '@/lib/text';
 import type { Event, Reported, Run, Task } from '@/types';
 
 export { runKey } from '@/features/runs/state';
@@ -69,11 +69,10 @@ export const RUN_KIND = {
             : 'border border-white/20 bg-white/[.04]',
 };
 
-/** A schedule an app reported. The words say whose it is, and they come first so a narrow block still shows them. */
+/** A schedule an app reported. Its name comes first so a narrow block still shows it; the words then say whose it is. */
 export const REPORTED_KIND = {
     words: ({ app, name }: Reported) =>
-        `Reported by ${cleanName(app)}: ${cleanName(name, 'A schedule without a name')}`,
+        `${cleanName(name, 'A schedule without a name')}, reported by ${cleanName(app)}`,
     icon: 'plug' as const,
-    /** A double outline and no fill: unlike an item, and unlike a run. */
     look: 'border-[3px] border-double border-white/40 bg-transparent',
 };
