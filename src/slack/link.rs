@@ -1,16 +1,16 @@
-//! Which Slack person is which Facedive account (BR-SLK-04). Whoever adds or removes a link holds its workspace's row,
-//! so a token is given back only when nobody uses it.
+//! Which Slack person is which Facedive account (BR-SLK-04), and whether its workspace's access still works. Adding a
+//! link, and finding that a workspace has none left, both hold its row, so a token is given back only when nobody uses it.
 
-use laravel::db;
 use laravel::model::{create, row, update};
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
+use laravel::{cache, crypt, db, task};
 
-use super::oauth::Grant;
-use super::plan;
-use crate::models::{SlackLink, SlackWorkspace, User};
+use super::oauth::{self, Grant};
+use super::{AT_ONCE, plan};
+use crate::models::{ConnectionTrouble, SlackLink, SlackWorkspace, User};
 
 pub enum Connected {
     Yes,
@@ -41,6 +41,7 @@ pub async fn person(team_id: &str, slack_user_id: &str) -> laravel::Result<Optio
 /// Stores the token and the link. Connecting again keeps the plan time, and brings everyone of the workspace back whose
 /// access had stopped.
 pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<Connected> {
+    let token = crypt::encrypt_string(&grant.token)?;
     let stored = db::transaction(async |_| {
         SlackWorkspace::upsert(
             row!([SlackWorkspace {
@@ -48,7 +49,7 @@ pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<Connected> {
                 team_id: &grant.team_id,
                 team_name: &grant.team_name,
                 bot_user_id: &grant.bot_user_id,
-                token: &grant.token,
+                token: &token,
                 created_at: laravel::now().timestamp(),
             }]),
             [SlackWorkspace::team_id],
@@ -131,7 +132,7 @@ pub async fn give_back(grant: &Grant) -> laravel::Result<()> {
         .exists()
         .await?;
     if !used {
-        super::oauth::revoke(&grant.token).await;
+        revoke(&grant.team_id, &grant.token).await?;
     }
 
     Ok(())
@@ -139,7 +140,7 @@ pub async fn give_back(grant: &Grant) -> laravel::Result<()> {
 
 /// The last link to go takes the workspace and its token with it (BR-EXT-02).
 async fn leave(workspace_id: Uuid) -> laravel::Result<()> {
-    let token = db::transaction(async |_| {
+    let gone = db::transaction(async |_| {
         let Some(workspace) = SlackWorkspace::query()
             .filter(SlackWorkspace::id.eq(workspace_id))
             .lock_for_update()
@@ -155,18 +156,87 @@ async fn leave(workspace_id: Uuid) -> laravel::Result<()> {
         if used {
             return Ok(None);
         }
-        let token = workspace.token.to_string();
+        let gone = workspace.bot_token().map(|token| (workspace.team_id.clone(), token));
         workspace.delete().await?;
 
-        Ok(Some(token))
+        Ok(gone)
     })
     .await?;
 
-    if let Some(token) = token {
-        super::oauth::revoke(&token).await;
+    if let Some((team_id, token)) = gone {
+        revoke(&team_id, &token).await?;
     }
 
     Ok(())
+}
+
+async fn revoke(team_id: &str, token: &str) -> laravel::Result<()> {
+    oauth::revoke(token).await;
+
+    // Someone may have connected the workspace meanwhile, and Slack may have given them this very token.
+    let connected_again = SlackWorkspace::query()
+        .filter(SlackWorkspace::team_id.eq(team_id))
+        .first()
+        .await?;
+    match connected_again {
+        Some(workspace) => mark_lost(&workspace).await,
+        None => Ok(()),
+    }
+}
+
+/// Notices access that Slack has taken back, also where no plan is ever sent (BR-EXT-03): every workspace is asked once
+/// a day. A token that cannot be read is lost without asking.
+pub async fn check_access() -> laravel::Result<()> {
+    let workspaces = SlackWorkspace::query().get().await?;
+    task::map(workspaces, AT_ONCE, async |workspace| {
+        // One that fails does not hold up the others.
+        if let Err(error) = check(workspace).await {
+            laravel::report(error);
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+async fn check(workspace: SlackWorkspace) -> laravel::Result<()> {
+    let Some(token) = workspace.bot_token() else {
+        return mark_lost(&workspace).await;
+    };
+    // A token from the last day was good when it was granted.
+    if workspace.created_at > laravel::now().timestamp() - 24.hours() {
+        return Ok(());
+    }
+    if !cache::add(&format!("slack-access:{}", workspace.id), true, 24.hours()).await? {
+        return Ok(());
+    }
+
+    if oauth::is_lost(&token).await {
+        mark_lost(&workspace).await?;
+    }
+
+    Ok(())
+}
+
+/// Marks everyone of the workspace, unless it has been given another token since `workspace` was read.
+async fn mark_lost(workspace: &SlackWorkspace) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let unchanged = SlackWorkspace::query()
+            .filter(SlackWorkspace::id.eq(workspace.id) & SlackWorkspace::token.eq(&workspace.token))
+            .lock_for_update()
+            .first()
+            .await?;
+        if unchanged.is_some() {
+            update!(SlackLink::query().filter(SlackLink::workspace_id.eq(workspace.id)) {
+                trouble: Some(ConnectionTrouble::AccessLost)
+            })
+            .await?;
+        }
+
+        Ok(())
+    })
+    .await
 }
 
 /// Switches the daily plan on at `minute`, or off. `false` when the person has not connected Slack.

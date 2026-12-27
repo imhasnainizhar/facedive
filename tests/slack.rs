@@ -1,7 +1,12 @@
-//! What Slack sends, connecting it, and the plan for the day, against a Slack that answers from memory.
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
+use app::config::integrations::Integrations;
 use app::models::{Event, EventSource, Plan, SlackLink, SlackWorkspace, Task, TaskCreation, TaskStatus, User};
-use app::runs::powers::http::encode;
+use app::outbound::encode;
+use app::slack::link;
+use app::slack::oauth::Grant;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
@@ -60,7 +65,6 @@ async fn deliver(app: &Application, path: &str, sent_at: i64, signature: &str, b
         .await
 }
 
-/// A request as Slack signs it, now.
 async fn from_slack(app: &Application, path: &str, body: &str) -> TestResponse {
     let now = laravel::now().timestamp().as_second();
 
@@ -81,7 +85,6 @@ async fn type_in(app: &Application, text: &str) -> String {
     said(&answer)
 }
 
-/// The text of an answer that only the person who asked sees.
 fn said(answer: &TestResponse) -> String {
     answer.assert_ok().assert_json_path("response_type", "ephemeral");
 
@@ -103,7 +106,7 @@ async fn workspace(team: &str) -> laravel::Result<SlackWorkspace> {
         team_id: team,
         team_name: "Acme",
         bot_user_id: "B1",
-        token: format!("xoxb-{team}"),
+        token: laravel::crypt::encrypt_string(&format!("xoxb-{team}"))?,
         created_at: laravel::now().timestamp(),
     })
     .await
@@ -162,12 +165,10 @@ async fn choose_plan_time(app: &Application, user: &User, minute: Value) -> Test
 }
 
 async fn connection(app: &Application, user: &User) -> Value {
-    let page = app.get("/settings/connections").acting_as(user).await;
-    let page = page.assert_ok().text();
-    let start = page.find("{\"component\"").expect("the page's props");
-    let mut read = serde_json::Deserializer::from_str(&page[start..]).into_iter::<Value>();
+    let shown = app.get("/settings/connections").acting_as(user).await;
+    let page = shown.assert_ok().assert_inertia();
 
-    read.next().expect("props").expect("json")["props"]["connectionSettings"]["slack"].clone()
+    page.prop("connectionSettings.slack").expect("the connection").clone()
 }
 
 #[laravel::test(app = slack_app)]
@@ -269,6 +270,8 @@ async fn only_a_day_and_a_time_at_the_end_are_understood(app: Application) -> la
         ("call Bo Tues", "call Bo", on(5), None),
         ("call Bo thurs 9:05", "call Bo", on(7), Some(545)),
         ("buy milk tomorrow at 15:00", "buy milk", on(2), Some(900)),
+        ("Call Ada at 3pm tomorrow", "Call Ada", on(2), Some(900)),
+        ("call Bo 9:05 Monday", "call Bo", on(4), Some(545)),
         ("meet Ana at school", "meet Ana at school", None, None),
         ("meet Ana at school at 3pm", "meet Ana at school", on(1), Some(900)),
         ("call Bo mon 3:30PM", "call Bo", on(4), Some(930)),
@@ -396,7 +399,6 @@ async fn a_message_becomes_a_task_with_its_first_line_and_a_link(app: Applicatio
     Ok(())
 }
 
-/// What Slack answers when `person` of `team` connects.
 fn granted(team: &str, person: &str) -> Value {
     json!({
         "ok": true, "access_token": format!("xoxb-{team}-new"), "token_type": "bot", "scope": "commands,chat:write",
@@ -550,7 +552,6 @@ async fn the_plan_comes_once_a_day_at_the_chosen_time_to_that_person_only(app: A
         .with("slack.com/api/chat.postMessage", json!({ "ok": true }))
         .prevent_stray_requests();
 
-    // Off until it is switched on.
     app.tick("slack-plan").await?;
     choose_plan_time(&app, &user, json!(1440)).await.assert_unprocessable();
     choose_plan_time(&app, &other, json!(480)).await.assert_unprocessable();
@@ -693,6 +694,171 @@ async fn withdrawn_access_is_said_and_connecting_again_mends_it(app: Application
     app.travel_to(at("2027-01-06T08:00:00Z"));
     app.tick("slack-plan").await?;
     slack.assert_sent(|request| request.has_header("authorization", "Bearer xoxb-T1-new"));
+
+    Ok(())
+}
+
+#[laravel::test(app = slack_app)]
+async fn access_that_slack_took_back_is_noticed_without_a_plan(app: Application) -> laravel::Result<()> {
+    app.travel_to(at("2027-01-04T07:00:00Z"));
+    let user = linked("UTC").await?;
+    let slack = client::fake()
+        .with(
+            "slack.com/api/auth.test",
+            client::sequence()
+                .push(json!({ "ok": true }))
+                .push(json!({ "ok": false, "error": "account_inactive" })),
+        )
+        .prevent_stray_requests();
+
+    // Once a day for the workspace, however often the clock ticks.
+    app.travel(25.hours());
+    app.tick("slack-plan").await?;
+    app.travel(1.hours());
+    app.tick("slack-plan").await?;
+    slack.assert_sent_count(1);
+    assert_eq!(connection(&app, &user).await["trouble"], false);
+
+    app.travel(24.hours());
+    app.tick("slack-plan").await?;
+    slack.assert_sent_count(2);
+    assert_eq!(connection(&app, &user).await["trouble"], true);
+
+    Ok(())
+}
+
+#[laravel::test(app = slack_app)]
+async fn a_token_that_cannot_be_read_stops_nothing_but_the_sending(app: Application) -> laravel::Result<()> {
+    let user = linked("UTC").await?;
+    // As after APP_KEY was replaced without the old one.
+    laravel::db::query!("UPDATE slack_workspaces SET token = 'sealed with a key that is gone'")
+        .statement()
+        .await?;
+    let slack = client::fake().prevent_stray_requests();
+
+    assert_eq!(type_in(&app, "buy milk").await, "Added: buy milk");
+    assert_eq!(connection(&app, &user).await["team"], "Acme");
+    app.tick("slack-plan").await?;
+    assert_eq!(connection(&app, &user).await["trouble"], true);
+    app.delete("/slack").acting_as(&user).await.assert_no_content();
+    assert_eq!(SlackWorkspace::query().count().await?, 0);
+    slack.assert_sent_count(0);
+
+    Ok(())
+}
+
+/// Slack on a real socket, for what a fake that answers at once cannot show: calls that are under way together.
+/// `before` runs ahead of each answer, which is always `ok`.
+fn slack_on_a_socket(before: fn(&str)) -> Application {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let url = format!("http://{}", listener.local_addr().expect("an address"));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+                reader.read_line(&mut first).expect("a request");
+                while reader.read_line(&mut line).expect("a header") > 2 {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().expect("a length");
+                    }
+                    line.clear();
+                }
+                reader.read_exact(&mut vec![0; length]).expect("a body");
+                before(&first);
+                reader
+                    .get_mut()
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\n{\"ok\":true}")
+                    .expect("an answer sent");
+            });
+        }
+    });
+
+    app::testing::configure()
+        .with_envs([
+            ("SLACK_CLIENT_ID", "client-1"),
+            ("SLACK_CLIENT_SECRET", "client-secret"),
+            ("SLACK_SIGNING_SECRET", SECRET),
+        ])
+        // Tests refuse APP_ENV=local, which the variable needs.
+        .with_config(move |config, _| {
+            config.section_mut::<Integrations>().slack_stand_in_url = url.parse().ok();
+        })
+        .create()
+}
+
+static SENDING: AtomicUsize = AtomicUsize::new(0);
+static MOST_AT_ONCE: AtomicUsize = AtomicUsize::new(0);
+
+fn slow_to_send() -> Application {
+    slack_on_a_socket(|_| {
+        MOST_AT_ONCE.fetch_max(SENDING.fetch_add(1, SeqCst) + 1, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        SENDING.fetch_sub(1, SeqCst);
+    })
+}
+
+#[laravel::test(app = slow_to_send)]
+async fn plans_due_together_are_sent_a_few_at_a_time(app: Application) -> laravel::Result<()> {
+    app.travel_to(at("2027-01-04T07:00:00Z"));
+    let team = workspace("T1").await?;
+    for number in 0..10 {
+        let user = person("UTC").await?;
+        link_to(&user, &team, &format!("U{number}")).await?;
+        choose_plan_time(&app, &user, json!(480)).await.assert_ok();
+    }
+
+    app.travel_to(at("2027-01-04T08:00:00Z"));
+    app.tick("slack-plan").await?;
+
+    assert_eq!(MOST_AT_ONCE.load(SeqCst), 8);
+
+    Ok(())
+}
+
+static REVOKING: AtomicBool = AtomicBool::new(false);
+static CONNECTED: AtomicBool = AtomicBool::new(false);
+
+fn slow_to_revoke() -> Application {
+    slack_on_a_socket(|request| {
+        if request.contains("/api/auth.revoke") {
+            REVOKING.store(true, SeqCst);
+            for _ in 0..500 {
+                if CONNECTED.load(SeqCst) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    })
+}
+
+#[laravel::test(app = slow_to_revoke)]
+async fn who_connects_while_the_token_is_given_back_is_told_to_connect_again(app: Application) -> laravel::Result<()> {
+    let ada = linked("UTC").await?;
+    let bob = person("UTC").await?;
+    // Slack hands out one token for the workspace.
+    let grant = Grant {
+        team_id: "T1".to_owned(),
+        team_name: "Acme".to_owned(),
+        bot_user_id: "B1".to_owned(),
+        token: "xoxb-T1".to_owned(),
+        slack_user_id: "U2".to_owned(),
+        rotates: false,
+    };
+
+    let (left, connected) = laravel::task::join!(async { app.delete("/slack").acting_as(&ada).await }, async {
+        while !REVOKING.load(SeqCst) {
+            laravel::task::sleep(10.milliseconds()).await;
+        }
+        let connected = link::connect(&bob, &grant).await;
+        CONNECTED.store(true, SeqCst);
+        connected
+    });
+    left.assert_no_content();
+    connected?;
+
+    assert_eq!(connection(&app, &bob).await["trouble"], true);
 
     Ok(())
 }

@@ -1,5 +1,3 @@
-//! Connecting a Slack workspace and person, and giving access back.
-
 use laravel::prelude::*;
 
 use super::{Trouble, address, call};
@@ -23,7 +21,6 @@ pub struct Grant {
     pub rotates: bool,
 }
 
-/// Slack's address to send the person to.
 pub fn start(session: &Session, app: SlackApp<'_>, user: &User, callback: String) -> String {
     let params = [
         ("client_id", app.client_id),
@@ -68,6 +65,13 @@ pub async fn finish(session: &Session, app: SlackApp<'_>, user: &User, answer: A
         slack_user_id: text("/authed_user/id")?,
         rotates: !body["refresh_token"].is_null() || !body["expires_in"].is_null(),
     })
+}
+
+/// Whether Slack says that the token works no more. No answer says nothing.
+pub async fn is_lost(token: &str) -> bool {
+    let asked = call(client().post(address("/api/auth.test")).token(token)).await;
+
+    matches!(asked, Err(Trouble::TokenLost))
 }
 
 /// Gives a workspace's token back to Slack. Without an answer, only the workspace can still remove the app.
