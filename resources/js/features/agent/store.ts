@@ -8,15 +8,11 @@ import { newKey } from '../calendar/form';
 import type { ItemKind, ItemOf } from '../calendar/kinds';
 import { storeOf } from '../calendar/store';
 import { agentApi, GONE, mayBeStored, notDeleted, UNREADABLE } from './api';
-import type { AgentApi, Failure, Outcome, Sent } from './api';
+import type { AgentApi, Failure, Outcome } from './api';
 import { followTurn } from './live';
 import type { Follow } from './live';
-import { memoryApi } from '../memory/api';
-import type { MemoryApi } from '../memory/api';
-import { suggestionsApi } from '../suggestions/api';
-import type { SuggestionsApi } from '../suggestions/api';
 import { GENERIC } from '@/lib/http';
-import type { Change, Chat, Model, Part, Remembered, SharedProps, Turn } from '@/types';
+import type { Change, Chat, Model, Part, SharedProps, Turn } from '@/types';
 
 /** What the panel shows. Not the shared prop `AgentState` of types.ts, which only says whether the agent is ready. */
 export type AgentView = {
@@ -83,8 +79,6 @@ export type Options = {
     calendar: Calendar;
     key?: () => string;
     follow?: (options: Follow) => () => void;
-    memories?: Pick<MemoryApi, 'deleteMemory'>;
-    week?: Pick<SuggestionsApi, 'draftWeek'>;
 };
 
 function upsert<T extends { id: string }>(rows: readonly T[], row: T): T[] {
@@ -104,14 +98,7 @@ function withChange(turns: readonly Turn[], change: Change): readonly Turn[] {
 
 export type AgentStore = ReturnType<typeof createAgent>;
 
-export function createAgent({
-    api = agentApi,
-    calendar,
-    key = newKey,
-    follow = followTurn,
-    memories = memoryApi,
-    week = suggestionsApi,
-}: Options) {
+export function createAgent({ api = agentApi, calendar, key = newKey, follow = followTurn }: Options) {
     let state = EMPTY;
     let closed = false;
     let views = 0;
@@ -132,8 +119,6 @@ export function createAgent({
     /** Every (change, state) that has reached the calendar. */
     const reached = new Set<string>();
     const answering = new Set<string>();
-    /** Memories deleted from here: an older snapshot of a turn cannot bring one back. */
-    const forgotten = new Set<string>();
     let about: About = null;
 
     function set(next: Partial<AgentView>) {
@@ -189,42 +174,10 @@ export function createAgent({
         if (base.status !== 'running') finished.set(base.id, base);
         return {
             ...base,
-            parts: base.parts.map((part) => {
-                if (part.kind === 'change') return { ...part, change: advance(part.change) };
-                if (part.kind === 'memory' && forgotten.has(part.memory.id)) return gone(part);
-                return part;
-            }),
+            parts: base.parts.map((part) =>
+                part.kind === 'change' ? { ...part, change: advance(part.change) } : part,
+            ),
         };
-    }
-
-    function gone(part: Part & { kind: 'memory' }): Part {
-        return { ...part, memory: { ...part.memory, forgotten: true } };
-    }
-
-    /** A memory was deleted, or all of them (null): the chat stops offering Forget for it. */
-    function memoryGone(id: string | null): void {
-        if (closed) return;
-        if (id !== null) forgotten.add(id);
-        const turns = state.turns.map((turn) => ({
-            ...turn,
-            parts: turn.parts.map((part) => {
-                if (part.kind !== 'memory' || (id !== null && part.memory.id !== id)) return part;
-                forgotten.add(part.memory.id);
-                return gone(part);
-            }),
-        }));
-        set({ turns });
-    }
-
-    async function unremember(memory: Remembered): Promise<void> {
-        if (closed || answering.has(memory.id)) return;
-        answering.add(memory.id);
-        const replied = await memories.deleteMemory(memory.id);
-        answering.delete(memory.id);
-        if (closed) return;
-        if (!replied.ok && replied.code !== GONE) return report(replied.message);
-        gotThrough();
-        memoryGone(memory.id);
     }
 
     /** What a turn says about the answer that runs. */
@@ -374,47 +327,13 @@ export function createAgent({
             if (sent.code === 'busy') await learnRunning();
             return sent;
         }
-        land(sent.value, view);
-        return { ok: true, value: undefined };
-    }
-
-    /** A new turn the server started: shown, unless the person has moved to another chat since (`view`). */
-    function land({ chat, turn: started }: Sent, view: number) {
-        const turn = accept(started);
+        const { chat } = sent.value;
+        const turn = accept(sent.value.turn);
         set({ chats: [chat, ...state.chats.filter(({ id }) => id !== chat.id)], ...running(turn) });
-        if (views === view) {
-            const turns = state.chat?.id === chat.id ? upsert(state.turns, turn) : [turn];
-            set({ chat, turns, picked: null });
-        }
+        if (views === view) set({ chat, turns: upsert(state.turns, turn), picked: null });
         join(turn);
         reach(turn.parts);
-    }
-
-    /** "Plan my week": the panel opens with the turn that drafts it (BH-MEM-16). */
-    async function planWeek(weekStart: string): Promise<void> {
-        if (closed) return;
-        touched = true;
-        set({ isOpen: true, problem: null });
-        void start();
-        if (state.sending) return;
-        const view = views;
-        set({ sending: true });
-        const sent = await week.draftWeek(weekStart);
-        if (closed) return;
-        set({ sending: false });
-        if (sent.ok) return land(sent.value, view);
-        report(sent.message, sent.code === 'busy' ? 'busy' : null);
-        if (sent.code === 'busy') await learnRunning();
-    }
-
-    /** Reads the open chat again: what was learned from it since appears then. */
-    async function refresh(): Promise<void> {
-        const id = state.chat?.id;
-        if (id === undefined || state.sending || isBusy(state)) return;
-        const view = views;
-        const opened = await api.openChat(id);
-        if (closed || !opened.ok || view !== views || state.sending || isBusy(state)) return;
-        set({ turns: opened.value.turns.map(accept) });
+        return { ok: true, value: undefined };
     }
 
     /** The server says an answer runs that this tab never saw: find it, so that Stop reaches it. */
@@ -541,13 +460,6 @@ export function createAgent({
             newChat,
             openChat,
             deleteChat,
-            planWeek,
-            forget: unremember,
-            memoryGone,
-            /** Changes made outside the chat, by accepting suggestions or undoing that. */
-            applied: (changes: readonly Change[]) => {
-                if (!closed) answered(changes);
-            },
             setDraft: (draft: string) => {
                 if (!closed) set({ draft, problem: null });
             },
@@ -559,7 +471,7 @@ export function createAgent({
             open: () => {
                 if (closed) return;
                 set({ isOpen: true });
-                void (starting === 'loaded' ? refresh() : start());
+                void start();
             },
             close: () => {
                 if (!closed) set({ isOpen: false });
@@ -572,7 +484,7 @@ export function createAgent({
             state = EMPTY;
             for (const listener of listeners) listener();
             listeners.clear();
-            [retries, furthest, finished, refusedAt, forgotten].forEach((each) => each.clear());
+            [retries, furthest, finished, refusedAt].forEach((each) => each.clear());
         },
         isEnded: () => closed,
     };

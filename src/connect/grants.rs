@@ -17,7 +17,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::connect::{clients, url};
-use crate::models::{ConnectCode, ConnectToken, Connection, TokenKind, User};
+use crate::models::{ConnectClient, ConnectCode, ConnectToken, Connection, TokenKind, User};
 use crate::runs::driver::own_app;
 
 const CODE_SECONDS: i64 = 60;
@@ -390,26 +390,29 @@ pub async fn end_idle() -> laravel::Result<usize> {
 
 /// Locks the person's row until the transaction ends. Whatever makes, spends or ends a code, token or connection takes
 /// it before any other lock, so two of them never wait for each other and none slips past a password reset.
-///
-/// `NO KEY`, because `lock_for_update` would also stop inserts that name the person: an app recording a change holds
-/// its connection while it inserts, and ending that connection would wait for it the other way round.
 async fn hold(user_id: Uuid) -> laravel::Result<Option<User>> {
-    db::query!("SELECT id FROM users WHERE id = {user_id} FOR NO KEY UPDATE")
-        .select()
-        .await?;
+    User::hold(user_id).await?;
 
     User::find(user_id).await
 }
 
 /// Ends live connections of the person whose row is held, and hands over the work their apps had taken (BR-CON-24).
+/// It counts as use of the apps, so one that connects again soon is still known.
 async fn end_each(tx: &mut Transaction<'_>, connections: Vec<Connection>) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let apps: Vec<String> = connections
+        .iter()
+        .map(|connection| connection.client_id.clone())
+        .collect();
+
     for mut connection in connections {
-        update!(connection {
-            ended_at: Some(laravel::now().timestamp())
-        })
-        .await?;
+        update!(connection { ended_at: Some(now) }).await?;
         own_app::hand_over(tx, connection.id).await?;
     }
+    update!(ConnectClient::query().filter(ConnectClient::client_id.is_in(apps)) {
+        last_used_at: Some(now)
+    })
+    .await?;
 
     Ok(())
 }

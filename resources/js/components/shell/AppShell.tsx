@@ -7,7 +7,6 @@ import { BRAND_NAME } from '@/brand';
 import { AgentDock } from '@/features/agent/AgentPanel';
 import { agentOf } from '@/features/agent/store';
 import { WaitingMark } from '@/features/connect/WaitingMark';
-import { useOnlineBeat } from '@/features/memory/online';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import type { SettingsSection } from '@/features/settings/SettingsDialog';
 import type { SharedProps } from '@/types';
@@ -56,12 +55,10 @@ type SidebarProps = {
     name: string;
     waiting: number;
     onSettings: () => void;
-    /** Null where there is no agent, so no memory either. */
     onAgent: (() => void) | null;
-    onMemory: () => void;
 };
 
-function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: SidebarProps) {
+function Sidebar({ current, name, waiting, onSettings, onAgent }: SidebarProps) {
     return (
         <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar px-1.5 pb-3 pt-2">
             <div className="mb-1.5 flex h-[34px] items-center">
@@ -102,14 +99,6 @@ function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: Side
                         <NavLink row={row} current={current} />
                     </li>
                 ))}
-                {onAgent === null ? null : (
-                    <li>
-                        <button type="button" onClick={onMemory} className={cx(ROW_CLASSES, 'text-secondary')}>
-                            <Icon name="book" size={18} />
-                            Memory
-                        </button>
-                    </li>
-                )}
             </ul>
             <div className="flex-1" />
             <button
@@ -129,7 +118,6 @@ function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: Side
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
     const { user, agent, connections } = usePage<SharedProps>().props;
-    useOnlineBeat(agent?.learns === true ? (user?.id ?? null) : null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);
@@ -168,10 +156,10 @@ export function AppShell({ current, title, icon, children }: Props) {
         if (current !== 'settings') setSettings('appearance');
     }
 
-    function openSection(section: SettingsSection) {
+    function openAiSettings() {
         setMenuOpen(false);
-        if (current !== 'settings') setSettings(section);
-        else router.visit(`/settings/${section}`);
+        if (current !== 'settings') setSettings('ai');
+        else router.visit('/settings/ai');
     }
 
     function openAgent() {
@@ -201,7 +189,6 @@ export function AppShell({ current, title, icon, children }: Props) {
                     waiting={connections?.waiting ?? 0}
                     onSettings={openSettings}
                     onAgent={agent === null ? null : openAgent}
-                    onMemory={() => openSection('memory')}
                 />
             </div>
             {menuOpen ? (
@@ -232,9 +219,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                 <main ref={page} className="min-h-0 flex-1 overflow-y-auto">
                     {children}
                 </main>
-                {agent === null ? null : (
-                    <AgentDock ready={agent.ready} onSettings={() => openSection('ai')} behind={page} />
-                )}
+                {agent === null ? null : <AgentDock ready={agent.ready} onSettings={openAiSettings} behind={page} />}
             </div>
             {settings === null ? null : (
                 <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />

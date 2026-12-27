@@ -1,4 +1,4 @@
-Rev: 6 | Updated: 2026-12-27
+Rev: 7 | Updated: 2026-12-27
 
 # The connector: MCP server and sign-in for apps
 
@@ -100,7 +100,7 @@ Facts about both apps were read on 2026-12-27 from claude.com/docs/connectors, t
 - **An http return address on the person's own computer matches with any port** (RFC 8252; Claude Code needs it) and is never shown as verified, because any program there can listen.
 - **Every page forbids framing**, so no other site can trick a person into pressing Allow.
 - **Anything that changes a password calls `grants::end_all`.** Today that is only the reset.
-- An Origin other than our own, claude.ai or chatgpt.com gets 403; no Origin is fine. Every method needs a token. 120 calls a minute for each connection, 10 registrations a minute for each network. Registrations are also limited to 100 an hour for the whole installation, with at most 4 KB of return addresses; one that never led to a connection is forgotten after a day, others 90 days after their last connection.
+- An Origin other than our own, claude.ai or chatgpt.com gets 403; no Origin is fine. Every method needs a token. 120 calls a minute for each connection, 10 registrations a minute and 20 an hour for each network. Registrations that are valid are also limited to 100 an hour for the whole installation, with at most 4 KB of return addresses; one that never led to a connection is forgotten after 7 days, but never while a sign-in of it is open, others 90 days after their last connection was made or ended.
 - **A code is written under the person's row lock, against the password they signed in with**, so an Allow still on its way cannot outlive a password reset. A reset ends the connections first and fails if that fails.
 - **A delete question is refused with `changed_since` when the item is no longer as it was when asked**, also in the chat, so nobody deletes something under another name.
 - **"Allow it only if you just started this connection yourself" is shown for every app.**
