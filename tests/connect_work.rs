@@ -6,8 +6,8 @@ use app::runs::driver::{claim_due, tick};
 use app::runs::reason::Reason;
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{AssertSqlSafe, DatabaseManager};
-use laravel::model::create;
-use laravel::str::uuid7;
+use laravel::model::{create, update};
+use laravel::str::{Uuid, uuid7};
 use laravel::task;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
@@ -221,6 +221,52 @@ async fn a_stopped_run_ends_at_once_and_takes_no_result(app: Application) -> lar
         .await
         .assert_successful();
     assert_eq!(take(&app, &token).await, json!({ "result": "Nothing is due." }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn cancelling_takes_back_only_work_no_app_has_taken(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+    eight_on_monday(&app);
+    let whole = plan_at_nine(&app, &owner, "Cancelled whole", "never").await;
+    let one_day = plan_at_nine(&app, &owner, "Cancelled today", "daily").await;
+    let taken = plan_at_nine(&app, &owner, "Already taken", "never").await;
+    app.travel(1.hour());
+    claim_due().await?;
+    // Taken by hand, so that the test does not depend on which of the three is given out first.
+    let running = Run::query()
+        .filter(Run::plan_id.eq(taken.parse::<Uuid>()?))
+        .first()
+        .await?
+        .or_abort(404)?;
+    let mut held = running.clone();
+    update!(held {
+        state: RunState::Running,
+        started_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+
+    for path in [
+        format!("/run-plans/{whole}"),
+        format!("/run-plans/{one_day}/days/2027-01-04"),
+        format!("/run-plans/{taken}"),
+    ] {
+        app.delete(&path).acting_as(&owner).await.assert_no_content();
+    }
+
+    assert_eq!(take(&app, &token).await, json!({ "result": "Nothing is due." }));
+    let runs = monday(&app, &owner).await["runs"].clone();
+    let state_of = |plan: &str| {
+        let rows = runs.as_array().expect("a list");
+        rows.iter()
+            .find(|run| run["planId"] == plan)
+            .map(|run| run["state"].clone())
+    };
+    assert_eq!(state_of(&whole), Some(json!("stopped")), "{runs}");
+    assert_eq!(state_of(&one_day), Some(json!("stopped")), "{runs}");
+    assert_eq!(state_of(&taken), Some(json!("running")), "{runs}");
 
     Ok(())
 }

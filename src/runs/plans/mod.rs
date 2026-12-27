@@ -24,6 +24,7 @@ use crate::agent::refusal::conflict;
 use crate::models::{Repeats, Run, RunPlan, RunState, User};
 use crate::planner::{self, parse_id};
 use crate::runs::clock::{self, Schedule, Slot};
+use crate::runs::driver;
 use crate::runs::now;
 use fields::Fields;
 pub use fields::{EditRunPlan, NewRunPlan, RunKey};
@@ -279,9 +280,11 @@ pub async fn edit(user: &User, id: &str, input: &EditRunPlan) -> laravel::Result
     .await
 }
 
+/// Also takes back work of the plan that still waits for the person's own app.
 pub async fn cancel(user: &User, id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         let mut plan = lock(user, id, true).await?;
+        driver::withdraw_offers(&plan, None).await?;
 
         update!(plan {
             deleted_at: Some(now())
@@ -333,12 +336,16 @@ fn actionable_at(plan: &RunPlan, day: Date, zone: &TimeZone) -> laravel::Result<
     Ok(at)
 }
 
-/// 404 when `day` is not a coming day of the plan. A day that is already cancelled answers as done.
+/// 404 when `day` is neither a coming day of the plan nor one whose work still waits for an app, which is taken back. A
+/// day that is already cancelled answers as done.
 pub async fn cancel_day(user: &User, id: &str, day: &str) -> laravel::Result<()> {
     let day = parse_day(day)?;
 
     db::transaction(async |_| {
         let mut plan = lock(user, id, true).await?;
+        if driver::withdraw_offers(&plan, Some(day)).await? {
+            return Ok(());
+        }
         let at = actionable_at(&plan, day, &planner::zone(user))?;
 
         match run_of_slot(&plan, day).await? {
