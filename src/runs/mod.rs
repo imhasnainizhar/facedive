@@ -13,7 +13,7 @@ use laravel::time::Timestamp;
 
 use crate::config::facedive::Facedive;
 use crate::http::payloads::{PowerStatePayload, RoutineNamePayload, RunsStatePayload};
-use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, User};
+use crate::models::{AiKey, ClaudeRoutine, Connection, PowerKind, Provider, User};
 
 /// What a run through an API key may spend unless the person sets another limit (BR-RUN-30).
 pub const DEFAULT_SPEND_LIMIT_CENTS: i32 = 200;
@@ -46,6 +46,10 @@ pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
         PowerStatePayload {
             id: PowerKind::ClaudeApp,
             ready: !routines.is_empty(),
+        },
+        PowerStatePayload {
+            id: PowerKind::OwnApp,
+            ready: !Connection::live_of(user).await?.is_empty(),
         },
     ];
 

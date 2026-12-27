@@ -3,11 +3,11 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 import { runsApi } from './api';
-import type { RunsApi } from './api';
+import type { Listed, RunsApi } from './api';
 import { forgetForms } from './runForm';
 import { endSession } from './session';
 import { isLive, runKey } from './state';
-import type { Run } from '@/types';
+import type { Reported, Run } from '@/types';
 
 /** While a run is live or a planned one is due: a running run changes on screen within 10 seconds (BH-RUN-19). */
 export const LIVE_POLL_MS = 5_000;
@@ -17,9 +17,16 @@ export const QUIET_POLL_MS = 60_000;
 export type Days = { from: string; to: string };
 export type NewRun = { date: string; minute: number };
 
-type State = { runs: readonly Run[]; open: Run | null; fresh: NewRun | null };
+type State = {
+    runs: readonly Run[];
+    reported: readonly Reported[];
+    open: Run | null;
+    fresh: NewRun | null;
+    /** Goes up when a run's stored detail changed without its state doing so. */
+    revision: number;
+};
 
-const EMPTY: State = { runs: [], open: null, fresh: null };
+const EMPTY: State = { runs: [], reported: [], open: null, fresh: null, revision: 0 };
 
 const sameRun = (a: Run, b: Run) => runKey(a) === runKey(b);
 
@@ -73,7 +80,8 @@ export function createRunsStore({
         timer = setTimeout(() => void load(), wait());
     }
 
-    function receive(runs: readonly Run[]) {
+    function receive({ value: runs, reported = [] }: Extract<Listed, { ok: true }>) {
+        if (JSON.stringify(state.reported) !== JSON.stringify(reported)) set({ reported });
         const found =
             state.open === null ? undefined : runs.find((run) => state.open !== null && sameRun(run, state.open));
         const open = found ?? state.open;
@@ -102,7 +110,7 @@ export function createRunsStore({
         // An older reply never overwrites a newer one, and a reply for days no longer shown is not for this page.
         if (result.ok && days === wanted && mine > applied) {
             applied = mine;
-            receive(result.value);
+            receive(result);
         }
         // A failed poll keeps what is shown and tries again; only the newest request sets the next poll.
         if (mine === asked) plan();
@@ -151,6 +159,7 @@ export function createRunsStore({
             if (visible()) void load();
             else stopTimer();
         },
+        detailsChanged: () => set({ revision: state.revision + 1 }),
         open: (run: Run) => set({ open: run, fresh: null }),
         newAt: (date: string, minute: number) => set({ fresh: { date, minute }, open: null }),
         close: () => set({ open: null, fresh: null }),
@@ -168,6 +177,7 @@ if (typeof document !== 'undefined') {
 }
 
 const none: readonly Run[] = EMPTY.runs;
+const nothingReported: readonly Reported[] = EMPTY.reported;
 
 export function useRuns(): readonly Run[] {
     return useSyncExternalStore(
@@ -190,7 +200,19 @@ export function useRunDays(owner: string, days: Days | null): readonly Run[] {
     return store.ownerOf() === owner ? runs : none;
 }
 
+/** What the person's apps reported for the days `useRunDays` shows. */
+export function useReported(owner: string): readonly Reported[] {
+    const reported = useSyncExternalStore(
+        store.subscribe,
+        () => store.read().reported,
+        () => nothingReported,
+    );
+    return store.ownerOf() === owner ? reported : nothingReported;
+}
+
 export const refreshRuns = (): Promise<void> => store.refresh();
+/** An open run reads its detail again: a disconnected app leaves a handed-over run in the same state. */
+export const reloadRunDetail = (): void => store.detailsChanged();
 /** Open a run in the side panel; a coming slot (`id` null) opens its plan. */
 export const openRun = (run: Run): void => store.open(run);
 /** Close whatever the run panel shows: the open run or the form for a new one. */
@@ -209,6 +231,14 @@ export function useOpenRun(): Run | null {
         store.subscribe,
         () => store.read().open,
         () => null,
+    );
+}
+
+export function useRunRevision(): number {
+    return useSyncExternalStore(
+        store.subscribe,
+        () => store.read().revision,
+        () => 0,
     );
 }
 
