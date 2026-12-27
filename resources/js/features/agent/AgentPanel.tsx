@@ -384,7 +384,6 @@ type DockProps = {
     ready: boolean;
     onSettings: () => void;
     onPlan: () => void;
-    /** The page the panel covers on a phone. */
     behind: RefObject<HTMLElement | null>;
 };
 

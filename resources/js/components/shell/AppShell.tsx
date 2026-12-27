@@ -16,12 +16,10 @@ import type { SharedProps } from '@/types';
 export type ShellSection = 'calendar' | 'tasks' | 'memory' | 'settings';
 
 type Props = {
-    /** Which sidebar row is selected. */
     current: ShellSection;
-    /** The page name in the top bar and the browser tab. */
     title: string;
     icon: IconName;
-    /** The page itself. The shell adds no padding; the page sets its own. */
+    /** The shell adds no padding; the page sets its own. */
     children: ReactNode;
 };
 
@@ -127,7 +125,6 @@ function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: Side
     );
 }
 
-/** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
     const { user, agent, connections } = usePage<SharedProps>().props;
     const needsPro = useNeedsPro();
