@@ -5,12 +5,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx, useToast } from '@/components/ui';
 import { AnswerText } from '../agent/AnswerText';
+import { billingWall, useAsksForKeys, useNeedsPro } from '../billing/access';
+import { NeedsPro, PlanNotice, goToPlan } from '../billing/NeedsPro';
 import { clock, shortDate } from '../calendar/dates';
 import { wallAt } from '../calendar/zone';
 import { runsApi } from './api';
 import type { Failure, Outcome } from './api';
 import { SetUpLink, useRunsOnReturn } from './notReady';
-import { REPEAT_LABEL, actionKey, dollars } from './runForm';
+import { PROVIDER_OF, REPEAT_LABEL, actionKey, dollars } from './runForm';
 import { sameSession, sessionNow } from './session';
 import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, isReady, runWord } from './state';
 import { closeRun, openRun, refreshRuns, useRunRevision } from './store';
@@ -103,11 +105,14 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const toast = useToast();
     const { loaded, failure, reload } = useLoaded(run);
     const [busy, setBusy] = useState<string | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
+    const [problem, setProblem] = useState<Failure | null>(null);
     const working = useRef(false);
     const startKey = useRef(actionKey());
     const againKey = useRef(actionKey());
     const view = useRef<HTMLDivElement>(null);
+    /** Which cancel is waiting for a yes: without Pro a cancelled run cannot be brought back. */
+    const [asking, setAsking] = useState<'day' | 'all' | null>(null);
+    const question = useRef<HTMLDivElement>(null);
     const pressed = useRef<Element | null>(null);
 
     const detail = loaded?.detail ?? null;
@@ -117,6 +122,11 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const { runs } = usePage<SharedProps>().props;
     // Nobody could take another run for the person's own app (BR-CON-24).
     const noApp = own && !isReady(runs, 'own_app');
+    const needsPro = useNeedsPro();
+    const reasonWall = billingWall(run.reason?.code, 'run');
+    const problemWall = billingWall(problem?.code);
+    // A refused press says it beside its button; the run's own reason does not say the same above it.
+    const saidTwice = problemWall !== null && problemWall.sentence === reasonWall?.sentence;
     const startable = run.state === 'planned';
     const rerunnable =
         run.state === 'done' ||
@@ -124,7 +134,9 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         run.state === 'stopped' ||
         (own && run.state === 'handed_over');
     useRunsOnReturn();
-    const link = webAddress(detail?.url ?? null);
+    // On the platform the provider's account is Facedive's, so the person has no page there to go to.
+    const onOurKeys = !useAsksForKeys() && PROVIDER_OF[run.power] !== null;
+    const link = onOurKeys ? null : webAddress(detail?.url ?? null);
     const repeats = plan !== null && plan.repeats !== 'never';
     const model = detail?.model ?? plan?.model ?? null;
     const limit = detail?.spendLimitCents ?? plan?.spendLimitCents ?? null;
@@ -138,6 +150,10 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         if (document.activeElement === document.body) view.current?.focus();
     });
 
+    useEffect(() => {
+        if (asking !== null) question.current?.focus();
+    }, [asking]);
+
     async function act<T>(name: string, work: () => Promise<Outcome<T>>, then?: (value: T) => void) {
         if (working.current) return;
         working.current = true;
@@ -150,7 +166,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         // Someone else is signed in now: this reply changes nothing and shows nothing.
         if (!sameSession(session)) return;
         setBusy(null);
-        if (!result.ok) return setProblem(result.message);
+        if (!result.ok) return setProblem(result);
         then?.(result.value);
         void refreshRuns();
     }
@@ -206,16 +222,19 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         setTimeout(() => document.getElementById('calendar-view')?.focus(), 0);
     }
 
+    function cancelled(message: string, restore: () => Promise<Outcome<unknown>>) {
+        closeCancelled();
+        if (needsPro) toast.show({ message });
+        else undoable(message, restore);
+    }
+
     const cancelDay = () => {
         if (run.slotOn === null) return;
         const day = run.slotOn;
         void act(
             'day',
             () => runsApi.cancelDay(run.planId, day),
-            () => {
-                closeCancelled();
-                undoable(`Run cancelled for ${shortDate(day)}`, () => runsApi.restoreDay(run.planId, day));
-            },
+            () => cancelled(`Run cancelled for ${shortDate(day)}`, () => runsApi.restoreDay(run.planId, day)),
         );
     };
 
@@ -223,12 +242,10 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         void act(
             'all',
             () => runsApi.cancelPlan(run.planId),
-            () => {
-                closeCancelled();
-                undoable(repeats ? 'All coming runs cancelled' : 'Run cancelled', () =>
+            () =>
+                cancelled(repeats ? 'All coming runs cancelled' : 'Run cancelled', () =>
                     runsApi.restorePlan(run.planId),
-                );
-            },
+                ),
         );
 
     return (
@@ -292,13 +309,24 @@ export function RunView({ run, timeZone, onEdit }: Props) {
             ) : null}
             {run.state === 'waiting' && !run.stopping && detail !== null ? (
                 <p className="px-2 text-ui text-secondary">
-                    The agent is waiting for an answer that Facedive cannot give.{' '}
-                    {link !== null
-                        ? `Open the run in ${POWER_MARK[run.power].word} with the link below and answer it there.`
-                        : 'Stop this run, put the answer in the instructions, then run it again.'}
+                    {onOurKeys ? (
+                        <>
+                            This run is waiting for an answer, which Facedive can&rsquo;t pass on yet. Stop it and start
+                            again with a fuller instruction.
+                        </>
+                    ) : (
+                        <>
+                            The agent is waiting for an answer that Facedive cannot give.{' '}
+                            {link !== null
+                                ? `Open the run in ${POWER_MARK[run.power].word} with the link below and answer it there.`
+                                : 'Stop this run, put the answer in the instructions, then run it again.'}
+                        </>
+                    )}
                 </p>
             ) : null}
-            {run.reason !== null ? (
+            {saidTwice ? null : reasonWall !== null ? (
+                <PlanNotice wall={reasonWall} onPlan={goToPlan} className="rounded-row bg-selected px-3 py-2" />
+            ) : run.reason !== null ? (
                 <p role="alert" className="rounded-row bg-selected px-3 py-2 text-ui text-danger">
                     {run.reason.message}
                 </p>
@@ -373,17 +401,23 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 </p>
             ) : null}
 
-            {repeats ? (
+            {repeats && !needsPro ? (
                 <p className="px-2 text-ui text-secondary">An edit holds for every coming run of this one.</p>
             ) : null}
 
-            {problem !== null ? (
+            {problemWall !== null ? (
+                <PlanNotice wall={problemWall} onPlan={goToPlan} className="px-2" />
+            ) : problem !== null ? (
                 <p role="alert" className="px-2 text-ui text-danger">
-                    {problem}
+                    {problem.message}
                 </p>
             ) : null}
 
-            {noApp && (startable || rerunnable) ? (
+            {needsPro && (startable || rerunnable) && reasonWall === null ? (
+                <NeedsPro feature="runs" onSeePlan={goToPlan} className="px-2" />
+            ) : null}
+
+            {noApp && !needsPro && (startable || rerunnable) ? (
                 <p className="px-2 text-ui text-secondary">
                     Connect an app first. <SetUpLink href="/settings/apps" label="Settings > Connected apps" />
                 </p>
@@ -395,7 +429,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                         {run.stopping ? 'Stopping' : 'Stop'}
                     </Button>
                 ) : null}
-                {startable ? (
+                {startable && !needsPro ? (
                     <>
                         {noApp ? null : (
                             <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
@@ -407,7 +441,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                         </Button>
                     </>
                 ) : null}
-                {rerunnable && !noApp ? (
+                {rerunnable && !noApp && !needsPro ? (
                     <Button
                         variant={run.state === 'failed' ? 'primary' : 'quiet'}
                         loading={busy === 'again'}
@@ -418,14 +452,55 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 ) : null}
             </div>
 
-            {run.state === 'planned' ? (
+            {run.state === 'planned' && asking !== null ? (
+                <div
+                    ref={question}
+                    tabIndex={-1}
+                    role="group"
+                    aria-label="Cancel for good?"
+                    className="flex flex-col items-start gap-2 px-2 focus-visible:outline-2 focus-visible:outline-accent-text"
+                >
+                    <p className="text-ui text-text">
+                        {asking === 'day'
+                            ? 'Cancel this day?'
+                            : repeats
+                              ? 'Cancel all coming runs?'
+                              : 'Cancel this run?'}{' '}
+                        This cannot be taken back.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        <Button loading={busy === asking} onClick={asking === 'day' ? cancelDay : cancelAll}>
+                            {asking === 'day' ? 'Cancel this day' : repeats ? 'Cancel all coming' : 'Cancel run'}
+                        </Button>
+                        <Button
+                            variant="text"
+                            disabled={busy === asking}
+                            onClick={() => {
+                                setAsking(null);
+                                view.current?.focus();
+                            }}
+                        >
+                            Keep it
+                        </Button>
+                    </div>
+                </div>
+            ) : run.state === 'planned' ? (
                 <div className="flex flex-wrap gap-2">
                     {repeats && run.slotOn !== null ? (
-                        <Button variant="text" loading={busy === 'day'} onClick={cancelDay}>
+                        <Button
+                            variant="text"
+                            loading={busy === 'day'}
+                            onClick={needsPro ? () => setAsking('day') : cancelDay}
+                        >
                             Cancel this day
                         </Button>
                     ) : null}
-                    <Button variant="text" loading={busy === 'all'} disabled={plan === null} onClick={cancelAll}>
+                    <Button
+                        variant="text"
+                        loading={busy === 'all'}
+                        disabled={plan === null}
+                        onClick={needsPro ? () => setAsking('all') : cancelAll}
+                    >
                         {repeats ? 'Cancel all coming' : 'Cancel run'}
                     </Button>
                 </div>

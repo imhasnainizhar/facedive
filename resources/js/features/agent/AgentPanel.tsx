@@ -5,6 +5,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
+import { MoneyLine, useMoneyRefresh } from '@/features/billing/MoneyLine';
+import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
+import { billingWall, useAsksForKeys, useNeedsPro } from '@/features/billing/access';
 import { ITEM_PANEL_FLAG, isComposing } from '../calendar/ItemPanel';
 import { AgentButton } from './AgentButton';
 import { announcementOf } from './announcement';
@@ -15,7 +18,7 @@ import { SayProvider, useStatus } from './status';
 import type { Say } from './status';
 import { TurnView } from './TurnView';
 import type { Agent } from './store';
-import { useAgent } from './store';
+import { isBusy, useAgent } from './store';
 import type { Turn } from '@/types';
 
 const EXAMPLES = [
@@ -86,6 +89,9 @@ function Empty({ agent, inputRef }: EntryProps) {
 type NotReadyProps = { onSettings: () => void; linkRef: RefObject<HTMLAnchorElement | null> };
 
 function NotReady({ onSettings, linkRef }: NotReadyProps) {
+    // There is nothing for the person to add on the platform.
+    const keys = useAsksForKeys();
+    if (!keys) return <p className="text-ui">The agent is not available right now.</p>;
     return (
         <div className="flex flex-col items-start gap-1">
             <p className="text-ui">The agent needs a model to talk to: add a key or a local model.</p>
@@ -110,10 +116,13 @@ type BodyProps = EntryProps & {
     onView: (view: 'chat' | 'chats') => void;
     onSettings: () => void;
     linkRef: RefObject<HTMLAnchorElement | null>;
+    onPlan: () => void;
+    /** A person whose plan has no agent sends nothing: old chats are read, deleted, and their changes settled. */
+    readOnly: boolean;
 };
 
-function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef }: BodyProps) {
-    if (!ready) return <NotReady onSettings={onSettings} linkRef={linkRef} />;
+function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef, onPlan, readOnly }: BodyProps) {
+    if (!ready && !readOnly) return <NotReady onSettings={onSettings} linkRef={linkRef} />;
     if (view === 'chats') {
         return (
             <ChatList
@@ -124,24 +133,39 @@ function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef }: Bod
                     onView('chat');
                 }}
                 onDelete={agent.deleteChat}
-                onNew={() => {
-                    agent.newChat();
-                    onView('chat');
-                }}
+                onNew={
+                    readOnly
+                        ? undefined
+                        : () => {
+                              agent.newChat();
+                              onView('chat');
+                          }
+                }
             />
         );
     }
-    if (agent.turns.length === 0) return <Empty agent={agent} inputRef={inputRef} />;
+    if (agent.turns.length === 0) return readOnly ? null : <Empty agent={agent} inputRef={inputRef} />;
     const latest = agent.turns.at(-1);
     return agent.turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} latest={turn.id === latest?.id} agent={agent} />
+        <TurnView
+            key={turn.id}
+            turn={turn}
+            latest={turn.id === latest?.id}
+            agent={agent}
+            onPlan={onPlan}
+            readOnly={readOnly}
+        />
     ));
 }
 
-type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void };
+type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void; onPlan: () => void };
 
-function Panel({ agent, ready, onSettings }: PanelProps) {
-    const [view, setView] = useState<'chat' | 'chats'>('chat');
+function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
+    const needsPro = useNeedsPro();
+    const seePro = useRef<HTMLButtonElement>(null);
+    const [view, setView] = useState<'chat' | 'chats'>(needsPro ? 'chats' : 'chat');
+    const oldChats = needsPro && agent.chats.length > 0;
+    const chatsButton = useRef<HTMLButtonElement>(null);
     const input = useRef<HTMLTextAreaElement>(null);
     const link = useRef<HTMLAnchorElement>(null);
     const body = useRef<HTMLDivElement>(null);
@@ -150,6 +174,10 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
     const [said, say] = useStatus();
     const inset = useKeyboardInset(true);
     const close = agent.close;
+    const wall = billingWall(agent.problemCode);
+    // The chat already says the money is gone, with its own button.
+    const saidNoMoney =
+        agent.problemCode === 'no_money' || (view === 'chat' && agent.turns.at(-1)?.notice?.code === 'no_money');
     useAnnouncement(agent.turns, say);
 
     // An answer that starts from outside the panel ("Plan my week") is shown, also from the list of chats.
@@ -161,13 +189,23 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
 
     // The cursor goes where the person types when they open the panel, not when the next page draws it again.
     useEffect(() => {
-        if (isOpening()) (ready ? input.current : link.current)?.focus();
-    }, [ready]);
+        if (isOpening()) (needsPro ? seePro.current : ready ? input.current : link.current)?.focus();
+    }, [ready, needsPro]);
 
     useEffect(() => {
-        if (view === 'chat' && wasList.current) input.current?.focus();
+        if (view === 'chat' && wasList.current) (needsPro ? chatsButton.current : input.current)?.focus();
         wasList.current = view === 'chats';
-    }, [view]);
+    }, [view, needsPro]);
+
+    // The last old chat took the list with it, and the focus that was in it.
+    const hadOldChats = useRef(oldChats);
+    useEffect(() => {
+        const gone = hadOldChats.current && !oldChats;
+        hadOldChats.current = oldChats;
+        if (!gone || !needsPro) return;
+        if ((document.activeElement ?? document.body) === document.body) seePro.current?.focus();
+        say('Chat deleted');
+    }, [oldChats, needsPro, say]);
 
     // Escape closes the panel wherever the focus is, unless something on top of it takes the key first.
     useEffect(() => {
@@ -232,28 +270,29 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
                     <Icon name="sparkles" size={16} className="flex-none" />
                     <h2 className="flex-1 text-ui font-semibold">Agent</h2>
                     {ready ? (
-                        <>
-                            <button
-                                type="button"
-                                aria-label="New chat"
-                                className={ICON_BUTTON}
-                                onClick={() => {
-                                    agent.newChat();
-                                    setView('chat');
-                                }}
-                            >
-                                <Icon name="compose" size={16} />
-                            </button>
-                            <button
-                                type="button"
-                                aria-label="Chats"
-                                aria-pressed={view === 'chats'}
-                                className={ICON_BUTTON}
-                                onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
-                            >
-                                <Icon name="history" size={16} />
-                            </button>
-                        </>
+                        <button
+                            type="button"
+                            aria-label="New chat"
+                            className={ICON_BUTTON}
+                            onClick={() => {
+                                agent.newChat();
+                                setView('chat');
+                            }}
+                        >
+                            <Icon name="compose" size={16} />
+                        </button>
+                    ) : null}
+                    {ready || oldChats ? (
+                        <button
+                            ref={chatsButton}
+                            type="button"
+                            aria-label="Chats"
+                            aria-pressed={view === 'chats'}
+                            className={ICON_BUTTON}
+                            onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
+                        >
+                            <Icon name="history" size={16} />
+                        </button>
                     ) : null}
                     <button type="button" aria-label="Close agent" className={ICON_BUTTON} onClick={close}>
                         <Icon name="x" size={16} />
@@ -262,19 +301,33 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
                 <div
                     ref={body}
                     onScroll={onScroll}
-                    className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-3 pt-1"
+                    className={cx(
+                        'flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-3 pt-1',
+                        needsPro && !oldChats && 'hidden',
+                    )}
                 >
-                    <Body
-                        agent={agent}
-                        ready={ready}
-                        view={view}
-                        onView={setView}
-                        onSettings={onSettings}
-                        linkRef={link}
-                        inputRef={input}
-                    />
+                    {needsPro && !oldChats ? null : (
+                        <Body
+                            agent={agent}
+                            ready={ready}
+                            view={view}
+                            onView={setView}
+                            onSettings={onSettings}
+                            linkRef={link}
+                            inputRef={input}
+                            onPlan={onPlan}
+                            readOnly={needsPro}
+                        />
+                    )}
                 </div>
-                {agent.problem === null ? null : (
+                {ready && !saidNoMoney ? <MoneyLine onBuy={onPlan} /> : null}
+                {agent.problem === null ? null : wall !== null ? (
+                    <PlanNotice
+                        wall={wall}
+                        onPlan={onPlan}
+                        className="mx-2.5 mb-2 flex-none rounded-row bg-hover px-2.5 py-2"
+                    />
+                ) : (
                     <p
                         role="alert"
                         className="mx-2.5 mb-2 flex-none break-words rounded-row bg-hover px-2.5 py-2 text-ui"
@@ -282,6 +335,14 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
                         {agent.problem}
                     </p>
                 )}
+                {needsPro ? (
+                    <NeedsPro
+                        feature="agent"
+                        onSeePlan={onPlan}
+                        buttonRef={seePro}
+                        className="flex-none px-3.5 pb-3 pt-1"
+                    />
+                ) : null}
                 {ready ? <Composer agent={agent} inputRef={input} /> : null}
                 <div role="status" aria-live="polite" className="sr-only">
                     {said}
@@ -322,13 +383,16 @@ function useInertBehind(active: boolean, behind: RefObject<HTMLElement | null>):
 type DockProps = {
     ready: boolean;
     onSettings: () => void;
+    onPlan: () => void;
     /** The page the panel covers on a phone. */
     behind: RefObject<HTMLElement | null>;
 };
 
-/** The agent's button and panel for one signed-in page; render it only when the shared prop is not null. */
-export function AgentDock({ ready, onSettings, behind }: DockProps) {
+/** The agent's button and panel for one signed-in page; render it when the shared prop is not null or Pro is needed. */
+export function AgentDock({ ready, onSettings, onPlan, behind }: DockProps) {
     const agent = useAgent();
+    const needsPro = useNeedsPro();
+    useMoneyRefresh(agent.sending || isBusy(agent));
     const button = useRef<HTMLButtonElement>(null);
     const wasOpen = useRef(false);
     useInertBehind(agent.isOpen, behind);
@@ -344,8 +408,14 @@ export function AgentDock({ ready, onSettings, behind }: DockProps) {
 
     return (
         <>
-            <AgentButton ref={button} open={agent.isOpen} onToggle={agent.isOpen ? agent.close : agent.open} />
-            {agent.isOpen ? <Panel agent={agent} ready={ready} onSettings={onSettings} /> : null}
+            <AgentButton
+                ref={button}
+                open={agent.isOpen}
+                onToggle={agent.isOpen ? agent.close : needsPro ? agent.show : agent.open}
+            />
+            {agent.isOpen ? (
+                <Panel agent={agent} ready={ready && !needsPro} onSettings={onSettings} onPlan={onPlan} />
+            ) : null}
         </>
     );
 }

@@ -16,7 +16,6 @@ use laravel::task;
 use laravel::time::Timestamp;
 use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
-use crate::config::facedive::Facedive;
 use crate::models::{PowerKind, Run, RunState, User};
 use crate::runs::now;
 use crate::runs::power::{self, Way};
@@ -50,10 +49,6 @@ type Places = (SemaphorePermit<'static>, SemaphorePermit<'static>);
 /// One tick: claims the plans whose `next_at` has passed, then moves every live run whose `check_at` has passed. The
 /// steps run in the background, so a slow provider does not hold up the next claim.
 pub async fn tick() -> laravel::Result<()> {
-    if !laravel::config().section::<Facedive>().agent_on() {
-        return Ok(());
-    }
-
     // A failed claim must not keep the runs that are going from being followed.
     if let Err(error) = claim_due().await {
         laravel::report(error);
