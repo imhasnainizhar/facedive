@@ -2,7 +2,6 @@
 
 use app::models::{Event, EventSource, Plan, SlackLink, SlackWorkspace, Task, TaskCreation, TaskStatus, User};
 use app::runs::powers::http::encode;
-use app::slack::link;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::client::{self, HttpFake};
 use laravel::model::{create, update};
@@ -266,7 +265,25 @@ async fn only_a_day_and_a_time_at_the_end_are_understood(app: Application) -> la
         ("fix the 25:00 bug 25:00", "fix the 25:00 bug 25:00", None, None),
         ("read chapter 12:5", "read chapter 12:5", None, None),
         ("print in 16:9", "print in 16:9", None, None),
-        ("tidy the sun", "tidy the sun", None, None),
+        ("call Bo fri", "call Bo", on(8), None),
+        ("call Bo Tues", "call Bo", on(5), None),
+        ("call Bo thurs 9:05", "call Bo", on(7), Some(545)),
+        ("buy milk tomorrow at 15:00", "buy milk", on(2), Some(900)),
+        ("meet Ana at school", "meet Ana at school", None, None),
+        ("meet Ana at school at 3pm", "meet Ana at school", on(1), Some(900)),
+        ("call Bo mon 3:30PM", "call Bo", on(4), Some(930)),
+        ("call Bo sat at 3 pm", "call Bo", on(2), Some(900)),
+        ("lunch 12pm", "lunch", on(1), Some(720)),
+        ("take off tomorrow 12:10 am", "take off", on(2), Some(10)),
+        ("fix 13pm", "fix 13pm", None, None),
+        ("fix 0 am", "fix 0 am", None, None),
+        ("fix 15:00 pm", "fix 15:00 pm", None, None),
+        ("say who I am", "say who I am", None, None),
+        // A time alone that has passed is tomorrow's, but not one with its day said.
+        ("sleep 0:29", "sleep", on(2), Some(29)),
+        ("sleep at 12am", "sleep", on(2), Some(0)),
+        ("sleep 0:30", "sleep", on(1), Some(30)),
+        ("sleep today 0:29", "sleep", on(1), Some(29)),
         ("salt &amp; &lt;b&gt;", "salt & <b>", None, None),
     ] {
         let answer = type_in(&app, typed).await;
@@ -289,7 +306,14 @@ async fn only_a_day_and_a_time_at_the_end_are_understood(app: Application) -> la
         "Added: &lt;!channel&gt;",
         "a title must not call a channel"
     );
-    for nothing in ["", "tomorrow", "friday 15:00", "late today 23:58", &"x".repeat(201)] {
+    for nothing in [
+        "",
+        "tomorrow",
+        "friday 15:00",
+        "tomorrow at 3 pm",
+        "late today 23:58",
+        &"x".repeat(201),
+    ] {
         let answer = type_in(&app, nothing).await;
         assert!(!answer.starts_with("Added"), "{nothing}: {answer}");
     }
@@ -596,9 +620,9 @@ async fn a_clock_change_neither_skips_nor_doubles_the_plan(app: Application) -> 
 }
 
 #[laravel::test(app = slack_app)]
-async fn a_new_time_zone_moves_the_plan_without_a_second_one_that_day(app: Application) -> laravel::Result<()> {
+async fn a_new_time_zone_neither_skips_nor_doubles_the_plan(app: Application) -> laravel::Result<()> {
     app.travel_to(at("2027-01-04T00:00:00Z"));
-    let mut user = linked("Asia/Karachi").await?;
+    let user = linked("Asia/Karachi").await?;
     let slack = client::fake()
         .with("slack.com/api/chat.postMessage", json!({ "ok": true }))
         .prevent_stray_requests();
@@ -606,14 +630,18 @@ async fn a_new_time_zone_moves_the_plan_without_a_second_one_that_day(app: Appli
     app.travel_to(at("2027-01-04T03:00:00Z"));
     app.tick("slack-plan").await?;
 
-    update!(user {
-        timezone: "America/New_York"
-    })
-    .await?;
-    link::rezone(&user, "Asia/Karachi").await?;
-    for _ in 0..40 {
-        app.travel(1.hours());
-        app.tick("slack-plan").await?;
+    // West with today's plan already read, and later back east, where the next morning comes sooner.
+    for (zone, hours) in [("America/New_York", 40), ("Asia/Karachi", 24)] {
+        let user = User::find_or_fail(user.id).await?;
+        app.patch("/settings/account")
+            .acting_as(&user)
+            .json(json!({ "timezone": zone }))
+            .await
+            .assert_ok();
+        for _ in 0..hours {
+            app.travel(1.hours());
+            app.tick("slack-plan").await?;
+        }
     }
 
     let texts: Vec<String> = plans(&slack).into_iter().map(|plan| plan.1).collect();
@@ -621,7 +649,8 @@ async fn a_new_time_zone_moves_the_plan_without_a_second_one_that_day(app: Appli
         texts,
         [
             "Nothing is planned for Monday 4 January.",
-            "Nothing is planned for Tuesday 5 January."
+            "Nothing is planned for Tuesday 5 January.",
+            "Nothing is planned for Wednesday 6 January."
         ]
     );
 

@@ -8,6 +8,7 @@ use laravel::validation::{InvalidInput, Sometimes, Validate};
 
 use crate::google::link;
 use crate::models::{Event, EventSource, PendingPush, User};
+use crate::planner::synced::{self, send_to_google};
 use crate::planner::{self, Edited, OUTSIDE_CALENDAR};
 
 #[laravel::input]
@@ -70,7 +71,7 @@ pub async fn create(user: &User, input: &NewEvent) -> laravel::Result<Creation> 
 
     match event {
         Ok(event) => {
-            wake_for(&event).await?;
+            synced::wake(&event).await?;
             Ok(Creation::Created(event))
         }
         // The key was used after the look above: the same request arrived twice at once, or was sent again.
@@ -126,7 +127,7 @@ pub async fn delete(user: &User, id: &str) -> laravel::Result<Event> {
             push_tries: 0,
         })
         .await?;
-        wake_for(&event).await?;
+        synced::wake(&event).await?;
 
         Ok(event)
     })
@@ -156,38 +157,6 @@ pub async fn restore(user: &User, id: &str) -> laravel::Result<Event> {
         Ok(event)
     })
     .await
-}
-
-/// Leaves the change for the next sync, in the caller's transaction, so nothing is lost while Google is away. An event
-/// that Google never had is sent only while connected, and from today on (BR-GOO-02).
-async fn send_to_google(user: &User, event: &mut Event) -> laravel::Result<()> {
-    let today = planner::local_now(user).start_of_day()?.timestamp();
-    if event.google_id.is_none() && !(event.ends_at > today && link::is_connected(user.id).await?) {
-        return Ok(());
-    }
-
-    // Google surely has a live copy only while we hold its etag and no creation or deletion waits.
-    let is_there = event.google_etag.is_some() && matches!(event.push, None | Some(PendingPush::Change));
-    update!(event {
-        push: Some(if is_there {
-            PendingPush::Change
-        } else {
-            PendingPush::Create
-        }),
-        push_tries: 0,
-    })
-    .await?;
-
-    wake_for(event).await
-}
-
-async fn wake_for(event: &Event) -> laravel::Result<()> {
-    let user_id = event.user_id;
-    if event.push.is_some() {
-        db::after_commit(async move || link::wake(user_id).await).await?;
-    }
-
-    Ok(())
 }
 
 /// Checks the whole result, not only the fields that were sent.

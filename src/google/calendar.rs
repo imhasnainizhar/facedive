@@ -9,8 +9,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{CLIENT, Reply, Trouble, address, call};
+use super::{Reply, Trouble, address, call};
 use crate::models::Event;
+use crate::outbound::client;
 
 const HOST: &str = "https://www.googleapis.com";
 const EVENTS: &str = "/calendar/v3/calendars/primary/events";
@@ -221,7 +222,7 @@ impl Calendar {
     }
 
     fn event(id: &str) -> String {
-        address(HOST, &format!("{EVENTS}/{}", crate::runs::powers::http::encode(id)))
+        address(HOST, &format!("{EVENTS}/{}", crate::outbound::encode(id)))
     }
 
     /// Everything between two moments.
@@ -241,7 +242,7 @@ impl Calendar {
         let mut page_token = None::<String>;
 
         for _ in 0..MAX_PAGES {
-            let request = CLIENT
+            let request = client()
                 .get(address(HOST, EVENTS))
                 .query(json!({ "singleEvents": true, "maxResults": 2500, "fields": FIELDS }))
                 .query(asked)
@@ -275,7 +276,7 @@ impl Calendar {
 
     /// `None` when Google does not know the id. A deleted event may still come, marked as cancelled.
     pub async fn get(&self, id: &str) -> Result<Option<GoogleEvent>, Trouble> {
-        let reply = call(self.headed(CLIENT.get(Self::event(id)))).await?;
+        let reply = call(self.headed(client().get(Self::event(id)))).await?;
 
         match reply.status {
             200 => readable(reply.body).map(Some).ok_or(Trouble::Later),
@@ -288,12 +289,12 @@ impl Calendar {
     pub async fn insert(&self, id: &str, mut fields: Map<String, Value>) -> Result<Written, Trouble> {
         fields.insert("id".into(), json!(id));
 
-        self.write(CLIENT.post(address(HOST, EVENTS)).json(fields)).await
+        self.write(client().post(address(HOST, EVENTS)).json(fields)).await
     }
 
     pub async fn patch(&self, there: &GoogleEvent, fields: Map<String, Value>) -> Result<Written, Trouble> {
         self.write(
-            CLIENT
+            client()
                 .patch(Self::event(&there.id))
                 .header("if-match", &there.etag)
                 .json(fields),
@@ -302,7 +303,7 @@ impl Calendar {
     }
 
     pub async fn delete(&self, there: &GoogleEvent) -> Result<Written, Trouble> {
-        self.write(CLIENT.delete(Self::event(&there.id)).header("if-match", &there.etag))
+        self.write(client().delete(Self::event(&there.id)).header("if-match", &there.etag))
             .await
     }
 
