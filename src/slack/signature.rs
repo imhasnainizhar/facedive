@@ -21,7 +21,7 @@ fn checked(request: &Request) -> Option<&[u8]> {
     let signature = request.header("x-slack-signature")?;
 
     is_signed(
-        app.signing_secret.expose(),
+        app.signing_secret.as_str(),
         sent_at,
         signature,
         body,

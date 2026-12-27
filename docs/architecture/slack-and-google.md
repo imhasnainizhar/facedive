@@ -45,7 +45,7 @@ type Integrations = { google: { ready: boolean; email: string | null; trouble: b
 | GET /settings/connections | | page Settings, section connections, props connectionSettings: Integrations | |
 | GET /google/connect, /google/callback | | to Google and back to Settings | back to Settings with a sentence |
 | DELETE /google | | 204 | |
-| POST /google/sync | | 202 `{ told: string[] }`: the calendar asks on opening and every minute while in use, and shows each sentence once | |
+| POST /google/sync | | 202 `{ told: string[] }`: the calendar asks on opening and every 40 seconds while in use, and shows each sentence once | |
 | GET /slack/connect, /slack/callback; DELETE /slack | | the same | |
 | PATCH /slack | { planMinute: number or null } | 200 | 422 |
 | POST /slack/command, /slack/interact | Slack's form | 200 with a private answer | 401 on a bad signature |
@@ -69,7 +69,7 @@ Ask through `User::limits_on()` and the paid check of billing. In self-host none
 
 ## Decisions
 - **We ask Google for `calendar.events` only**, with offline access, and use the calendar called `primary`, so no list of calendars is needed. The email comes from the id token (`openid email`).
-- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `next_sync_at` is 40 seconds ahead while the calendar is open, so each ask of the page finds it due; 15 minutes otherwise.
+- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. An open calendar asks every 40 seconds, and each ask makes the account due at once (`next_sync_at` = now); otherwise it is read every 15 minutes.
 - **Push before pull, in one leased step.** A planner change to an event sets `push` in the same transaction, so nothing is lost when Google is down. Pushing tries again after 1, 5, 15 and then 60 minutes.
 - **Our event's Google id is its own UUID without hyphens**, which Google allows. A create whose answer was lost gives 409 and becomes a change, so there are never two (GOO-07).
 - **Changes carry `If-Match` with the last etag.** 412 means that Google's copy moved: we read it, keep it and tell the person (GOO-06). Every write sends `sendUpdates=none` (GOO-08).

@@ -4,12 +4,14 @@
 mod agent;
 mod billing;
 mod connect;
+mod integrations;
 mod memory;
 mod runs;
 
 pub use agent::*;
 pub use billing::*;
 pub use connect::*;
+pub use integrations::*;
 pub use memory::*;
 pub use runs::*;
 
@@ -19,7 +21,8 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::config::facedive::Facedive;
-use crate::models::{Accent, Event, EventSource, Plan, Tag, Task, TaskStatus, User};
+use crate::models::{Accent, Event, EventSource, Plan, ReadOnlyWhy, Tag, Task, TaskFile, TaskStatus, User};
+use crate::planner::files;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,10 +35,11 @@ pub struct TaskPayload {
     pub duration_minutes: Option<i16>,
     pub tag: Option<Tag>,
     pub done_at: Option<Timestamp>,
+    pub files: Vec<TaskFilePayload>,
 }
 
-impl From<&Task> for TaskPayload {
-    fn from(task: &Task) -> Self {
+impl TaskPayload {
+    pub fn new(task: &Task, attached: &[TaskFile]) -> Self {
         Self {
             id: task.id,
             title: task.title.clone(),
@@ -45,7 +49,24 @@ impl From<&Task> for TaskPayload {
             duration_minutes: task.duration_minutes,
             tag: task.tag,
             done_at: task.done_at,
+            files: attached.iter().map(TaskFilePayload::from).collect(),
         }
+    }
+
+    pub async fn of(task: &Task) -> laravel::Result<Self> {
+        let attached = files::of(&[task.id]).await?;
+
+        Ok(Self::new(task, attached.for_task(task.id)))
+    }
+
+    pub async fn list(tasks: &[Task]) -> laravel::Result<Vec<Self>> {
+        let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+        let attached = files::of(&ids).await?;
+
+        Ok(tasks
+            .iter()
+            .map(|task| Self::new(task, attached.for_task(task.id)))
+            .collect())
     }
 }
 
@@ -57,6 +78,10 @@ pub struct EventPayload {
     pub starts_at: Timestamp,
     pub ends_at: Timestamp,
     pub source: EventSource,
+    pub all_day: bool,
+    pub editable: bool,
+    pub read_only_why: Option<ReadOnlyWhy>,
+    pub link: Option<String>,
 }
 
 impl From<&Event> for EventPayload {
@@ -67,6 +92,10 @@ impl From<&Event> for EventPayload {
             starts_at: event.starts_at,
             ends_at: event.ends_at,
             source: event.source,
+            all_day: event.all_day,
+            editable: event.editable,
+            read_only_why: event.read_only_why,
+            link: event.google_link.clone(),
         }
     }
 }

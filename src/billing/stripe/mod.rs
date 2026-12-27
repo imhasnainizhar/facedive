@@ -5,12 +5,10 @@ mod shapes;
 mod webhook;
 
 use std::fmt::Display;
-use std::sync::LazyLock;
 
 use laravel::cache;
 use laravel::http::Method;
-use laravel::http::client::reqwest::redirect::Policy;
-use laravel::http::client::{Backoff, Client, Error as HttpError, PendingRequest, Response};
+use laravel::http::client::{Backoff, Error as HttpError, PendingRequest, Response};
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
 use laravel::time::Timestamp;
@@ -28,6 +26,7 @@ pub use self::webhook::{Event, read_event};
 use super::refusal::refusal;
 use crate::config::facedive::{Facedive, Payments};
 use crate::models::User;
+use crate::outbound::client;
 
 pub const API_VERSION: &str = "2026-12-16.endive";
 
@@ -250,14 +249,10 @@ fn fresh_key(what: &str, of: impl Display) -> String {
     format!("{what}:{of}:{}", uuid7())
 }
 
-/// Follows no redirect: the key goes to Stripe and nowhere else.
-static CLIENT: LazyLock<Client> =
-    LazyLock::new(|| Client::new().configure_transport(|transport| transport.redirect(Policy::none())));
-
 /// A request with the key, tried again as Stripe's own libraries do. `id` fills `{id}` of the path.
 fn call(method: Method, path: &str, id: &str) -> laravel::Result<PendingRequest> {
     with_payments(|payments| {
-        CLIENT
+        client()
             .request(method, format!("{}{path}", payments.base_url))
             .url_parameters([("id", id)])
             .token(payments.secret_key.as_str())

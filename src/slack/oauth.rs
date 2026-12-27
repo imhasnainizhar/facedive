@@ -44,7 +44,7 @@ pub async fn finish(session: &Session, app: SlackApp<'_>, user: &User, answer: A
 
     let body = call(client().post(address("/api/oauth.v2.access")).form([
         ("client_id", app.client_id),
-        ("client_secret", app.client_secret.expose()),
+        ("client_secret", app.client_secret.as_str()),
         ("code", &code),
         ("redirect_uri", &callback),
     ]))

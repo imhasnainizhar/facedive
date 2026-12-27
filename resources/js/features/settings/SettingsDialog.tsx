@@ -13,8 +13,9 @@ import { RunsPane } from './RunsPane';
 import { AccountPane } from './AccountPane';
 import { MemoryPane } from './MemoryPane';
 import { AppearancePane } from './AppearancePane';
+import { ConnectionsPane } from './ConnectionsPane';
 
-export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'memory' | 'runs' | 'apps';
+export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'memory' | 'runs' | 'apps' | 'connections';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
@@ -24,6 +25,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[
     { id: 'memory', label: 'Memory', icon: 'book' },
     { id: 'runs', label: 'Agent runs', icon: 'refresh' },
     { id: 'apps', label: 'Connected apps', icon: 'plug' },
+    { id: 'connections', label: 'Connections', icon: 'plug' },
 ];
 
 const TITLES: Record<SettingsSection, string> = {
@@ -34,6 +36,7 @@ const TITLES: Record<SettingsSection, string> = {
     memory: 'Memory',
     runs: 'Agent runs',
     apps: 'Connected apps',
+    connections: 'Connections',
 };
 
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
@@ -44,7 +47,8 @@ export function sectionOf(url: string): SettingsSection {
         last === 'ai' ||
         last === 'memory' ||
         last === 'runs' ||
-        last === 'apps'
+        last === 'apps' ||
+        last === 'connections'
         ? last
         : 'appearance';
 }
@@ -122,6 +126,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                     {current === 'memory' ? <MemoryPane onPlan={() => onSection('plan')} /> : null}
                     {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
                     {current === 'apps' ? <AppsPane onPlan={() => onSection('plan')} /> : null}
+                    {current === 'connections' ? <ConnectionsPane /> : null}
                 </section>
             </div>
         </Dialog>

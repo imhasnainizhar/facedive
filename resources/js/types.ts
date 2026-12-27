@@ -13,8 +13,20 @@ export type Task = {
     durationMinutes: number | null;
     tag: Tag | null;
     doneAt: string | null;
+    files: TaskFile[];
 };
-export type Event = { id: string; title: string; startsAt: string; endsAt: string; source: 'own' | 'google' };
+export type Event = {
+    id: string;
+    title: string;
+    startsAt: string;
+    endsAt: string;
+    source: 'own' | 'google';
+    allDay: boolean;
+    editable: boolean;
+    /** Why it can only be changed in Google Calendar, when there is a word for it; null for an editable one. */
+    readOnlyWhy: 'repeats' | 'guests' | 'not_yours' | 'birthday' | null;
+    link: string | null;
+};
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
@@ -165,6 +177,19 @@ export type Reported = { id: string; app: string; name: string; runsWhen: string
 /** As Settings lists every reported schedule, one without a next time included. */
 export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
 export type RunSettingsProps = { routines: Routine[] };
+
+export type TaskFile = { id: string; name: string; mime: string; link: string };
+export type Integrations = {
+    google: {
+        ready: boolean;
+        email: string | null;
+        trouble: boolean;
+        unavailable: boolean;
+        syncedAt: string | null;
+    };
+    drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null;
+    slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null };
+};
 
 // Plans and billing (docs/architecture/billing.md), word for word. Mirrored by src/http/payloads/billing.rs. Money is
 // whole micro-dollars.

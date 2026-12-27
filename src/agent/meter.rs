@@ -19,7 +19,7 @@ use crate::billing::prices;
 use crate::billing::wallet::{self, Cost, Work};
 use crate::config::facedive::Facedive;
 use crate::models::{AiTurn, Provider, UnpaidRequest};
-use crate::runs::powers::http::never_left;
+use crate::outbound::never_left;
 
 const CHARACTERS_PER_TOKEN: usize = 4;
 

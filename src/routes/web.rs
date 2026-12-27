@@ -3,8 +3,8 @@ use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, billing, connections, done_tasks, events, memories, oauth, online, pages, run_plans,
-    run_settings, runs, settings, suggestions, tasks, week_draft,
+    agent, ai_settings, auth, billing, connections, done_tasks, events, google, integrations, memories, oauth, online,
+    pages, run_plans, run_settings, runs, settings, slack, suggestions, task_files, tasks, week_draft,
 };
 use crate::http::middleware::{Needs, billing_gate, own_keys_gate};
 use crate::models::Feature;
@@ -46,6 +46,18 @@ pub fn routes(route: &mut Router) {
 
         route.patch("/settings/appearance", settings::update_appearance);
         route.patch("/settings/account", settings::update_account);
+
+        route.get("/settings/connections", integrations::show);
+        route.get("/google/connect", google::connect);
+        route.get("/google/callback", google::callback);
+        route.delete("/google", google::destroy);
+        route.post("/google/sync", google::sync);
+        route.get("/slack/connect", slack::connect);
+        route.get("/slack/callback", slack::callback);
+        route.delete("/slack", slack::destroy);
+        route.patch("/slack", slack::update);
+        route.post("/tasks/{id}/files", task_files::store);
+        route.delete("/tasks/{id}/files/{file}", task_files::destroy);
     });
 
     // What a Basic person on the platform keeps: seeing, stopping and removing what they had, and undoing changes to

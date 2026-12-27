@@ -6,7 +6,6 @@ import { usePage } from '@inertiajs/react';
 import { useId, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
 import { agentApi, notDeleted } from '@/features/agent/api';
@@ -23,6 +22,8 @@ import type { Problem } from '@/features/connect/useApps';
 import { cleanName } from '@/lib/text';
 import { useCopy } from '@/lib/useCopy';
 import { RepeatingTask, ReportedSchedules } from './AppsWork';
+import { Confirm, useConfirm } from './Confirm';
+import { PaneLoading } from './PaneLoading';
 import type { AppChange, Change, Connection, SharedProps } from '@/types';
 
 const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
@@ -116,35 +117,12 @@ type RowProps = {
 };
 
 function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
-    const questionId = useId();
     const name = cleanName(connection.name);
-    const [asking, setAsking] = useState(false);
     const [ending, setEnding] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const question = useRef<HTMLDivElement>(null);
-
-    function ask(event: MouseEvent<HTMLElement>) {
-        setAsking(true);
-        onAsk();
-        settledFocus(
-            event.currentTarget,
-            () => question.current,
-            () => '',
-            say,
-        );
-    }
-
-    function keep(event: MouseEvent<HTMLElement>) {
-        setAsking(false);
-        setError(null);
-        settledFocus(
-            event.currentTarget,
-            () => row.current,
-            () => '',
-            say,
-        );
-    }
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
 
     async function end(event: MouseEvent<HTMLElement>) {
         const pressed = event.currentTarget;
@@ -184,36 +162,32 @@ function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
                     </p>
                 </div>
                 {asking ? null : (
-                    <Button aria-label={`Disconnect ${name}`} onClick={ask}>
+                    <Button
+                        ref={opener}
+                        aria-label={`Disconnect ${name}`}
+                        onClick={(event) => {
+                            ask(event);
+                            onAsk();
+                        }}
+                    >
                         Disconnect
                     </Button>
                 )}
             </div>
             {asking ? (
-                <div
+                <Confirm
                     ref={question}
-                    tabIndex={-1}
-                    role="group"
-                    aria-label={`Disconnect ${name}?`}
-                    aria-describedby={questionId}
-                    className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
-                >
-                    <p id={questionId} className="flex-1 text-ui">
-                        {`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
-                    </p>
-                    <div className="flex gap-2">
-                        <Button
-                            loading={ending}
-                            aria-label={`Disconnect ${name}, confirm`}
-                            onClick={(event) => void end(event)}
-                        >
-                            Disconnect
-                        </Button>
-                        <Button variant="text" disabled={ending} onClick={keep}>
-                            Keep it
-                        </Button>
-                    </div>
-                </div>
+                    label={`Disconnect ${name}?`}
+                    question={`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
+                    confirmLabel="Disconnect"
+                    confirmName={`Disconnect ${name}, confirm`}
+                    busy={ending}
+                    onConfirm={(event) => void end(event)}
+                    onKeep={(event) => {
+                        setError(null);
+                        keep(event);
+                    }}
+                />
             ) : null}
             {error === null ? null : (
                 <p role="alert" className="text-small text-danger">
@@ -305,22 +279,9 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
 
     if (apps === null) {
         return (
-            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
+            <PaneLoading failure={failure} onRetry={retry}>
                 {needs}
-                {failure === null ? (
-                    <p role="status" className="flex items-center gap-2">
-                        <Spinner />
-                        Loading
-                    </p>
-                ) : (
-                    <div className="flex flex-col items-start gap-3">
-                        <p role="alert" className="text-danger">
-                            {failure}
-                        </p>
-                        <Button onClick={retry}>Try again</Button>
-                    </div>
-                )}
-            </div>
+            </PaneLoading>
         );
     }
 

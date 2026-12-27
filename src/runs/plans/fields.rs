@@ -5,10 +5,11 @@ use laravel::time::civil::Date;
 use laravel::validation::{InvalidInput, Sometimes};
 
 use crate::models::{ClaudeRoutine, PowerKind, Repeats, RunPlan, User};
+use crate::planner::TITLE_MAX;
 use crate::planner::{self, OUTSIDE_CALENDAR};
 use crate::runs::clock::Schedule;
 use crate::runs::power;
-use crate::runs::{DEFAULT_SPEND_LIMIT_CENTS, INSTRUCTIONS_MAX, TITLE_MAX};
+use crate::runs::{DEFAULT_SPEND_LIMIT_CENTS, INSTRUCTIONS_MAX};
 
 #[laravel::input]
 #[validate(authenticated)]

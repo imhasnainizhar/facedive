@@ -1,32 +1,26 @@
 //! What the three adapters share: sending a request, reading its answer and what each failure means for a run. The
 //! provider's answer is untrusted.
 
-use std::error::Error as StdError;
-use std::io::ErrorKind;
-use std::sync::LazyLock;
-
-use laravel::http::client::reqwest::redirect::Policy;
-use laravel::http::client::{Client, Error as HttpError, PendingRequest};
+use laravel::http::client::{Error as HttpError, PendingRequest};
 use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::models::Run;
+use crate::outbound::{client, never_left};
 use crate::runs::power::Trouble;
 use crate::runs::reason::Reason;
+
+pub use crate::outbound::encode;
 
 /// How many pages of a list an adapter reads before it gives up looking.
 pub const MAX_PAGES: usize = 20;
 
-/// Follows no redirect: a key goes to its provider and nowhere else, and a redirected call answers `Unknown`.
-static CLIENT: LazyLock<Client> =
-    LazyLock::new(|| Client::new().configure_transport(|transport| transport.redirect(Policy::none())));
-
 pub fn get(url: String) -> PendingRequest {
-    CLIENT.get(url)
+    client().get(url)
 }
 
 pub fn post(url: String) -> PendingRequest {
-    CLIENT.post(url)
+    client().post(url)
 }
 
 /// What a call came back with. `body` is `Null` when the answer was not JSON.
@@ -60,22 +54,6 @@ pub async fn call(request: PendingRequest) -> Result<Reply, Trouble> {
         Err(HttpError::Connection(_)) => Err(Trouble::Unknown),
         Err(_) => Err(Trouble::No(Reason::Other)),
     }
-}
-
-/// Whether the connection was refused or the host not found, so the request cannot have reached the provider.
-pub(crate) fn never_left(error: &(dyn StdError + 'static)) -> bool {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        let refused = error
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused);
-        if refused || error.to_string().starts_with("dns error") {
-            return true;
-        }
-        cause = error.source();
-    }
-
-    false
 }
 
 impl Reply {
@@ -135,17 +113,6 @@ pub fn is_credit_code(code: &str) -> bool {
             | "billing_not_active"
             | "credit_balance_exhausted"
     )
-}
-
-/// `value` as one value of a query string.
-pub fn encode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(byte).to_string(),
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
 }
 
 /// An id a provider gave, if it is safe to put in a path.

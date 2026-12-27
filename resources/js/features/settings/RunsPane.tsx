@@ -1,16 +1,16 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Spinner } from '@/components/ui/Spinner';
 import { TextField } from '@/components/ui/TextField';
 import { settledFocus, useStatus } from '@/features/agent/status';
 import { billingWall, useAsksForKeys, useNeedsPro } from '@/features/billing/access';
 import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
 import { isPower, isRoutine, runsApi } from '@/features/runs/api';
 import { isReady } from '@/features/runs/state';
-import { isRecord, send } from '@/lib/http';
+import { isRecord, loadPageProps } from '@/lib/http';
 import type { Power, RunsState, Routine, SharedProps } from '@/types';
+import { Confirm, useConfirm } from './Confirm';
+import { PaneLoading } from './PaneLoading';
 import type { SettingsSection } from './SettingsDialog';
 
 type Powers = RunsState['powers'];
@@ -31,17 +31,15 @@ const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] f
 async function loadRunSettings(
     version: string | null,
 ): Promise<{ ok: true; routines: Routine[]; powers: Powers | null } | { ok: false; message: string }> {
-    const headers: Record<string, string> = { 'X-Inertia': 'true' };
-    if (version !== null) headers['X-Inertia-Version'] = version;
-    const result = await send('GET', '/settings/runs', undefined, { headers });
+    const result = await loadPageProps('/settings/runs', version);
     if (!result.ok) return { ok: false, message: result.message };
-    const props = isRecord(result.value) && isRecord(result.value.props) ? result.value.props : null;
-    const settings = props !== null && isRecord(props.runSettings) ? props.runSettings : null;
+    const props = result.value;
+    const settings = isRecord(props.runSettings) ? props.runSettings : null;
     const routines = settings?.routines;
     if (!Array.isArray(routines) || !routines.every(isRoutine)) {
         return { ok: false, message: 'Something went wrong. Please try again.' };
     }
-    const shared = props !== null && isRecord(props.runs) ? props.runs.powers : null;
+    const shared = isRecord(props.runs) ? props.runs.powers : null;
     return { ok: true, routines, powers: isPowers(shared) ? shared : null };
 }
 
@@ -61,31 +59,11 @@ function RoutineRow({
     onRemoved: (id: string) => void;
     say: (text: string) => void;
 }) {
-    const [asking, setAsking] = useState(false);
     const [removing, setRemoving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const question = useRef<HTMLDivElement>(null);
-
-    function ask(event: MouseEvent<HTMLElement>) {
-        setAsking(true);
-        settledFocus(
-            event.currentTarget,
-            () => question.current,
-            () => '',
-            say,
-        );
-    }
-
-    function keep(event: MouseEvent<HTMLElement>) {
-        setAsking(false);
-        settledFocus(
-            event.currentTarget,
-            () => row.current,
-            () => '',
-            say,
-        );
-    }
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
 
     async function remove() {
         setRemoving(true);
@@ -109,31 +87,21 @@ function RoutineRow({
                     </div>
                 </div>
                 {asking ? null : (
-                    <Button variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
+                    <Button ref={opener} variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
                         Remove
                     </Button>
                 )}
             </div>
             {asking ? (
-                <div
+                <Confirm
                     ref={question}
-                    tabIndex={-1}
-                    role="group"
-                    aria-label={`Remove ${routine.name}?`}
-                    className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 ${FOCUSABLE}`}
-                >
-                    <p className="flex-1 text-ui">
-                        Remove this routine? Plans that use it cannot start until you pick another.
-                    </p>
-                    <div className="flex gap-2">
-                        <Button loading={removing} onClick={() => void remove()}>
-                            Remove routine
-                        </Button>
-                        <Button variant="text" disabled={removing} onClick={keep}>
-                            Keep it
-                        </Button>
-                    </div>
-                </div>
+                    label={`Remove ${routine.name}?`}
+                    question="Remove this routine? Plans that use it cannot start until you pick another."
+                    confirmLabel="Remove routine"
+                    busy={removing}
+                    onConfirm={() => void remove()}
+                    onKeep={keep}
+                />
             ) : null}
             {error === null ? null : (
                 <p role="alert" className="text-small text-danger">
@@ -240,27 +208,15 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
 
     if (routines === null) {
         return (
-            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
+            <PaneLoading
+                failure={failure}
+                onRetry={() => {
+                    setFailure(null);
+                    setAttempt((count) => count + 1);
+                }}
+            >
                 {needs}
-                {failure === null ? (
-                    <p role="status" className="flex items-center gap-2">
-                        <Spinner />
-                        Loading
-                    </p>
-                ) : (
-                    <div className="flex flex-col items-start gap-3">
-                        <p className="text-danger">{failure}</p>
-                        <Button
-                            onClick={() => {
-                                setFailure(null);
-                                setAttempt((count) => count + 1);
-                            }}
-                        >
-                            Try again
-                        </Button>
-                    </div>
-                )}
-            </div>
+            </PaneLoading>
         );
     }
 

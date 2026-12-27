@@ -1,41 +1,13 @@
 //! The Google and Slack apps of whoever runs the installation. A group of settings is complete or empty; without one,
 //! its connection is not offered.
 
-use std::convert::Infallible;
-use std::fmt;
-use std::str::FromStr;
-
 use laravel::config::{Env, Section};
 
-use super::facedive::{LocalUrl, OnlyWhenLocal};
+use super::facedive::{LocalUrl, OnlyWhenLocal, Secret};
 
 const GOOGLE: [&str; 2] = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
 const DRIVE: [&str; 2] = ["GOOGLE_PICKER_KEY", "GOOGLE_PROJECT_NUMBER"];
 const SLACK: [&str; 3] = ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_SIGNING_SECRET"];
-
-/// A setting that `Debug` never shows.
-#[derive(Clone)]
-pub struct Secret(String);
-
-impl Secret {
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret")
-    }
-}
-
-impl FromStr for Secret {
-    type Err = Infallible;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Ok(Self(value.to_owned()))
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct GoogleApp<'a> {

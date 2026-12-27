@@ -203,7 +203,7 @@ pub async fn add_event(
 }
 
 /// Changes an event: only the fields given are changed. Giving only a day or a start time moves the whole event and
-/// keeps its length. Events that came from Google Calendar cannot be changed.
+/// keeps its length. Events marked as from Google Calendar cannot be changed.
 #[ai::tool(sequential)]
 pub async fn edit_event(
     agent: &PlannerAgent,

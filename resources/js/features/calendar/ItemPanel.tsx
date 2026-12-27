@@ -2,15 +2,15 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx } from '@/components/ui';
 import { useNeedsPro } from '@/features/billing/access';
-import { GONE } from './api';
+import { GONE, googleVersion } from './api';
 import type { Outcome } from './api';
 import type { IsoDate } from './dates';
-import { EMPTY_VALUES, newKey } from './form';
+import { EMPTY_VALUES, editsKept, newKey } from './form';
 import type { Draft, FormErrors, FormValues } from './form';
 import { KINDS } from './kinds';
 import type { ItemKind, ItemOf } from './kinds';
-import { KIND_ROWS } from './rows';
-import type { Limit } from '@/types';
+import { GoogleSource, KIND_ROWS } from './rows';
+import type { Event, Limit } from '@/types';
 
 type Props = {
     /** What the panel opens with; its `target` is kept up to date with the item. */
@@ -18,11 +18,14 @@ type Props = {
     timeZone: string;
     today: IsoDate;
     limit: Limit | null;
-    onSubmit: (draft: Draft, values: FormValues) => Promise<Outcome>;
+    /** `seen` is the event as the panel was opened with it; null for anything else. */
+    onSubmit: (draft: Draft, values: FormValues, seen: Event | null) => Promise<Outcome>;
     onDelete: () => void;
     onClose: () => void;
     /** A save was refused after this panel had gone. */
     onRefusedLate: (draft: Draft, title: string) => void;
+    /** What stands under the form and saves on its own: a task's files. */
+    below?: ReactNode;
     onSeePlan: (draft: Draft) => void;
 };
 
@@ -120,7 +123,7 @@ export function PanelShell({ label, onClose, header, children }: ShellProps) {
 }
 
 export function ItemPanel(props: Props) {
-    const { draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, onSeePlan } = props;
+    const { draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, onSeePlan, below } = props;
     const needsPro = useNeedsPro();
     const { target } = draft;
     const creating = target.mode === 'create';
@@ -131,6 +134,7 @@ export function ItemPanel(props: Props) {
     const [code, setCode] = useState(draft.code ?? null);
     const [pending, setPending] = useState(false);
     const [key, setKey] = useState(draft.key);
+    const [seen, setSeen] = useState(() => (target.mode === 'edit' && target.kind === 'event' ? target.item : null));
     const sending = useRef(false);
     const open = useRef(true);
     const titleBox = useRef<HTMLTextAreaElement>(null);
@@ -181,15 +185,25 @@ export function ItemPanel(props: Props) {
         setRefusal(null);
         setCode(null);
         const sent: Draft = { key, target, kind, edits, refusal: null };
-        const result = await onSubmit(sent, values);
+        const result = await onSubmit(sent, values, seen);
+        const theirs = result.ok ? null : googleVersion(result);
+        // Google's version is shown now: what was typed over a field it changed goes, the rest stays (BR-GOO-06).
+        const kept = (typed: Partial<FormValues>) =>
+            seen === null || theirs === null ? typed : editsKept(seen, theirs, typed);
         const nextKey = !result.ok && creating && result.code === GONE ? newKey() : key;
         if (!open.current) {
-            if (!result.ok) onRefusedLate({ ...sent, key: nextKey, refusal: result.message }, values.title.trim());
+            if (!result.ok)
+                onRefusedLate(
+                    { ...sent, key: nextKey, edits: kept(edits), refusal: result.message },
+                    values.title.trim(),
+                );
             return;
         }
         sending.current = false;
         setPending(false);
         setKey(nextKey);
+        setEdits(kept);
+        if (theirs !== null) setSeen(theirs);
         if (result.ok) onClose();
         else {
             setRefusal(result.message);
@@ -274,6 +288,12 @@ export function ItemPanel(props: Props) {
                 ) : null}
 
                 <Rows values={values} errors={errors} creating={creating} readOnly={readOnly} change={change} />
+                {target.mode === 'edit' &&
+                target.kind === 'event' &&
+                // An event made here turns read-only when Google gives it guests or a series.
+                (target.item.source === 'google' || !target.item.editable) ? (
+                    <GoogleSource {...target.item} />
+                ) : null}
 
                 {refusal !== null ? (
                     <p role="alert" className="mt-4 px-2 text-ui text-danger">
@@ -299,6 +319,7 @@ export function ItemPanel(props: Props) {
                     </div>
                 )}
             </form>
+            {below}
         </PanelShell>
     );
 }

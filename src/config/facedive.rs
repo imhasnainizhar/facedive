@@ -64,18 +64,19 @@ impl FromStr for TrustedProxies {
     }
 }
 
-/// The base address of an OpenAI-compatible server run by whoever runs the installation (BR-AGT-31): an http or https
-/// URL. People cannot enter an address themselves, so nobody can use Facedive to reach machines inside that network.
+/// An http or https address that whoever runs the installation sets: of their own OpenAI-compatible server (BR-AGT-31)
+/// or of a stand-in server. People cannot enter an address themselves, so nobody can use Facedive to reach machines
+/// inside that network.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LocalAiUrl(String);
+pub struct LocalUrl(String);
 
-impl LocalAiUrl {
+impl LocalUrl {
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl FromStr for LocalAiUrl {
+impl FromStr for LocalUrl {
     type Err = String;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -92,8 +93,9 @@ impl FromStr for LocalAiUrl {
     }
 }
 
-/// Never parses: reading a stand-in server's variable as this records a start-up problem naming the variable.
-struct OnlyWhenLocal;
+/// Never parses: reading a stand-in server's variable (runs, Stripe, Google or Slack) as this records a start-up
+/// problem naming the variable.
+pub(super) struct OnlyWhenLocal;
 
 impl FromStr for OnlyWhenLocal {
     type Err = &'static str;
@@ -165,11 +167,11 @@ pub struct Facedive {
 
     /// Self-host only: a local model server offered to everyone on the installation as provider `local`.
     #[env("FACEDIVE_LOCAL_AI_URL")]
-    pub local_ai_url: Option<LocalAiUrl>,
+    pub local_ai_url: Option<LocalUrl>,
 
     /// Local checks only: all three powers of agent runs go to this stand-in server (docs/architecture/runs.md).
     #[env("FACEDIVE_RUNS_STAND_IN_URL")]
-    pub runs_stand_in_url: Option<LocalAiUrl>,
+    pub runs_stand_in_url: Option<LocalUrl>,
 
     /// Platform only, as the next two: Facedive's own keys, which every person's AI work uses there. A provider without
     /// one is not offered.
@@ -195,7 +197,7 @@ pub struct Facedive {
 
     /// Local checks only: a stand-in server that answers for Stripe.
     #[env("FACEDIVE_STRIPE_STAND_IN_URL")]
-    pub stripe_stand_in_url: Option<LocalAiUrl>,
+    pub stripe_stand_in_url: Option<LocalUrl>,
 }
 
 impl Facedive {
@@ -248,12 +250,12 @@ impl Facedive {
 
     /// The local model server, if the installation has one.
     pub fn local_url(&self) -> Option<&str> {
-        self.local_ai_url.as_ref().map(LocalAiUrl::as_str)
+        self.local_ai_url.as_ref().map(LocalUrl::as_str)
     }
 
     /// The stand-in server that stands for every provider of agent runs, if this is a local installation that has one.
     pub fn runs_stand_in(&self) -> Option<&str> {
-        self.runs_stand_in_url.as_ref().map(LocalAiUrl::as_str)
+        self.runs_stand_in_url.as_ref().map(LocalUrl::as_str)
     }
 
     /// `None` in self-host, and on a platform that cannot be paid yet.
@@ -266,7 +268,7 @@ impl Facedive {
             base_url: self
                 .stripe_stand_in_url
                 .as_ref()
-                .map_or("https://api.stripe.com", LocalAiUrl::as_str),
+                .map_or("https://api.stripe.com", LocalUrl::as_str),
             secret_key: self.stripe_secret_key.as_ref()?,
             webhook_secret: self.stripe_webhook_secret.as_ref()?,
             pro_price: self.stripe_pro_price.as_deref()?,
