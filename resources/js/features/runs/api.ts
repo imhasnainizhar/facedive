@@ -1,6 +1,18 @@
 // The run routes of docs/architecture/runs.md. Every reply is checked before the rest of the page sees it.
 
-import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, send } from '@/lib/http';
+import {
+    GONE,
+    OFFLINE,
+    UNREADABLE,
+    checked,
+    done,
+    isDate,
+    isNumber,
+    isRecord,
+    isString,
+    mayBeStored,
+    send,
+} from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type {
     ListedReport,
@@ -60,11 +72,8 @@ export const isRepeats = (value: unknown): value is Repeats => REPEATS.some((rep
 const isState = (value: unknown): value is RunState => RUN_STATES.some((state) => state === value);
 const isReasonCode = (value: unknown): value is ReasonCode => REASON_CODES.some((code) => code === value);
 
-/** A date the browser can read; one it cannot would break whatever formats it. */
-const isDate = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
 const isNullable = <T>(value: unknown, holds: (each: unknown) => each is T): value is T | null =>
     value === null || holds(value);
-const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 export function isRun(value: unknown): value is Run {
     if (!isRecord(value)) return false;
@@ -142,19 +151,6 @@ export function isRoutine(value: unknown): value is Routine {
     );
 }
 
-const unexpected: Failure = { ok: false, message: GENERIC, code: UNREADABLE };
-
-/** The reply's body when it is an object that `holds` approves, else a failure. */
-async function checked<T>(
-    sending: Promise<Outcome<unknown>>,
-    holds: (body: Record<string, unknown>) => T | null,
-): Promise<Outcome<T>> {
-    const result = await sending;
-    if (!result.ok) return result;
-    const value = isRecord(result.value) ? holds(result.value) : null;
-    return value === null ? unexpected : { ok: true, value };
-}
-
 /** The plan a 409 of POST /run-plans carries: the one that key already made, which the typed values then edit. */
 export function storedPlan(refused: Failure): RunPlan | null {
     const body = refused.status === 409 && isRecord(refused.body) ? refused.body : null;
@@ -206,11 +202,6 @@ export type RunsApi = {
     saveRoutine: (routine: NewRoutine) => Promise<Outcome<Routine>>;
     removeRoutine: (id: string) => Promise<Outcome>;
 };
-
-async function done(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
-    const result = await sending;
-    return result.ok ? { ok: true, value: undefined } : result;
-}
 
 export const runsApi: RunsApi = {
     listRuns: async (from, to) => {

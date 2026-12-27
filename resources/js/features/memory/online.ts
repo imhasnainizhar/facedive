@@ -1,5 +1,5 @@
-// Tells the server that the app is in use (BR-MEM-03): at most every 10 minutes, only while the page is visible and
-// only after the person did something in it, and never with learning off (BR-MEM-14).
+// The hours online are noted only while the person is really using the page, and never with learning off
+// (BR-MEM-03, 14).
 
 import { useEffect } from 'react';
 import { memoryApi } from './api';
@@ -42,7 +42,6 @@ type BeatOptions = {
 
 export function createBeat({ send, visible, last, now = Date.now }: BeatOptions) {
     return {
-        /** The person did something in the page. */
         async used(): Promise<void> {
             if (!visible() || now() - last.read() < BEAT_MS) return;
             last.write(now());

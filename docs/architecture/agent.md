@@ -17,6 +17,7 @@ browser ◄─ GET  /agent/turns/{id}/events (SSE: whole turn, again and again) 
 | `src/agent/item.rs` | a task or an event as one thing: its fields, comparing them, and the sentences about it |
 | `src/agent/changes.rs` | `ai_changes`: record for a `Source` (a turn or a connection), undo, undo all, answer a delete question, the changes with their items as they are now |
 | `src/agent/tools.rs` | the tools the model sees; every one takes the person from the running agent, never from an argument |
+| `src/agent/input.rs` | what a person sent with a turn, checked |
 | `src/agent/run.rs` | one turn from start to end: stream, checkpoints, stop, failure, history |
 | `src/agent/prompt.rs` | the instructions and the context sent with a message |
 | `src/agent/notice.rs` | what went wrong, from a provider's error to our code; what the agent is doing now |

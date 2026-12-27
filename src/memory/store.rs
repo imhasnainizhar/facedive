@@ -238,13 +238,11 @@ pub async fn forget_old_hours() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Lets one transaction at a time write this person's memories or send them, and gives the person as they are now. `NO
-/// KEY`, because every new row that refers to the person would wait for this otherwise.
+/// Lets one transaction at a time write this person's memories or send them, and gives the person as they are now.
 pub(crate) async fn hold(user_id: Uuid) -> laravel::Result<User> {
-    db::query!("SELECT * FROM users WHERE id = {user_id} FOR NO KEY UPDATE")
-        .select_one_as::<User>()
-        .await?
-        .or_abort(404)
+    User::hold(user_id).await?;
+
+    User::find(user_id).await?.or_abort(404)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
