@@ -7,6 +7,7 @@ use laravel::model::create;
 use laravel::str::Uuid;
 use laravel::validation::{Validate, invalid};
 
+use crate::billing::refusal::pro_only;
 use crate::models::{Task, TaskFile, User, on_google};
 use crate::planner::parse_id;
 
@@ -36,7 +37,7 @@ pub enum Attached {
 /// 404 for a task that is not the person's.
 pub async fn attach(user: &User, task_id: &str, input: &NewTaskFile) -> laravel::Result<Attached> {
     if user.limits_on() {
-        return Err(laravel::abort_with(403, "Drive files are part of Pro."));
+        return Err(pro_only("Drive files are part of Pro."));
     }
     input.validate().await?;
     // Postgres refuses NUL with an error of its own; other control characters are refused here too.
