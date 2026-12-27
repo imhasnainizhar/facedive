@@ -7,12 +7,10 @@ import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from '@/features/runs/store';
 import { ReportedPanel } from '@/features/runs/ReportedPanel';
 import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
+import { SuggestionList } from '@/features/suggestions/SuggestionList';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
 import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
 import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
-import { NeedsPro } from '@/features/billing/NeedsPro';
-import { useNeedsPro } from '@/features/billing/access';
-import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
@@ -142,8 +140,6 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
-    const needsPro = useNeedsPro();
-    const [askedForRun, setAskedForRun] = useState(false);
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
     const reported = useReported(owner);
     const openedRun = useOpenRun();
@@ -161,6 +157,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         undoMs: UNDO_MS,
     });
     const { suggestions, opened: suggestion } = drafted;
+    const [listing, setListing] = useState(false);
+    if (listing && (!phone || suggestions.length === 0)) setListing(false);
+    /** The toast that says the server was not reached, so that there is only one. */
+    const unreached = useRef<number | null>(null);
     const [openedReport, setOpenedReport] = useState<Reported | null>(null);
     // As the latest poll has it; the copy stands in once it is no longer among the days shown.
     const shownReport = reported.find(({ id }) => id === openedReport?.id) ?? openedReport;
@@ -193,8 +193,33 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         router.get(
             '/calendar',
             { week, view: target },
-            { preserveState: true, preserveScroll: true, ...(next.week === undefined ? { only: ['weekStart'] } : {}) },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                ...(next.week === undefined ? { only: ['weekStart'] } : {}),
+                // Handled here, or Inertia throws it to nobody.
+                onNetworkError: () => {
+                    offline(next);
+                    return false;
+                },
+            },
         );
+    }
+
+    function offline(wanted: { week?: IsoDate; view?: CalendarMode }) {
+        if (unreached.current !== null) toast.dismiss(unreached.current);
+        unreached.current = toast.show({
+            message: 'Could not reach the server, so nothing changed.',
+            durationMs: UNDO_MS,
+            action: {
+                label: 'Try again',
+                onPress: () => {
+                    // The button goes with its message.
+                    calendar.current?.focus();
+                    visit(wanted);
+                },
+            },
+        });
     }
 
     function showWeek(week: IsoDate, day: IsoDate) {
@@ -228,11 +253,14 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         setOpenedReport(schedule);
     }
 
+    function openList() {
+        close();
+        closeRun();
+        drafted.close();
+        setListing(true);
+    }
+
     function newRun(date: IsoDate) {
-        if (needsPro) {
-            setAskedForRun(true);
-            return;
-        }
         close();
         drafted.close();
         newRunAt(date, suggestedRunMinute(date, now));
@@ -392,7 +420,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     {view === 'calendar' && agentOn && !needsPro && weekEnd >= today ? (
                         <PlanWeekButton owner={owner} onPlan={planWeek} />
                     ) : null}
-                    {runsOn || needsPro ? (
+                    {runsOn ? (
                         <div className="ml-1.5">
                             <Menu
                                 label="New"
@@ -474,6 +502,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             onAccept={drafted.accept}
                             onDismiss={drafted.dismiss}
                             onRetry={drafted.retry}
+                            onReview={phone ? openList : null}
                         />
                         <WeekGrid
                             columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
@@ -514,9 +543,15 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             {runsOn ? <RunPanel /> : null}
 
-            <Dialog open={askedForRun} onClose={() => setAskedForRun(false)} title="Agent run">
-                <NeedsPro feature="runs" onSeePlan={() => router.visit('/settings/plan')} className="px-5 pb-5" />
-            </Dialog>
+            {listing ? (
+                <SuggestionList
+                    suggestions={suggestions}
+                    busy={drafted.busy}
+                    onAccept={drafted.accept}
+                    onDismiss={drafted.dismiss}
+                    onClose={() => setListing(false)}
+                />
+            ) : null}
 
             {suggestion === null ? null : (
                 <SuggestionPanel

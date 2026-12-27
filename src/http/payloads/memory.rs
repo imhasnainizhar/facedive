@@ -60,6 +60,14 @@ pub struct MemorySettingsPayload {
     pub uses: bool,
 }
 
+/// The settings, and whether there are hours online, which "Delete all" removes although no memory shows them.
+#[derive(Debug, Serialize)]
+pub struct MemoryPagePayload {
+    #[serde(flatten)]
+    pub settings: MemorySettingsPayload,
+    pub online: bool,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuggestionPayload {
