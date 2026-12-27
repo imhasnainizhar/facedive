@@ -87,7 +87,7 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             (Some(run), Some(_)) => Snapshot::from(run),
             _ => Snapshot::from(&plan),
         };
-        // The run takes the plan's own slot, which has no row yet, so it takes the place of the key (a slot has no key).
+        // The run takes the plan's own slot, which has no row yet. It keeps the key too, so a retry finds it.
         let slot = match (&earlier, plan.repeats) {
             (None, Repeats::Never) => plan.next_on,
             _ => None,
@@ -97,7 +97,7 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: slot,
-            idempotency_key: slot.is_none().then_some(key),
+            idempotency_key: Some(key),
             starts_at: now(),
             state: RunState::Starting,
             check_at: now(),
