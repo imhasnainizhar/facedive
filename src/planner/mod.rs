@@ -2,6 +2,7 @@
 
 mod done;
 pub mod events;
+pub mod files;
 pub mod tasks;
 mod trash;
 
