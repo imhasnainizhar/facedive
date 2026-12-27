@@ -116,13 +116,16 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
         const result = await removeKey(provider);
         setRemoving(false);
         close();
-        if (result.ok) onChanged(result.body);
-        else setError(result.errors.key ?? result.message);
-        // The question is gone either way; a refusal is read from its own alert.
+        // Refused: the focus goes back to Remove, and the reason is read from its own alert.
+        if (!result.ok) {
+            setError(result.errors.key ?? result.message);
+            return;
+        }
+        onChanged(result.body);
         settledFocus(
             pressed,
             () => row.current,
-            () => (result.ok ? `${name} key removed` : ''),
+            () => `${name} key removed`,
             say,
         );
     }

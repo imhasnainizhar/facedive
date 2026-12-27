@@ -1,16 +1,32 @@
 // "Ask once, Keep it": the question a person answers before something is removed.
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, Ref, SyntheticEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { cx } from '@/components/ui/cx';
 import { settledFocus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
 
-/** Whether the question is up. The focus goes to it when asked, and to `home` when the person keeps the thing. */
+/**
+ * Whether the question is up. The focus goes to it when asked, and back to `home` when the person keeps the thing or the
+ * question is closed and `home` is still there, as after a refusal.
+ */
 export function useConfirm(home: () => HTMLElement | null, say: Say) {
     const [asking, setAsking] = useState(false);
     const question = useRef<HTMLDivElement>(null);
+    const closed = useRef(false);
+
+    // After the render that brings `home` back, and only if the focus went with the question.
+    useEffect(() => {
+        if (asking || !closed.current) return;
+        closed.current = false;
+        if (document.activeElement === document.body) home()?.focus();
+    }, [asking, home]);
+
+    function close() {
+        closed.current = true;
+        setAsking(false);
+    }
 
     function ask(event: MouseEvent<HTMLElement>) {
         setAsking(true);
@@ -27,7 +43,7 @@ export function useConfirm(home: () => HTMLElement | null, say: Say) {
         settledFocus(event.currentTarget, home, () => '', say);
     }
 
-    return { asking, question, ask, keep, close: () => setAsking(false) };
+    return { asking, question, ask, keep, close };
 }
 
 type Props = {
