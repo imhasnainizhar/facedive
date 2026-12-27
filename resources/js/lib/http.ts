@@ -10,6 +10,8 @@ export type Failure = {
     /** The HTTP status; absent when no answer came or the answer could not be read. */
     status?: number;
     errors?: FieldErrors;
+    /** The parsed body of a 409, for a caller whose conflict carries data (a run plan already stored). */
+    body?: unknown;
 };
 export type Outcome<T = undefined> = { ok: true; value: T } | Failure;
 
@@ -59,7 +61,7 @@ export function failure(
 ): Failure {
     if (status === 404) return { ok: false, message: gone, code: GONE, status };
     const errors = fieldErrors(body);
-    const withErrors = errors === undefined ? {} : { errors };
+    const withErrors = { ...(errors === undefined ? {} : { errors }), ...(status === 409 ? { body } : {}) };
     if (isRecord(body) && isString(body.message) && body.message !== '') {
         return {
             ok: false,

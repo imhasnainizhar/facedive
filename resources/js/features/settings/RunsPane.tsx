@@ -6,11 +6,16 @@ import { Spinner } from '@/components/ui/Spinner';
 import { TextField } from '@/components/ui/TextField';
 import { settledFocus, useStatus } from '@/features/agent/status';
 import { isPower, isRoutine, runsApi } from '@/features/runs/api';
+import { isReady } from '@/features/runs/state';
 import { isRecord, send } from '@/lib/http';
-import type { Power, Routine, SharedProps } from '@/types';
+import type { Power, RunsState, Routine, SharedProps } from '@/types';
 import type { SettingsSection } from './SettingsDialog';
 
-type Powers = { id: Power; ready: boolean }[];
+type Powers = RunsState['powers'];
+
+const isPowers = (value: unknown): value is Powers =>
+    Array.isArray(value) &&
+    value.every((power) => isRecord(power) && isPower(power.id) && typeof power.ready === 'boolean');
 
 const KEY_POWERS: readonly { id: Power; name: string; note: string }[] = [
     { id: 'claude', name: 'Claude key', note: 'Runs on the Anthropic API and is paid from your Anthropic account' },
@@ -36,27 +41,15 @@ async function loadRunSettings(
         return { ok: false, message: 'Something went wrong. Please try again.' };
     }
     const shared = props !== null && isRecord(props.runs) ? props.runs.powers : null;
-    const powers =
-        Array.isArray(shared) &&
-        shared.every((power) => isRecord(power) && isPower(power.id) && typeof power.ready === 'boolean')
-            ? (shared as Powers)
-            : null;
-    return { ok: true, routines, powers };
+    return { ok: true, routines, powers: isPowers(shared) ? shared : null };
 }
 
 /** Brings the shared prop `runs` in line with what was just saved or removed, without a reload. */
-function shareRoutines(routines: Routine[], powers: Powers | null) {
-    router.replaceProp('runs', (old: unknown) => {
-        const now = isRecord(old) ? old : {};
-        const known = powers ?? (Array.isArray(now.powers) ? (now.powers as Powers) : []);
-        return {
-            ...now,
-            powers: known.map((power) =>
-                power.id === 'claude_app' ? { ...power, ready: routines.length > 0 } : power,
-            ),
-            routines: routines.map(({ id, name }) => ({ id, name })),
-        };
-    });
+function shareRoutines(routines: Routine[]) {
+    router.replaceProp('runs', (old: unknown) => ({
+        ...(isRecord(old) ? old : {}),
+        routines: routines.map(({ id, name }) => ({ id, name })),
+    }));
 }
 
 function RoutineRow({
@@ -161,7 +154,6 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
             ? initial.routines
             : null,
     );
-    const [powers, setPowers] = useState<Powers | null>(page.props.runs?.powers ?? null);
     const [failure, setFailure] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [name, setName] = useState('');
@@ -184,10 +176,8 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
             }
             setFailure(null);
             setRoutines(result.routines);
-            if (result.powers !== null) {
-                setPowers(result.powers);
-                router.replaceProp('runs.powers', result.powers);
-            }
+            shareRoutines(result.routines);
+            if (result.powers !== null) router.replaceProp('runs.powers', result.powers);
         });
         return () => {
             current = false;
@@ -222,8 +212,7 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
         }
         const next = [...(routines ?? []), result.value].sort((a, b) => a.name.localeCompare(b.name));
         setRoutines(next);
-        setPowers((now) => now?.map((power) => (power.id === 'claude_app' ? { ...power, ready: true } : power)) ?? now);
-        shareRoutines(next, null);
+        shareRoutines(next);
         setName('');
         setRoutineId('');
         setToken('');
@@ -233,11 +222,7 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
     function removed(id: string) {
         const next = (routines ?? []).filter((routine) => routine.id !== id);
         setRoutines(next);
-        setPowers(
-            (now) =>
-                now?.map((power) => (power.id === 'claude_app' ? { ...power, ready: next.length > 0 } : power)) ?? now,
-        );
-        shareRoutines(next, null);
+        shareRoutines(next);
         // The row that held the button is gone.
         settledFocus(
             { isConnected: false },
@@ -272,7 +257,7 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
         );
     }
 
-    const ready = (id: Power) => powers?.find((power) => power.id === id)?.ready === true;
+    const ready = (id: Power) => isReady(page.props.runs, id);
 
     return (
         <div>

@@ -2,7 +2,7 @@
 // never has two names. A state is told by its icon and its word, never by colour alone (BH-RUN-04).
 
 import type { IconName } from '@/components/ui';
-import type { Power, Run, RunState } from '@/types';
+import type { Power, Run, RunsState, RunState } from '@/types';
 
 export const RUN_STATE: Record<RunState, { icon: IconName; word: string }> = {
     planned: { icon: 'history', word: 'Planned' },
@@ -30,4 +30,15 @@ export function isLive(state: RunState): boolean {
 /** The word for a run: a stop asked for but not yet confirmed is its own word. */
 export function runWord({ state, stopping }: Pick<Run, 'state' | 'stopping'>): string {
     return stopping ? 'Stopping' : RUN_STATE[state].word;
+}
+
+/** Which run it is, from the slot it was coming as to the run it became: a slot by plan and day, any other run by id. */
+export function runKey(run: Run): string {
+    return run.slotOn === null ? (run.id ?? run.planId) : `${run.planId}@${run.slotOn}`;
+}
+
+/** A power can be chosen once its key is saved, or for the Claude app once it has a routine. */
+export function isReady(runs: RunsState | null, power: Power): boolean {
+    if (power === 'claude_app') return (runs?.routines.length ?? 0) > 0;
+    return runs?.powers.some((each) => each.id === power && each.ready) === true;
 }

@@ -121,6 +121,12 @@ async function checked<T>(
     return value === null ? unexpected : { ok: true, value };
 }
 
+/** The plan a 409 of POST /run-plans carries: the one that key already made, which the typed values then edit. */
+export function storedPlan(refused: Failure): RunPlan | null {
+    const body = refused.status === 409 && isRecord(refused.body) ? refused.body : null;
+    return body !== null && isRunPlan(body.plan) ? body.plan : null;
+}
+
 const oneRun = (body: Record<string, unknown>) => (isRunDetail(body.run) ? body.run : null);
 const onePlan = (body: Record<string, unknown>) => (isRunPlan(body.plan) ? body.plan : null);
 

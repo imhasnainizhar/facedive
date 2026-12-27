@@ -49,7 +49,7 @@ impl From<&Run> for RunPayload {
             title: run.title.clone(),
             power: run.power,
             state: run.state,
-            stopping: run.stop_requested && run.state.is_live(),
+            stopping: run.stop_requested_at.is_some() && run.state.is_live(),
             reason: run.reason.map(ReasonPayload::from),
         }
     }
@@ -176,9 +176,44 @@ pub struct RunEnvelope {
     pub run: RunDetailPayload,
 }
 
+impl From<&Run> for RunEnvelope {
+    fn from(run: &Run) -> Self {
+        Self {
+            run: RunDetailPayload::from(run),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RunPlanEnvelope {
     pub plan: RunPlanPayload,
+}
+
+impl From<&RunPlan> for RunPlanEnvelope {
+    fn from(plan: &RunPlan) -> Self {
+        Self {
+            plan: RunPlanPayload::from(plan),
+        }
+    }
+}
+
+/// The 409 for a save whose key was used before with other content: `plan` is what the key made, so the form can turn
+/// the save into an edit of it (BR-RUN-14).
+#[derive(Debug, Serialize)]
+pub struct KeyUsedPayload {
+    pub code: &'static str,
+    pub message: &'static str,
+    pub plan: RunPlanPayload,
+}
+
+impl From<&RunPlan> for KeyUsedPayload {
+    fn from(plan: &RunPlan) -> Self {
+        Self {
+            code: "key_used",
+            message: "This run was already saved, with other content. What is saved is in plan.",
+            plan: RunPlanPayload::from(plan),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

@@ -4,8 +4,10 @@
 
 import type { ReactNode } from 'react';
 
+// A label and an address are bounded: an unclosed `[` would otherwise be scanned to the end of the line from every
+// bracket, and a result may be 200,000 characters of them.
 const INLINE =
-    /!\[([^\]]*)\]\(([^)\s]*)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>()[\]]+)/g;
+    /!\[([^\]]{0,200})\]\(([^)\s]{0,1000})\)|\[([^\]]{1,200})\]\(([^)\s]{1,1000})\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>()[\]]+)/g;
 const BULLET = /^\s*[-*]\s+(.*)$/;
 const NUMBERED = /^\s*(\d+)[.)]\s+(.*)$/;
 
