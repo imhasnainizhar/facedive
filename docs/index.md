@@ -9,7 +9,7 @@ Rev: 27 | Updated: 2026-12-27
 | architecture/data-model.md | tables, constraints, why | 4 | touching the database |
 | architecture/interface-contract.md | routes, props, types | 9 | touching a route or a page |
 | architecture/agent.md | the AI agent: routes, types, tables, tools, why | 5 | building or changing the agent |
-| architecture/runs.md | agent runs: routes, types, tables, driver, provider calls, why | 7 | building or changing agent runs |
+| architecture/runs.md | agent runs: routes, types, tables, driver, provider calls, why | 8 | building or changing agent runs |
 | architecture/connector.md | the MCP server, sign-in for apps, tools, activity, why | 1 | building or changing the connector |
 | architecture/memory.md | memories, habits, the drafted week, why | 1 | building or changing memory |
 | architecture/billing.md | plans, Stripe, allowance, credits, prices, why | 1 | building or changing plans |

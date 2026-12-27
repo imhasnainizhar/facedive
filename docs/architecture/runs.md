@@ -1,4 +1,4 @@
-Rev: 7 | Updated: 2026-12-27
+Rev: 8 | Updated: 2026-12-27
 
 # Agent runs: contract, data and design
 
@@ -32,7 +32,7 @@ browser ── GET /runs?from&to ──► stored runs + coming slots worked out
 | Table | Fields | Constraints | Serves |
 |---|---|---|---|
 | run_plans | id, user_id, idempotency_key uuid, title, instructions, power, model, routine_id, spend_limit_cents int, first_on date, start_minute smallint, repeats, next_on date, next_at timestamptz, deleted_at, timestamps | unique (user_id, idempotency_key); title 1 to 200; instructions 1 to 10000; power in claude, openai, claude_app; repeats in never, daily, weekdays, weekly; start_minute 0 to 1439; model and spend_limit_cents (10 to 5000) set exactly when power is not claude_app; routine_id only with claude_app, set null when the routine goes; next_on and next_at both set or both null; user_id cascades | RUN-01, 09, 10, 14 |
-| runs | id, user_id, plan_id, slot_on date, idempotency_key uuid, starts_at, title, instructions, power, model, routine_id, spend_limit_cents, state, session_id, url, sent_at, stop_requested_at timestamptz, result, reason, cost_cents, started_at, finished_at, check_at, lease_until, tries smallint, interrupts smallint, timestamps | **unique (plan_id, slot_on)**; unique (user_id, idempotency_key); exactly one of slot_on and idempotency_key is set; state in starting, running, waiting, handed_over, done, failed, stopped, cancelled; reason set exactly when failed, or stopped by the time limit; finished_at set exactly when not starting, running or waiting; check_at set exactly when starting, running or waiting; plan_id and user_id cascade | RUN-02 to 05, 11 to 21 |
+| runs | id, user_id, plan_id, slot_on date, idempotency_key uuid, starts_at, title, instructions, power, model, routine_id, spend_limit_cents, state, session_id, url, sent_at, stop_requested_at timestamptz, result, reason, cost_cents, started_at, finished_at, check_at, lease_until, tries smallint, interrupts smallint, timestamps | **unique (plan_id, slot_on)**; unique (user_id, idempotency_key); at least one of slot_on and idempotency_key is set; state in starting, running, waiting, handed_over, done, failed, stopped, cancelled; reason set exactly when failed, or stopped by the time limit; finished_at set exactly when not starting, running or waiting; check_at set exactly when starting, running or waiting; plan_id and user_id cascade | RUN-02 to 05, 11 to 21 |
 | run_agents | id, user_id, model, revision int, agent_id, environment_id, timestamps | unique (user_id, model, revision); user_id cascades | the Claude agent and environment made once and reused |
 | claude_routines | id, user_id, name, routine_id, token (encrypted), last_four, timestamps | name 1 to 80; routine_id like `trig_` and letters or digits; unique (user_id, routine_id) | RUN-24 |
 
@@ -99,7 +99,7 @@ The routine has no session to follow: it implements a separate `fire(&Run) -> Re
 - **`Later` is retried for 10 minutes from the start time**, waiting 5, 10, 20, then 30 seconds; then the run fails as `unavailable`. Following a running session goes on through outages until the time limit.
 - **Following is polling**: every 5 seconds for the first 5 minutes, then every 15. Webhooks need a public address, which a self-host copy often lacks.
 - **Outcome.** Claude: idle with the newest `session.status_idle` stop_reason `end_turn` is done, `requires_action` is waiting, `budget_reached` is budget, `refusal` is declined, `retries_exhausted` is provider_trouble; `terminated` is done only if the last stop_reason was end_turn. OpenAI: the root turn decides (completed, failed, cancelled, waiting); a session in `budget_reached` is budget. An idle session alone proves nothing on either.
-- **Stop** sets `stop_requested_at`; the driver sends the interrupt and shows "stopping" until the provider is idle. After 2 minutes without that, the run ends as failed, `stop_unconfirmed`, because it may still cost money. The time limit takes the same path and ends as stopped with reason `time_limit`.
+- **Stop** sets `stop_requested_at`; the driver sends the interrupt and shows "stopping" until the provider is idle. After 2 minutes without that the page says that the stop is not confirmed yet, and the driver keeps asking, every 30 seconds, for up to an hour after the stop; only then the run ends as failed, `stop_unconfirmed`, because it may still cost money (BR-RUN-31). The time limit takes the same path and ends as stopped with reason `time_limit`.
 - **Spending limit per run**, 2 dollars unless the person changes it, handed to the provider when the session is made (Claude `budget`, OpenAI `spend_control`). It can be passed slightly, by the request that was under way.
 - **What a run can do**: the provider's own workspace and web access. No connection to Facedive until the connector milestone (BR-RUN-28), so it has nothing to ask about.
 - **The work sent** is the person's instructions, after one line with the date, time and zone. They are the person's own words, so nothing in them is hidden or escaped.
@@ -135,5 +135,8 @@ These shapes come from the bundled Claude reference and from the official SDKs (
 - **At most 5 of the 8 workers follow sent runs**, so a provider that hangs cannot hold up starts elsewhere.
 - **Provider calls follow no redirects**, and money trouble is read from the provider's error code. The one exception is Anthropic's "Your credit balance is too low", which comes without a code.
 - **A due slot stays listed and kept until it is claimed**, whatever is edited meanwhile. A save repeated with the same key and other content answers 409 with the stored plan, and the form turns it into an edit.
-- **Run now on a plan that does not repeat takes its slot**, so the run has `slot_on` and no key; pressing again while it works answers 409 `still_running`.
+- **Run now on a plan that does not repeat takes its slot**, and keeps the key as well: the same key answers 200 with that run, also after it ended; another key while it works answers 409 `still_running`.
 - **A routine's 429 is tried again** like the others, because nothing was started; its limit is hourly (30 for each routine, 100 for each account), so it can still end as unavailable. Every other doubtful answer from a routine is final.
+- **A key is replaced under a working run only when the new key can see that run's session.** Otherwise 409 `key_in_use`, as for removing it (BR-RUN-32).
+- **Undo of a cancelled run brings back a slot that passed less than an hour ago**; it then starts late, as after an outage (BR-RUN-16). Older ones answer 409 `time_passed`.
+- **At most 3 workers follow runs of one provider**, so one that hangs delays nobody else.
