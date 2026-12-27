@@ -26,16 +26,16 @@ pub enum MemorySource {
 pub struct Memory {
     pub id: Uuid,
     pub user_id: Uuid,
+    /// Made by the browser with the form, so that sending it again adds nothing.
+    pub key: Option<Uuid>,
     pub kind: MemoryKind,
     pub text: String,
     /// Set exactly for an episode.
     pub happened_on: Option<Date>,
+    /// `Person` also for one that was learned and that the person edited since: learning never changes it (BR-MEM-09).
     pub source: MemorySource,
     /// The turn it was learned from; `None` once that chat is deleted.
     pub turn_id: Option<Uuid>,
-    /// The person wrote or edited it, so learning never changes it (BR-MEM-09).
-    #[default]
-    pub own: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 

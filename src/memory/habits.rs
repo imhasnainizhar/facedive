@@ -1,5 +1,6 @@
-//! Habits, counted from the last 56 days of tasks, events and hours online when asked for and never stored (BR-MEM-03,
-//! 08).
+//! Habits are counted when asked for and never stored (BR-MEM-03, 08).
+
+use std::cmp::Reverse;
 
 use laravel::db;
 use laravel::prelude::*;
@@ -10,9 +11,9 @@ use crate::models::User;
 use crate::planner;
 
 const WINDOW_DAYS: i64 = 56;
-const LEAST_DAYS_OF_USE: i64 = 14;
-/// Fewer than this are not a habit yet.
-const LEAST_TIMES: i64 = 5;
+/// One busy day is no habit, however much was on it.
+const LEAST_DAYS: i64 = 5;
+const FIRST_DAYS_AGO: i64 = 14;
 
 const WEEKDAYS: [&str; 7] = [
     "Mondays",
@@ -32,22 +33,26 @@ struct Planned {
     /// 1 is Monday.
     weekday: Option<i32>,
     items: i64,
+    days: i64,
+    first_day: Date,
     usual_minutes: i32,
     work_items: i64,
+    work_days: i64,
+    work_first_day: Option<Date>,
     work_starts: Option<i32>,
     work_ends: Option<i32>,
 }
 
-/// The part of the day in which most tasks with a tag were finished.
 #[derive(db::FromRow)]
 struct Finished {
     tag: String,
     part: String,
     times: i64,
     total: i64,
+    days: i64,
+    first_day: Date,
 }
 
-/// The hours between which Facedive is usually in use.
 #[derive(db::FromRow)]
 struct Here {
     days: i64,
@@ -56,23 +61,46 @@ struct Here {
     leaves: Option<i32>,
 }
 
-/// Nothing is said about tasks and events, or about the hours online, until there are two weeks of them.
-pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
-    let mut habits = Vec::new();
-    habits.extend(usually_here(user).await?);
-    if !used_long_enough(user).await? {
-        return Ok(habits);
-    }
+/// None when they cannot be counted: the database may not know the person's time zone, and that must neither close
+/// Settings nor stop a message. In a savepoint, because the error would end the transaction that stores the message.
+pub async fn or_none(user: &User) -> Vec<HabitPayload> {
+    db::transaction(async |_| of(user).await).await.unwrap_or_else(|error| {
+        laravel::report(error);
+        Vec::new()
+    })
+}
 
+pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
+    let latest = planner::local_now(user).date().checked_sub(FIRST_DAYS_AGO.days())?;
+    let enough = |days: i64, first_day: Date| days >= LEAST_DAYS && first_day <= latest;
+
+    let mut habits = Vec::new();
+    habits.extend(
+        here(user)
+            .await?
+            .filter(|here| here.first_day.is_some_and(|first| enough(here.days, first)))
+            .and_then(|here| usually_here(&here)),
+    );
     let planned = planned(user).await?;
-    habits.extend(usual_hours(&planned));
-    habits.extend(busiest_day(&planned));
-    habits.extend(finished(user).await?.iter().map(|finished| {
+    if let Some(all) = everything(&planned) {
+        if all.work_first_day.is_some_and(|first| enough(all.work_days, first)) {
+            habits.extend(usual_hours(all));
+        }
+        // Of that weekday itself: one full Friday does not make Fridays busy.
+        let busiest = busiest_day(all, &planned).filter(|day| enough(day.days, day.first_day));
+        habits.extend(busiest.and_then(|day| usually_busiest(all, day)));
+    }
+    let finished = finished(user).await?;
+    let finished = finished
+        .iter()
+        .filter(|finished| enough(finished.days, finished.first_day));
+    habits.extend(finished.map(|finished| {
         let Finished {
             tag,
             part,
             times,
             total,
+            ..
         } = finished;
 
         HabitPayload {
@@ -80,17 +108,22 @@ pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
             basis: format!("{times} of {total} finished {tag} tasks"),
         }
     }));
-    habits.extend(planned.iter().filter_map(usual_length));
+    habits.extend(
+        planned
+            .iter()
+            .filter(|count| enough(count.days, count.first_day))
+            .filter_map(usual_length),
+    );
 
     Ok(habits)
 }
 
-/// Only a hint, and worded as one: being here is not working (BR-MEM-03). Today is left out, because it is not over.
-async fn usually_here(user: &User) -> laravel::Result<Option<HabitPayload>> {
+/// Today is left out, because it is not over.
+async fn here(user: &User) -> laravel::Result<Option<Here>> {
     let today = planner::local_now(user).date();
     let (user_id, since) = (user.id, today.checked_sub(WINDOW_DAYS.days())?);
 
-    let here = db::query!(
+    db::query!(
         "WITH here AS (
             SELECT day, min(hour) AS comes, max(hour) + 1 AS leaves
             FROM online_hours, generate_series(0, 23) AS hour
@@ -102,30 +135,20 @@ async fn usually_here(user: &User) -> laravel::Result<Option<HabitPayload>> {
             percentile_disc(0.5) WITHIN GROUP (ORDER BY leaves) AS leaves
         FROM here"
     )
-    .select_one_as::<Here>()
-    .await?;
-
-    let two_weeks_ago = today.checked_sub(LEAST_DAYS_OF_USE.days())?;
-    Ok(here.and_then(|here| {
-        let (comes, leaves) = (here.comes?, here.leaves?);
-
-        (here.days >= LEAST_TIMES && here.first_day? <= two_weeks_ago).then(|| HabitPayload {
-            text: format!("Usually here from {} to {}", clock(comes * 60), clock(leaves * 60)),
-            basis: format!("from {} days on which Facedive was open", here.days),
-        })
-    }))
+    .select_one_as()
+    .await
 }
 
-async fn used_long_enough(user: &User) -> laravel::Result<bool> {
-    let (user_id, since) = (user.id, laravel::now().minus(LEAST_DAYS_OF_USE.days()).timestamp());
-
-    Ok(db::query!(
-        "SELECT EXISTS (SELECT 1 FROM tasks WHERE user_id = {user_id} AND created_at <= {since})
-             OR EXISTS (SELECT 1 FROM events WHERE user_id = {user_id} AND created_at <= {since})"
-    )
-    .scalar()
-    .await?
-    .unwrap_or(false))
+/// Only a hint, and worded as one: being here is not working (BR-MEM-03).
+fn usually_here(here: &Here) -> Option<HabitPayload> {
+    Some(HabitPayload {
+        text: format!(
+            "Usually here from {} to {}",
+            clock(here.comes? * 60),
+            clock(here.leaves? * 60)
+        ),
+        basis: format!("from {} days on which Facedive was open", here.days),
+    })
 }
 
 /// A task has its day and minute on the person's clock already; an event is put on it here.
@@ -142,6 +165,7 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
     db::query!(
         "WITH planned AS (
             SELECT coalesce(tag, 'untagged') AS kind,
+                due_on AS day,
                 extract(isodow FROM due_on)::int AS weekday,
                 start_minute::int AS starts,
                 (start_minute + duration_minutes)::int AS ends
@@ -150,6 +174,7 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
                 AND due_on BETWEEN {first} AND {today}
             UNION ALL
             SELECT 'event',
+                starts_on::date,
                 extract(isodow FROM starts_on)::int,
                 (extract(hour FROM starts_on) * 60 + extract(minute FROM starts_on))::int,
                 (extract(hour FROM ends_on) * 60 + extract(minute FROM ends_on))::int
@@ -162,8 +187,12 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
         )
         SELECT kind, weekday,
             count(*) AS items,
+            count(DISTINCT day) AS days,
+            min(day) AS first_day,
             percentile_disc(0.5) WITHIN GROUP (ORDER BY ends - starts) AS usual_minutes,
             count(*) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_items,
+            count(DISTINCT day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_days,
+            min(day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_first_day,
             percentile_disc(0.1) WITHIN GROUP (ORDER BY starts)
                 FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_starts,
             percentile_disc(0.9) WITHIN GROUP (ORDER BY ends)
@@ -183,7 +212,9 @@ async fn finished(user: &User) -> laravel::Result<Vec<Finished>> {
 
     db::query!(
         "WITH finished AS (
-            SELECT tag, extract(hour FROM done_at AT TIME ZONE {zone})::int AS hour
+            SELECT tag,
+                (done_at AT TIME ZONE {zone})::date AS day,
+                extract(hour FROM done_at AT TIME ZONE {zone})::int AS hour
             FROM tasks
             WHERE user_id = {user_id} AND deleted_at IS NULL AND tag IS NOT NULL AND done_at >= {since}
         ), parts AS (
@@ -196,12 +227,15 @@ async fn finished(user: &User) -> laravel::Result<Vec<Finished>> {
                 END AS part
             FROM finished
         ), counted AS (
-            SELECT tag, part, count(*) AS times, (sum(count(*)) OVER (PARTITION BY tag))::bigint AS total
-            FROM parts
-            GROUP BY tag, part
+            SELECT tag, part, count(*) AS times FROM parts GROUP BY tag, part
+        ), totals AS (
+            SELECT tag, count(*) AS total, count(DISTINCT day) AS days, min(day) AS first_day
+            FROM finished
+            GROUP BY tag
         )
-        SELECT tag, part, times, total FROM counted
-        WHERE total >= {LEAST_TIMES} AND times * 2 > total
+        SELECT tag, part, times, total, days, first_day
+        FROM counted JOIN totals USING (tag)
+        WHERE times * 2 > total
         ORDER BY tag"
     )
     .select_as()
@@ -209,31 +243,33 @@ async fn finished(user: &User) -> laravel::Result<Vec<Finished>> {
 }
 
 /// Without the first and last tenth, so one late evening does not make a habit.
-fn usual_hours(planned: &[Planned]) -> Option<HabitPayload> {
-    let all = everything(planned)?;
-    let (starts, ends) = (all.work_starts?, all.work_ends?);
-
-    (all.work_items >= LEAST_TIMES).then(|| HabitPayload {
-        text: format!("Usually plans work between {} and {}", clock(starts), clock(ends)),
+fn usual_hours(all: &Planned) -> Option<HabitPayload> {
+    Some(HabitPayload {
+        text: format!(
+            "Usually plans work between {} and {}",
+            clock(all.work_starts?),
+            clock(all.work_ends?)
+        ),
         basis: format!("from {} tasks and events", all.work_items),
     })
 }
 
-/// Only a day that stands out: more than every other, and at least a quarter of everything.
-fn busiest_day(planned: &[Planned]) -> Option<HabitPayload> {
-    let all = everything(planned)?.items;
-    let mut days: Vec<(i64, i32)> = planned
-        .iter()
-        .filter_map(|count| Some((count.items, count.weekday?)))
-        .collect();
-    days.sort_unstable_by(|one, other| other.cmp(one));
-    let (items, weekday) = *days.first()?;
-    let next = days.get(1).map_or(0, |(items, _)| *items);
-    let day = WEEKDAYS.get(usize::try_from(weekday - 1).ok()?)?;
+/// A day that does not stand out is no habit.
+fn busiest_day<'a>(all: &Planned, planned: &'a [Planned]) -> Option<&'a Planned> {
+    let mut days: Vec<&Planned> = planned.iter().filter(|count| count.weekday.is_some()).collect();
+    days.sort_unstable_by_key(|day| Reverse(day.items));
+    let busiest = *days.first()?;
+    let next = days.get(1).map_or(0, |day| day.items);
 
-    (all >= LEAST_TIMES && items > next && items * 4 >= all).then(|| HabitPayload {
-        text: format!("{day} are usually the busiest"),
-        basis: format!("{items} of {all} tasks and events"),
+    (busiest.items > next && busiest.items * 4 >= all.items).then_some(busiest)
+}
+
+fn usually_busiest(all: &Planned, day: &Planned) -> Option<HabitPayload> {
+    let name = WEEKDAYS.get(usize::try_from(day.weekday? - 1).ok()?)?;
+
+    Some(HabitPayload {
+        text: format!("{name} are usually the busiest"),
+        basis: format!("{} of {} tasks and events", day.items, all.items),
     })
 }
 
@@ -247,7 +283,7 @@ fn usual_length(planned: &Planned) -> Option<HabitPayload> {
         ),
     };
 
-    (planned.items >= LEAST_TIMES).then(|| HabitPayload {
+    Some(HabitPayload {
         text: format!("{what} usually take {} minutes", planned.usual_minutes),
         basis: format!("from {} {basis}", planned.items),
     })
