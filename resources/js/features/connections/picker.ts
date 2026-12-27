@@ -3,12 +3,13 @@
 // (scope drive.file, BR-CON-04).
 
 import type { NewTaskFile } from './api';
+import type { Integrations } from '@/types';
 
 const PICKER_SCRIPT = 'https://apis.google.com/js/api.js';
 const SIGN_IN_SCRIPT = 'https://accounts.google.com/gsi/client';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
-export type DriveApp = { pickerKey: string; projectNumber: string; clientId: string };
+export type DriveApp = Pick<NonNullable<Integrations['drive']>, 'pickerKey' | 'projectNumber' | 'clientId'>;
 
 type PickerData = { action: string; docs?: { id: string; name: string; mimeType: string; url: string }[] };
 type Picker = { setVisible: (visible: boolean) => void; dispose: () => void };
@@ -101,10 +102,8 @@ function accessToken(google: Google, clientId: string): Promise<string | null> {
     });
 }
 
-/**
- * The file the person picks, or null when they close Google's window. Nothing of Google's is shown once `wanted` says
- * the person has moved on.
- */
+/** The picked file; null when the person closes Google's window, or moves on (`wanted`) before it opens. An open
+ * window stays. */
 export async function pickDriveFile(app: DriveApp, wanted: () => boolean): Promise<NewTaskFile | null> {
     const google = await loadGoogle();
     if (!wanted()) return null;

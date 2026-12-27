@@ -14,6 +14,8 @@ import type { Say } from '@/features/agent/status';
 import type { Provider, ProviderState, SharedProps } from '@/types';
 import { chooseModel, isReady, loadAi, parseAiState, removeKey, saveKey, withKeyChange } from './aiApi';
 import type { AiState, KeyChange } from './aiApi';
+import { Confirm, useConfirm } from './Confirm';
+import { PaneLoading } from './PaneLoading';
 
 type KeyedProvider = Exclude<Provider, 'local'>;
 
@@ -51,13 +53,12 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
     const [value, setValue] = useState('');
     const [checking, setChecking] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [asking, setAsking] = useState(false);
     const [removing, setRemoving] = useState(false);
     const errorId = useId();
     const labelId = useId();
     const row = useRef<HTMLDivElement>(null);
     const field = useRef<HTMLInputElement>(null);
-    const question = useRef<HTMLDivElement>(null);
+    const { asking, question, ask, keep, close } = useConfirm(() => row.current, say);
     const entering = !state.connected || replacing;
 
     async function save() {
@@ -82,26 +83,6 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
                 () => `${name} key saved`,
                 say,
             );
-    }
-
-    function ask(event: MouseEvent<HTMLElement>) {
-        setAsking(true);
-        settledFocus(
-            event.currentTarget,
-            () => question.current,
-            () => '',
-            say,
-        );
-    }
-
-    function keep(event: MouseEvent<HTMLElement>) {
-        setAsking(false);
-        settledFocus(
-            event.currentTarget,
-            () => row.current,
-            () => '',
-            say,
-        );
     }
 
     function replace(event: MouseEvent<HTMLElement>) {
@@ -132,7 +113,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
         setError(null);
         const result = await removeKey(provider);
         setRemoving(false);
-        setAsking(false);
+        close();
         if (result.ok) onChanged(result.body);
         else setError(result.errors.key ?? result.message);
         // The question is gone either way; a refusal is read from its own alert.
@@ -229,25 +210,15 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
                     </p>
                 ) : null}
                 {asking ? (
-                    <div
+                    <Confirm
                         ref={question}
-                        tabIndex={-1}
-                        role="group"
-                        aria-label={`Remove ${name} key?`}
-                        className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
-                    >
-                        <p className="flex-1 text-ui">
-                            {`Remove this key? The agent stops using ${name} from your next message.`}
-                        </p>
-                        <div className="flex gap-2">
-                            <Button loading={removing} onClick={(event) => void remove(event)}>
-                                Remove key
-                            </Button>
-                            <Button variant="text" disabled={removing} onClick={keep}>
-                                Keep it
-                            </Button>
-                        </div>
-                    </div>
+                        label={`Remove ${name} key?`}
+                        question={`Remove this key? The agent stops using ${name} from your next message.`}
+                        confirmLabel="Remove key"
+                        busy={removing}
+                        onConfirm={(event) => void remove(event)}
+                        onKeep={keep}
+                    />
                 ) : null}
                 {error === null ? null : (
                     <p id={errorId} role="alert" className="text-small text-danger">
@@ -309,26 +280,13 @@ export function AiPane() {
 
     if (ai === null) {
         return (
-            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
-                {failure === null ? (
-                    <p role="status" className="flex items-center gap-2">
-                        <Spinner />
-                        Loading
-                    </p>
-                ) : (
-                    <div className="flex flex-col items-start gap-3">
-                        <p className="text-danger">{failure}</p>
-                        <Button
-                            onClick={() => {
-                                setFailure(null);
-                                setAttempt((count) => count + 1);
-                            }}
-                        >
-                            Try again
-                        </Button>
-                    </div>
-                )}
-            </div>
+            <PaneLoading
+                failure={failure}
+                onRetry={() => {
+                    setFailure(null);
+                    setAttempt((count) => count + 1);
+                }}
+            />
         );
     }
 

@@ -1,7 +1,7 @@
 // The settings routes of the AI agent (docs/architecture/agent.md). A key is only ever sent from here and never kept:
 // nothing in this file, in the page props or in storage holds one after the request has gone.
 import { isModel, isProvider } from '@/features/agent/api';
-import { isRecord, send } from '@/lib/http';
+import { isRecord, loadPageProps, send } from '@/lib/http';
 import type { Model, Provider, ProviderState } from '@/types';
 import { saved } from './api';
 import type { Saved } from './api';
@@ -48,9 +48,8 @@ function parseKeyChange(body: unknown): KeyChange | null {
 
 /** The AI settings page as data, for the dialog that sits over another page. `version` is the page's asset version. */
 export async function loadAi(version: string | null): Promise<Saved<AiState>> {
-    const headers: Record<string, string> = { 'X-Inertia': 'true' };
-    if (version !== null) headers['X-Inertia-Version'] = version;
-    return saved(await send('GET', '/settings/ai', undefined, { headers }), parseAiState, 'ai');
+    const result = await loadPageProps('/settings/ai', version);
+    return saved(result, (props) => parseAiState({ props }), 'ai');
 }
 
 export async function saveKey(provider: Provider, key: string): Promise<Saved<KeyChange>> {

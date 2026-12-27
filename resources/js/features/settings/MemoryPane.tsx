@@ -2,7 +2,6 @@ import { usePage } from '@inertiajs/react';
 import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Spinner } from '@/components/ui/Spinner';
 import { Switch } from '@/components/ui/Switch';
 import { isValidTimeZone, wallAt } from '@/features/calendar/zone';
 import { DeleteAll } from '@/features/memory/DeleteAll';
@@ -11,6 +10,7 @@ import { MemoryForm } from '@/features/memory/MemoryForm';
 import { MemoryRow } from '@/features/memory/MemoryRow';
 import { useMemorySettings } from '@/features/memory/useMemorySettings';
 import type { Memory, MemoryKind, SharedProps } from '@/types';
+import { PaneLoading } from './PaneLoading';
 
 const GROUP = 'mt-2 border-t border-hairline';
 const ROW = 'border-b border-hairline py-3';
@@ -33,23 +33,7 @@ export function MemoryPane() {
     const settings = useMemorySettings({ pane, top });
     const { data, failure, busy, problem, editing } = settings;
 
-    if (data === null) {
-        return (
-            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
-                {failure === null ? (
-                    <p role="status" className="flex items-center gap-2">
-                        <Spinner />
-                        Loading
-                    </p>
-                ) : (
-                    <div className="flex flex-col items-start gap-3">
-                        <p className="text-danger">{failure}</p>
-                        <Button onClick={settings.retry}>Try again</Button>
-                    </div>
-                )}
-            </div>
-        );
-    }
+    if (data === null) return <PaneLoading failure={failure} onRetry={settings.retry} />;
 
     const today = wallAt(Date.now(), timeZone).date;
 

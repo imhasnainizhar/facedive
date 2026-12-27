@@ -1,7 +1,7 @@
 // The connection and file routes of docs/architecture/slack-and-google.md. Connecting is a visit to /google/connect or
 // /slack/connect, not a call.
 
-import { GENERIC, UNREADABLE, isRecord, isString, send } from '@/lib/http';
+import { GENERIC, UNREADABLE, isRecord, isString, loadPageProps, send } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
 import type { Integrations, TaskFile } from '@/types';
 
@@ -37,18 +37,15 @@ function isConnections(value: unknown): value is Integrations {
     );
 }
 
-/** The prop `connectionSettings` of a page, or null when there is none. */
 export function connectionsIn(props: unknown): Integrations | null {
     return isRecord(props) && isConnections(props.connectionSettings) ? props.connectionSettings : null;
 }
 
 /** The connections page as data, for whoever is not on it. `version` is the page's asset version. */
 export async function loadConnections(version: string | null): Promise<Outcome<Integrations>> {
-    const headers: Record<string, string> = { 'X-Inertia': 'true' };
-    if (version !== null) headers['X-Inertia-Version'] = version;
-    const result = await send('GET', '/settings/connections', undefined, { headers });
+    const result = await loadPageProps('/settings/connections', version);
     if (!result.ok) return result;
-    const found = isRecord(result.value) ? connectionsIn(result.value.props) : null;
+    const found = connectionsIn(result.value);
     return found === null ? { ok: false, message: GENERIC, code: UNREADABLE } : { ok: true, value: found };
 }
 
@@ -60,7 +57,6 @@ export function googleLink(link: string | null): string | null {
     return protocol === 'https:' && onGoogle && username === '' && password === '' && port === '' ? link : null;
 }
 
-/** The body of POST /tasks/{id}/files: what Google's picker gave. */
 export type NewTaskFile = { driveId: string; name: string; mime: string; link: string };
 
 export type ConnectionsApi = {
