@@ -172,7 +172,14 @@ export type Memory = {
 export type Habit = { text: string; basis: string };
 /** The "Remembered" line of a turn. */
 export type Remembered = { id: string; text: string; forgotten: boolean };
-export type MemorySettingsProps = { memories: Memory[]; habits: Habit[]; learns: boolean; uses: boolean };
+export type MemorySettingsProps = {
+    memories: Memory[];
+    habits: Habit[];
+    learns: boolean;
+    uses: boolean;
+    /** Whether hours online are kept, also ones that make no habit yet. */
+    online: boolean;
+};
 export type Suggestion = {
     id: string;
     taskId: string | null;

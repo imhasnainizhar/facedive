@@ -24,7 +24,7 @@ type Suggestion = { id: string; taskId: string | null; title: string; dueOn: str
 ```
 | Method and path | Body | Success |
 |---|---|---|
-| GET /settings/memory | | page Settings, section memory, props memorySettings: { memories, habits, learns, uses } |
+| GET /settings/memory | | page Settings, section memory, props memorySettings: { memories, habits, learns, uses, online }; online says that hours online are kept, so there is something to delete |
 | POST /memories; PATCH, DELETE /memories/{id}; DELETE /memories | POST: { key, kind, text, happenedOn? }; PATCH the same without key | 201/200 { memory }; 204 |
 | PATCH /settings/memory | { learns?, uses? } | 200 |
 | POST /online | | 204; the browser calls it at most every 10 minutes while the page is visible and was used |
