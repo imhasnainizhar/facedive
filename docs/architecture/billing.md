@@ -1,4 +1,4 @@
-Rev: 8 | Updated: 2026-12-27
+Rev: 9 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -79,11 +79,12 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 |---|---|---|
 | shared prop `agent` | null | as in self-host; `ready` means Facedive has a key |
 | shared props `runs`, `connections` | sent as they are, so that old runs, routines and connections stay visible | as in self-host |
-| starting, changing or repeating work of the AI, a run, a draft or learning | 403 `pro_only` | allowed; 402 `no_money` when nothing is left |
+| starting, changing or repeating work of the AI, a run, a draft or learning | 403 `pro_only` | allowed; 402 `no_money` when nothing is left, except planning a run for later, which only warns (PLN-25) |
 | reading old chats, memories, runs; deleting them; stopping a run; removing a routine or connection | allowed | allowed |
 | undoing or keeping a change to one's own tasks | allowed, except bringing back a run | allowed |
 | connecting an app, a new routine | 403 `pro_only` | allowed |
 | `/mcp` | an error that says Pro is needed; the connection stays | allowed |
+| Pro ends in the middle of a turn | the turn stops with notice `needs_pro` and keeps what was done | |
 | a run planned for a day without Pro | failed, notice `needs_pro` | runs |
 | entering an AI key | 404 for everyone | 404 for everyone |
 
