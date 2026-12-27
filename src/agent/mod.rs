@@ -5,6 +5,7 @@ pub mod actions;
 pub mod changes;
 pub mod input;
 pub mod item;
+pub mod meter;
 pub mod notice;
 pub mod prompt;
 pub mod providers;
@@ -17,11 +18,10 @@ use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 
-use crate::config::facedive::Facedive;
 use crate::http::payloads::{AgentStatePayload, ModelPayload};
 use crate::memory;
 use crate::memory::suggest::Draft;
-use crate::models::{AiChat, AiTurn, NoticeCode, Provider, User};
+use crate::models::{AiChat, AiTurn, Feature, NoticeCode, Provider, User};
 
 const MAX_CHATS_LISTED: u64 = 50;
 
@@ -45,17 +45,15 @@ pub struct NewTurn {
     pub model: Option<ModelChoice>,
 }
 
-/// The shared prop `agent`: `None` on the platform, where nothing about the agent is shown (BR-AGT-34).
+/// The shared prop `agent`: `None` for a person who may not use it, a Basic one on the platform (BR-AGT-34).
 pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
-    let config = laravel::config();
-    let facedive = config.section::<Facedive>();
-    if !facedive.agent_on() {
+    if !user.can(Feature::Agent) {
         return Ok(None);
     }
 
     Ok(Some(AgentStatePayload {
         ready: !providers::connected(user).await?.is_empty(),
-        model: ModelPayload::default_of(user),
+        model: providers::default_model(user),
         learns: user.learns,
     }))
 }
@@ -67,7 +65,8 @@ pub struct Sent {
     pub repeated: bool,
 }
 
-/// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`.
+/// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`; on the platform
+/// 403 `pro_only` and 402 `no_money`.
 pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
     send_as(user, input, None).await
 }
@@ -89,8 +88,14 @@ pub(crate) async fn send_as(user: &User, input: &NewTurn, draft: Option<Draft>) 
         Some(id) => Some(AiChat::find_own(user, &id.to_string()).await?),
         None => None,
     };
+    if !user.can(Feature::Agent) {
+        return Err(refusal::pro_only());
+    }
     let model = model_for(user, chat.as_ref(), input.model.as_ref()).await?;
     let provider = providers::provider_for(user, model.provider).await?;
+    if !meter::can_pay(user.id).await? {
+        return Err(refusal::no_money());
+    }
     let context = prompt::context(user, chat.as_ref()).await?;
 
     let sent = match store(user, chat, (input.key, &message, draft), &model, &context).await {
@@ -208,9 +213,10 @@ async fn repeat_of(user: &User, key: Uuid) -> laravel::Result<Option<Sent>> {
     }))
 }
 
-/// The model picked with this message, else the chat's own, else the person's default (BR-AGT-25).
+/// The model picked with this message, else the chat's own, else the person's default (BR-AGT-25). On the platform a chat
+/// whose model is no longer offered goes on with the default.
 async fn model_for(user: &User, chat: Option<&AiChat>, picked: Option<&ModelChoice>) -> laravel::Result<ModelPayload> {
-    let known = chat.map(ModelPayload::from).or_else(|| ModelPayload::default_of(user));
+    let known = providers::model_in(user, chat);
 
     let Some(picked) = picked else {
         return match known {
@@ -224,6 +230,10 @@ async fn model_for(user: &User, chat: Option<&AiChat>, picked: Option<&ModelChoi
     };
     if let Some(known) = known.filter(|known| known.provider == picked.provider && known.id == picked.id) {
         return Ok(known);
+    }
+
+    if !providers::offers(picked.provider, &picked.id) {
+        return Err(refusal::conflict("no_model", "Choose one of the models on the list."));
     }
 
     // A model that is not listed was typed by name, and is shown as typed (BH-AGT-26).

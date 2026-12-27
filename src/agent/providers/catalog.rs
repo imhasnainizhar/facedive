@@ -39,14 +39,22 @@ const NOT_FOR_CHAT: [&str; 13] = [
     "instruct",
 ];
 
-/// The first of these the key can use is the default, in this order (docs/architecture/agent.md, "Decisions").
-const PREFERRED: [(Provider, &[&str]); 3] = [
+/// The first of these the key can use is the default, in this order (docs/architecture/agent.md, "Decisions"). Ids, and
+/// the names their providers give them.
+const PREFERRED: [(Provider, &[(&str, &str)]); 3] = [
     (
         Provider::Anthropic,
-        &["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6"],
+        &[
+            ("claude-opus-5-6", "Claude Opus 5.6"),
+            ("claude-opus-5-5", "Claude Opus 5.5"),
+            ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+        ],
     ),
-    (Provider::Openai, &["gpt-6.2-sol", "gpt-6-luna"]),
-    (Provider::Google, &["gemini-4-hydrogen"]),
+    (
+        Provider::Openai,
+        &[("gpt-6.2-sol", "gpt-6.2-sol"), ("gpt-6-luna", "gpt-6-luna")],
+    ),
+    (Provider::Google, &[("gemini-4-hydrogen", "Gemini 4 Hydrogen")]),
 ];
 
 /// The models `key` can use at a hosted provider.
@@ -140,9 +148,15 @@ fn can_chat(id: &str) -> bool {
 
 /// The model to start with among `listed` (newest first): the first preferred one, else the newest.
 pub fn default_of(provider: Provider, listed: &[ProviderModel]) -> Option<&ProviderModel> {
+    preferred(provider)
+        .find_map(|(id, _)| listed.iter().find(|model| model.id == id))
+        .or_else(|| listed.first())
+}
+
+/// The preferred models of `provider`, best first, as id and name.
+pub fn preferred(provider: Provider) -> impl Iterator<Item = (&'static str, &'static str)> {
     PREFERRED
         .iter()
-        .find(|(of, _)| *of == provider)
-        .and_then(|(_, ids)| ids.iter().find_map(|id| listed.iter().find(|model| model.id == *id)))
-        .or_else(|| listed.first())
+        .filter(move |(of, _)| *of == provider)
+        .flat_map(|(_, models)| models.iter().copied())
 }
