@@ -1,3 +1,5 @@
+use std::convert::Infallible;
+use std::fmt;
 use std::str::FromStr;
 
 use laravel::config::{Env, Section};
@@ -90,7 +92,7 @@ impl FromStr for LocalAiUrl {
     }
 }
 
-/// Never parses: reading `FACEDIVE_RUNS_STAND_IN_URL` as this records a start-up problem naming the variable.
+/// Never parses: reading a stand-in server's variable as this records a start-up problem naming the variable.
 struct OnlyWhenLocal;
 
 impl FromStr for OnlyWhenLocal {
@@ -111,6 +113,41 @@ impl FromStr for NotOnThePlatform {
         Err("the platform has no local model server, so leave it empty")
     }
 }
+
+/// A key that never shows in debug output.
+#[derive(Clone)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+impl FromStr for Secret {
+    type Err = Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(value.to_owned()))
+    }
+}
+
+/// What it takes to be paid through Stripe (docs/architecture/billing.md, "Configuration").
+#[derive(Clone, Copy, Debug)]
+pub struct Payments<'a> {
+    pub base_url: &'a str,
+    pub secret_key: &'a str,
+    pub webhook_secret: &'a str,
+    pub pro_price: &'a str,
+}
+
+const STRIPE_GROUP: [&str; 3] = ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRO_PRICE"];
 
 /// Facedive's own settings, read from the environment at start-up. A bad value stops the server.
 #[derive(Clone, Debug, Section)]
@@ -133,6 +170,21 @@ pub struct Facedive {
     /// Local checks only: all three powers of agent runs go to this stand-in server (docs/architecture/runs.md).
     #[env("FACEDIVE_RUNS_STAND_IN_URL")]
     pub runs_stand_in_url: Option<LocalAiUrl>,
+
+    /// Platform only, as the next two: all of them or none.
+    #[env("STRIPE_SECRET_KEY")]
+    pub stripe_secret_key: Option<Secret>,
+
+    #[env("STRIPE_WEBHOOK_SECRET")]
+    pub stripe_webhook_secret: Option<Secret>,
+
+    /// Stripe's id of the monthly 30 dollar price.
+    #[env("STRIPE_PRO_PRICE")]
+    pub stripe_pro_price: Option<String>,
+
+    /// Local checks only: a stand-in server that answers for Stripe.
+    #[env("FACEDIVE_STRIPE_STAND_IN_URL")]
+    pub stripe_stand_in_url: Option<LocalAiUrl>,
 }
 
 impl Facedive {
@@ -151,9 +203,19 @@ impl Facedive {
     pub fn check_env(env: &Env) {
         if env.get::<String>("FACEDIVE_MODE").as_deref() == Some("platform") {
             env.get::<NotOnThePlatform>("FACEDIVE_LOCAL_AI_URL");
+
+            let (set, missing): (Vec<_>, Vec<_>) = STRIPE_GROUP
+                .into_iter()
+                .partition(|name| env.get::<String>(name).is_some());
+            if !set.is_empty() {
+                for name in missing {
+                    env.require::<String>(name);
+                }
+            }
         }
         if env.get::<String>("APP_ENV").as_deref() != Some("local") {
             env.get::<OnlyWhenLocal>("FACEDIVE_RUNS_STAND_IN_URL");
+            env.get::<OnlyWhenLocal>("FACEDIVE_STRIPE_STAND_IN_URL");
         }
     }
 
@@ -165,6 +227,23 @@ impl Facedive {
     /// The stand-in server that stands for every provider of agent runs, if this is a local installation that has one.
     pub fn runs_stand_in(&self) -> Option<&str> {
         self.runs_stand_in_url.as_ref().map(LocalAiUrl::as_str)
+    }
+
+    /// `None` in self-host, and on a platform that cannot be paid yet.
+    pub fn payments(&self) -> Option<Payments<'_>> {
+        if self.mode != Mode::Platform {
+            return None;
+        }
+
+        Some(Payments {
+            base_url: self
+                .stripe_stand_in_url
+                .as_ref()
+                .map_or("https://api.stripe.com", LocalAiUrl::as_str),
+            secret_key: self.stripe_secret_key.as_ref()?.as_str(),
+            webhook_secret: self.stripe_webhook_secret.as_ref()?.as_str(),
+            pro_price: self.stripe_pro_price.as_deref()?,
+        })
     }
 
     /// Plans, prices, credits and limits are shown to people only on the platform (BR-ACC-02).

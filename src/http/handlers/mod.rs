@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod ai_settings;
 pub mod auth;
+pub mod billing;
 pub mod done_tasks;
 pub mod events;
 pub mod pages;

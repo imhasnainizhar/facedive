@@ -62,6 +62,15 @@ pub enum TakenBack {
     Dispute,
 }
 
+impl TakenBack {
+    fn kind(self) -> CreditKind {
+        match self {
+            Self::Refund => CreditKind::Refund,
+            Self::Dispute => CreditKind::Dispute,
+        }
+    }
+}
+
 /// What the person can still spend. Ask before each step and before a run is offered.
 pub async fn left(user_id: Uuid) -> laravel::Result<Left> {
     let user = User::find(user_id).await?.or_abort(404)?;
@@ -214,12 +223,27 @@ pub async fn add_credits(user_id: Uuid, pack: CreditPack, payment_intent: &str) 
 /// Takes `micros` of credits back after a refund or a dispute, below zero when they were used (BR-PLN-18). `source` is
 /// Stripe's id of the refund or the dispute. `false` when that one was taken back before.
 pub async fn take_back(user_id: Uuid, why: TakenBack, source: &str, micros: i64) -> laravel::Result<bool> {
-    let kind = match why {
-        TakenBack::Refund => CreditKind::Refund,
-        TakenBack::Dispute => CreditKind::Dispute,
-    };
+    change_credits(user_id, why.kind(), source, -micros).await
+}
 
-    change_credits(user_id, kind, source, -micros).await
+/// Undoes `take_back`, because the refund failed or the dispute was won. `false` when nothing was taken back for
+/// `source`, or it was given back before.
+pub async fn give_back(user_id: Uuid, why: TakenBack, source: &str) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        lock(user_id).await?;
+
+        let taken = CreditEntry::query()
+            .filter(CreditEntry::user_id.eq(user_id))
+            .filter(CreditEntry::kind.eq(why.kind()) & CreditEntry::source.eq(source))
+            .first()
+            .await?;
+
+        match taken {
+            Some(taken) => change_credits(user_id, CreditKind::Returned, source, -taken.micros).await,
+            None => Ok(false),
+        }
+    })
+    .await
 }
 
 /// Locks the person's wallet row until the transaction ends, making the row first if there is none.

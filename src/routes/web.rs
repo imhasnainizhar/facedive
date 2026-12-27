@@ -1,10 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
+    agent, ai_settings, auth, billing, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
 };
-use crate::http::middleware::agent_gate;
+use crate::http::middleware::{agent_gate, billing_gate};
 
 /// Every route of docs/architecture/interface-contract.md. Handlers that answer 501 are not built yet.
 pub fn routes(route: &mut Router) {
@@ -81,6 +82,23 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/runs", run_settings::show);
             route.post("/settings/runs/routines", run_settings::save_routine);
             route.delete("/settings/runs/routines/{id}", run_settings::remove_routine);
+        });
+    });
+
+    // Plans exist only on the platform: in self-host the gate answers 404 before anything else (BR-ACC-02).
+    route.middleware(billing_gate).group(|route| {
+        route.middleware(Authenticate).group(|route| {
+            route.get("/settings/plan", billing::show);
+
+            // Each of these asks Stripe, which counts our calls for everyone together.
+            route
+                .middleware(Throttle::per_minute(30).bucket("billing"))
+                .group(|route| {
+                    route.post("/billing/upgrade", billing::upgrade);
+                    route.post("/billing/credits", billing::buy_credits);
+                    route.post("/billing/portal", billing::open_portal);
+                    route.post("/billing/refresh", billing::refresh);
+                });
         });
     });
 

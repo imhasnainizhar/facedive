@@ -10,17 +10,19 @@ pub enum CreditKind {
     Purchase,
     Refund,
     Dispute,
+    /// Undoes a refund that failed or a dispute that was won (BR-PLN-18).
+    Returned,
     Use,
 }
 
-/// One change of a person's credits: above zero for a purchase, below zero for the rest. Never updated.
+/// One change of a person's credits: above zero for a purchase or a return, below zero for the rest. Never updated.
 #[model]
 pub struct CreditEntry {
     pub id: Uuid,
     pub user_id: Uuid,
     pub kind: CreditKind,
     pub micros: i64,
-    /// Unique per kind: Stripe's id of the payment, refund or dispute, or the kind and source of the usage entry.
+    /// Unique per kind: Stripe's id of the payment, refund or dispute (also for its return), or the kind and source of the usage entry.
     pub source: String,
     pub created_at: Timestamp,
 }
