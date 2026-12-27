@@ -136,7 +136,7 @@ async fn no_token_or_an_ended_connection_gets_nothing(app: Application) -> larav
     // The same token works until the person disconnects the app, and then it is refused from the next request on.
     let before = list(Some(&token)).await;
     before.assert_successful();
-    assert_eq!(before.json()["result"]["tools"].as_array().map(Vec::len), Some(7));
+    assert_eq!(before.json()["result"]["tools"].as_array().map(Vec::len), Some(10));
 
     grants::end(&owner, &connection.id.to_string()).await?;
     let after = list(Some(&token)).await;
@@ -453,7 +453,10 @@ async fn the_older_handshake_and_a_call_after_it(app: Application) -> laravel::R
             "edit_task",
             "add_event",
             "edit_event",
-            "ask_to_delete"
+            "ask_to_delete",
+            "take_due_work",
+            "finish_work",
+            "report_schedules"
         ]
     );
     for tool in &tools {

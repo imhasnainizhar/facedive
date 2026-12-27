@@ -13,10 +13,11 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::config::facedive::Facedive;
-use crate::models::{PowerKind, Run, RunState, User};
+use crate::models::{PowerKind, Run, RunPlan, RunState, User};
 use crate::runs::now;
 use crate::runs::power::{self, Way};
 
@@ -109,6 +110,27 @@ pub fn opening(power: PowerKind, starts_at: Timestamp) -> (RunState, Timestamp) 
 /// When an app that takes work now must have sent its result.
 pub fn reply_due(taken_at: Timestamp) -> Timestamp {
     taken_at + REPLY_MINUTES.minutes()
+}
+
+/// Takes back the work of a plan that waits for the person's own app, on `day` or altogether. `false` when none waits:
+/// work an app has taken goes on. An app taking it at this moment holds the row, so only one of the two happens.
+pub async fn withdraw_offers(plan: &RunPlan, day: Option<Date>) -> laravel::Result<bool> {
+    let now = now();
+    let mut offers = Run::query().filter(Run::plan_id.eq(plan.id) & Run::state.eq(RunState::Offered));
+    if let Some(day) = day {
+        offers = offers.filter(Run::slot_on.eq(day));
+    }
+
+    let withdrawn = update!(offers {
+        state: RunState::Stopped,
+        stop_requested_at: Some(now),
+        finished_at: Some(now),
+        check_at: None::<Timestamp>,
+        lease_until: None::<Timestamp>,
+    })
+    .await?;
+
+    Ok(withdrawn > 0)
 }
 
 /// Asks for a live run to stop; also answers for a run that already ended. The next steps send the interrupt. A run in
