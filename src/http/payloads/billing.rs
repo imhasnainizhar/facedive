@@ -43,14 +43,16 @@ pub struct PurchasePayload {
     pub id: Uuid,
     pub micros: i64,
     pub bought_at: Timestamp,
+    /// The part of the pack taken back by a refund or a dispute.
+    pub refunded_micros: i64,
 }
 
 impl PlanPayload {
     pub async fn of(user: &User) -> laravel::Result<Self> {
         let live = sync::live_subscription(user.id).await?;
         let left = wallet::left(user.id).await?;
-        let purchases = CreditEntry::query()
-            .filter(CreditEntry::user_id.eq(user.id) & CreditEntry::kind.eq(CreditKind::Purchase))
+        let credits = CreditEntry::query()
+            .filter(CreditEntry::user_id.eq(user.id) & CreditEntry::kind.ne(CreditKind::Use))
             .order_by(CreditEntry::created_at.desc())
             .get()
             .await?;
@@ -78,12 +80,20 @@ impl PlanPayload {
             left_micros: left.micros,
             credit_micros: left.credit_micros,
             held_micros: left.held_micros,
-            purchases: purchases
+            purchases: credits
                 .iter()
-                .map(|bought| PurchasePayload {
-                    id: bought.id,
-                    micros: bought.micros,
-                    bought_at: bought.created_at,
+                .filter(|entry| entry.kind == CreditKind::Purchase)
+                .map(|bought| {
+                    // What is taken back or returned is named after its payment.
+                    let of_purchase = format!("{}:", bought.source);
+                    let changes = credits.iter().filter(|entry| entry.source.starts_with(&of_purchase));
+
+                    PurchasePayload {
+                        id: bought.id,
+                        micros: bought.micros,
+                        bought_at: bought.created_at,
+                        refunded_micros: -changes.map(|entry| entry.micros).sum::<i64>(),
+                    }
                 })
                 .collect(),
         })

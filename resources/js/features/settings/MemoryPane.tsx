@@ -94,9 +94,9 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                 tabIndex={-1}
                 className="mt-3 flex flex-col border-t border-hairline focus-visible:outline-2 focus-visible:outline-accent-text"
             >
-                {basic ? (
-                    <div className="pt-5">{needs}</div>
-                ) : (
+                {basic ? <div className="pt-5">{needs}</div> : null}
+                {/* Without Pro a switch can only be turned off, so only one that is on is offered. */}
+                {!basic || data.learns ? (
                     <>
                         <Switch
                             label="Learn from what I do here"
@@ -109,22 +109,26 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                             From your chats, tasks, calendar and time online. Turning this off keeps what is already
                             remembered.
                         </p>
-                        <Switch
-                            label="Let the agent use my memories"
-                            checked={data.uses}
-                            loading={busy === 'uses'}
-                            onChange={(on) => void settings.flip('uses', on)}
-                            className="pt-4"
-                        />
-                        <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-ui text-secondary">
-                            <li>Memories are sent to the AI provider you chose with each message.</li>
-                            <li>Learning from a chat makes one more small request to that provider.</li>
-                            <li>
-                                Time online is only a hint, not your working hours. Facedive keeps just the hours of a
-                                day you used it, for 60 days.
-                            </li>
-                        </ul>
                     </>
+                ) : null}
+                {!basic || data.uses ? (
+                    <Switch
+                        label="Let the agent use my memories"
+                        checked={data.uses}
+                        loading={busy === 'uses'}
+                        onChange={(on) => void settings.flip('uses', on)}
+                        className="pt-4"
+                    />
+                ) : null}
+                {basic ? null : (
+                    <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-ui text-secondary">
+                        <li>Memories are sent to the AI provider you chose with each message.</li>
+                        <li>Learning from a chat makes one more small request to that provider.</li>
+                        <li>
+                            Time online is only a hint, not your working hours. Facedive keeps just the hours of a day
+                            you used it, for 60 days.
+                        </li>
+                    </ul>
                 )}
             </div>
             {problem === null ? null : wall !== null ? (

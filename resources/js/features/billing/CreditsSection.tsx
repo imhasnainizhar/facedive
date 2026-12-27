@@ -5,7 +5,7 @@ import type { PayState } from './PayButton';
 import { Section } from './Section';
 import { PACKS, billingApi } from './api';
 import type { Pack } from './api';
-import { dollars, longDate } from './format';
+import { dollars, longDate, refundWords } from './format';
 import { remember } from './payment';
 import type { Pay } from './usePay';
 
@@ -80,12 +80,18 @@ export function PurchasesSection({ purchases, zone }: { purchases: PlanInfo['pur
     return (
         <Section title="Bought">
             <ul className="flex w-full max-w-[420px] flex-col">
-                {purchases.map((bought) => (
-                    <li key={bought.id} className="flex justify-between gap-3 py-1 text-ui tabular-nums">
-                        <span>{longDate(bought.boughtAt, zone)}</span>
-                        <span>{dollars(bought.micros)} before tax</span>
-                    </li>
-                ))}
+                {purchases.map((bought) => {
+                    const refunded = refundWords(bought.micros, bought.refundedMicros);
+                    return (
+                        <li key={bought.id} className="flex justify-between gap-3 py-1 text-ui tabular-nums">
+                            <span>{longDate(bought.boughtAt, zone)}</span>
+                            <span className="flex flex-col items-end">
+                                <span>{dollars(bought.micros)} before tax</span>
+                                {refunded === null ? null : <span className="text-secondary">{refunded}</span>}
+                            </span>
+                        </li>
+                    );
+                })}
             </ul>
         </Section>
     );

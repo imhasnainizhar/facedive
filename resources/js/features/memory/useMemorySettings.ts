@@ -9,7 +9,7 @@ import type { MemoryValues } from './drafts';
 import type { MemoryFormProps } from './MemoryForm';
 import { loadMemorySettings, parseMemorySettings } from './settings';
 import { agentOf } from '@/features/agent/store';
-import { billingWall } from '@/features/billing/access';
+import { billingWall, useNeedsPro } from '@/features/billing/access';
 import { useStatus } from '@/features/agent/status';
 import { sameSession, sessionNow } from '@/features/runs/session';
 import type { FieldErrors, Outcome } from '@/lib/http';
@@ -28,6 +28,7 @@ type Refs = { pane: RefObject<HTMLElement | null>; top: RefObject<HTMLElement | 
 
 export function useMemorySettings({ pane, top }: Refs) {
     const page = usePage<SharedProps>();
+    const basic = useNeedsPro();
     const owner = page.props.user?.id ?? '';
     const version = page.version ?? null;
     const [data, setData] = useState<MemorySettingsProps | null>(() => parseMemorySettings({ props: page.props }));
@@ -177,6 +178,13 @@ export function useMemorySettings({ pane, top }: Refs) {
         if (result === null) return;
         setBusy(null);
         if (!result.ok) return setProblem(result);
+        // Without Pro the switch goes once it is off, and the focus with it.
+        if (basic) {
+            after.current = {
+                opens: which,
+                said: which === 'learns' ? 'Learning turned off' : 'Memory use turned off',
+            };
+        }
         update((now) => ({ ...now, [which]: on }));
     }
 

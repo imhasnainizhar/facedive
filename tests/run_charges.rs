@@ -17,6 +17,7 @@ use laravel::str::uuid7;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::date;
+use serde_json::Value;
 
 const CENT: i64 = 10_000;
 const LIMIT_CENTS: i32 = 200;
@@ -233,6 +234,28 @@ async fn every_end_of_a_run_frees_its_limit_and_charges_what_it_cost(app: Applic
         assert_eq!(left.held_micros, 0, "{course:?}");
         let cost = charged.map_or(0, |(micros, _)| micros);
         assert_eq!(left.micros, ALLOWANCE_MICROS - cost, "{course:?}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn a_run_on_facedives_key_sends_nobody_to_the_providers_pages(app: Application) -> laravel::Result<()> {
+    for course in [Course::StartUnknown, Course::StopUnconfirmed] {
+        let (owner, plan) = planned(&app, PowerKind::Claude).await?;
+        let provider = FakePower::default();
+        claim_due().await?;
+        take(course, &app, &provider, &owner, &run_of(&plan).await?).await?;
+        let run = until_it_ends(&app, &provider, &plan).await?;
+
+        let detail = app.get(format!("/runs/{}", run.id)).acting_as(&owner).await.json();
+        let shown = &detail["run"];
+
+        assert!(run.session_id.is_some(), "{course:?}");
+        assert_eq!(shown["url"], Value::Null, "{course:?}");
+        let message = shown["reason"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("AI usage"), "{course:?}: {message}");
+        assert!(!message.contains("provider's page"), "{course:?}: {message}");
     }
 
     Ok(())

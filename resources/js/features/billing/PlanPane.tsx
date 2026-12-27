@@ -2,6 +2,7 @@
 // payment company's own page (BR-PLN-05).
 
 import { usePage } from '@inertiajs/react';
+import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { isValidTimeZone } from '@/features/calendar/zone';
@@ -29,6 +30,12 @@ export function PlanPane() {
         if (code === 'already_pro' || code === 'other_subscription' || code === 'pro_only') void load();
     });
     const notice = { back, checking, onCheck: () => void check() };
+    const refusal = useRef<HTMLParagraphElement>(null);
+
+    // The pressed button was disabled while it asked, so the focus fell to the page: it goes to the answer.
+    useEffect(() => {
+        if (error !== null) refusal.current?.focus();
+    }, [error]);
 
     if (info === null) {
         return (
@@ -64,7 +71,12 @@ export function PlanPane() {
                 </p>
             )}
             {error === null ? null : (
-                <p role="alert" className="mt-3 text-ui text-danger">
+                <p
+                    ref={refusal}
+                    tabIndex={-1}
+                    role="alert"
+                    className="mt-3 rounded-row text-ui text-danger focus-visible:outline-2 focus-visible:outline-accent-text"
+                >
                     {error}
                 </p>
             )}

@@ -11,7 +11,7 @@ import { SuggestionList } from '@/features/suggestions/SuggestionList';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
 import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
 import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
-import { NeedsPro } from '@/features/billing/NeedsPro';
+import { NeedsPro, goToPlan } from '@/features/billing/NeedsPro';
 import { useNeedsPro } from '@/features/billing/access';
 import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
@@ -144,7 +144,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
     const needsPro = useNeedsPro();
-    const [askedForRun, setAskedForRun] = useState(false);
+    /** The Pro feature a Basic person asked for here. */
+    const [wall, setWall] = useState<'agent' | 'runs' | null>(null);
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
     const reported = useReported(owner);
     const openedRun = useOpenRun();
@@ -267,7 +268,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
     function newRun(date: IsoDate) {
         if (needsPro) {
-            setAskedForRun(true);
+            setWall('runs');
             return;
         }
         close();
@@ -301,6 +302,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function planWeek() {
+        if (needsPro) {
+            setWall('agent');
+            return;
+        }
         const { actions } = agentOf(owner);
         // Without a model the panel says what is missing.
         if (agent?.ready === true) void actions.planWeek(weekStart);
@@ -426,7 +431,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    {view === 'calendar' && agentOn && !needsPro && weekEnd >= today ? (
+                    {view === 'calendar' && (agentOn || needsPro) && weekEnd >= today ? (
                         <PlanWeekButton owner={owner} onPlan={planWeek} />
                     ) : null}
                     {runsOn || needsPro ? (
@@ -552,8 +557,12 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             {runsOn ? <RunPanel /> : null}
 
-            <Dialog open={askedForRun} onClose={() => setAskedForRun(false)} title="Agent run">
-                <NeedsPro feature="runs" onSeePlan={() => router.visit('/settings/plan')} className="px-5 pb-5" />
+            <Dialog
+                open={wall !== null}
+                onClose={() => setWall(null)}
+                title={wall === 'agent' ? 'Plan my week' : 'Agent run'}
+            >
+                <NeedsPro feature={wall ?? 'runs'} onSeePlan={goToPlan} className="px-5 pb-5" />
             </Dialog>
 
             {listing ? (
@@ -597,6 +606,11 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onDelete={() => live !== null && remove(live.kind, live.item)}
                     onClose={close}
                     onRefusedLate={refusedLate}
+                    onSeePlan={(kept) => {
+                        // Kept above the page, so what was typed is there again on the way back.
+                        data.keepDraft(kept);
+                        goToPlan();
+                    }}
                 />
             )}
         </div>

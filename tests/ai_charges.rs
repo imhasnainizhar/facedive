@@ -9,14 +9,15 @@ use app::agent::run;
 use app::billing::{ALLOWANCE_MICROS, prices, wallet};
 use app::memory::learn::{self, Learned, Learner};
 use app::models::{AiChat, AiTurn, Plan, Provider, Task, TurnStatus, UnpaidRequest, UsageEntry, UsageKind, User};
-use common::{chat_of, person};
+use common::{chat_of, in_own_database, person};
 use laravel::ai::{
     Agent, FinishReason, ProviderTarget, RateLimited, Reply, StepEvent, StepRequest, StepResponse, StepStream,
     TextProvider, ToolCall, Usage,
 };
+use laravel::db::{self, Connection};
 use laravel::http::client;
 use laravel::model::{create, update};
-use laravel::str::uuid7;
+use laravel::str::{Uuid, uuid7};
 use laravel::stream::{self, StreamExt};
 use laravel::task;
 use laravel::testing::prelude::*;
@@ -92,6 +93,10 @@ enum Say {
     Uses(Usage),
     Hang,
     Limit,
+    /// A real request to a port nobody listens on.
+    Unreachable,
+    /// Pro ends while the step is being answered.
+    ProEnds(Uuid),
 }
 
 /// A provider that streams a script, one entry a step, and counts the requests by the entries that are left.
@@ -127,6 +132,12 @@ impl TextProvider for Script {
                 Say::Uses(usage) => answer.usage = usage,
                 Say::Hang => return Ok(stream::iter(events).chain(stream::once(std::future::pending())).boxed()),
                 Say::Limit => return Err(RateLimited::new("anthropic", "Too many requests", None).into()),
+                Say::Unreachable => {
+                    client::get("http://127.0.0.1:1/").await?;
+                }
+                Say::ProEnds(id) => {
+                    update!(User::query().filter(User::id.eq(id)) { plan: Plan::Basic }).await?;
+                }
             }
         }
         events.push(Ok(StepEvent::Finish(answer)));
@@ -279,6 +290,151 @@ async fn a_request_the_provider_refused_costs_nothing(app: Application) -> larav
 }
 
 #[laravel::test(app = platform)]
+async fn a_request_that_never_left_costs_nothing(app: Application) -> laravel::Result<()> {
+    let user = on_pro(&app).await?;
+
+    let (turn, _) = started(&chat_of(&user).await?, vec![vec![Say::Unreachable]]).await?;
+    assert_eq!(ended(&turn).await?["notice"]["code"], "unavailable");
+
+    assert!(charges(&user, UsageKind::Turn).await?.is_empty());
+    assert_eq!(UnpaidRequest::query().count().await?, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn a_turn_cut_because_pro_ended_says_so(app: Application) -> laravel::Result<()> {
+    let user = on_pro(&app).await?;
+
+    let (turn, script) = started(
+        &chat_of(&user).await?,
+        vec![
+            vec![
+                Say::ProEnds(user.id),
+                Say::AddTask("Report"),
+                Say::Uses(used(9_000, 700)),
+            ],
+            vec![Say::Words("Never sent")],
+        ],
+    )
+    .await?;
+    let ended = ended(&turn).await?;
+
+    assert_eq!(ended["status"], "stopped");
+    assert_eq!(ended["notice"]["code"], "needs_pro");
+    assert_eq!(Task::query().filter(Task::user_id.eq(user.id)).count().await?, 1);
+    assert_eq!(script.0.lock().unwrap().len(), 1);
+
+    Ok(())
+}
+
+const APART: &str = "ai_charges_stop";
+
+/// The platform with a database of its own, named as `in_own_database` names it: there a row can be held against a turn.
+fn platform_apart() -> Application {
+    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
+    let server = base.rsplit_once('/').expect("a database URL").0;
+
+    app::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_ENV", "testing"),
+            ("CACHE_STORE", "memory"),
+            ("SESSION_DRIVER", "memory"),
+            ("QUEUE_CONNECTION", "sync"),
+            ("INERTIA_SSR", "false"),
+            ("FACEDIVE_MODE", "platform"),
+            ("FACEDIVE_ANTHROPIC_KEY", "sk-ant-of-facedive"),
+        ])
+        .with_env(
+            "DATABASE_URL",
+            format!("{server}/facedive_{APART}_{}", std::process::id()),
+        )
+        .create()
+}
+
+/// Stops the turn while its runner waits for a row of `table`, then lets the row go and answers what was charged.
+async fn stopped_while_held(
+    other: &Connection,
+    table: &str,
+    user: &User,
+    steps: Vec<Vec<Say>>,
+) -> laravel::Result<(Vec<(i64, bool)>, u64)> {
+    let turn = create!(AiTurn {
+        chat_id: chat_of(user).await?.id,
+        user_id: user.id,
+        idempotency_key: uuid7(),
+        message: "Plan my week",
+        provider: Provider::Anthropic,
+        model: MODEL,
+        beat_at: laravel::now().timestamp(),
+    })
+    .await?;
+    let mut held = other.begin().await?;
+    held.query(db::AssertSqlSafe(format!("SELECT 1 FROM {table} FOR UPDATE")))
+        .select()
+        .await?;
+    let script = Script(Arc::new(Mutex::new(steps.into())));
+    run::start(turn.clone(), ProviderTarget::custom_named("anthropic", script)).await?;
+    for _ in 0..500 {
+        let waiting: Option<i64> = other
+            .query(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .scalar()
+            .await?;
+        if waiting >= Some(1) {
+            break;
+        }
+        task::sleep(10.milliseconds()).await;
+    }
+
+    run::stop(&turn).await?;
+    held.commit().await?;
+    ended(&turn).await?;
+    // A write the stop left behind lands now.
+    task::sleep(200.milliseconds()).await;
+
+    let charged = charges(user, UsageKind::Turn)
+        .await?
+        .iter()
+        .filter(|entry| entry.source.starts_with(&turn.id.to_string()))
+        .map(|entry| (entry.micros, entry.estimated))
+        .collect();
+
+    Ok((charged, UnpaidRequest::query().count().await?))
+}
+
+#[laravel::test(app = platform_apart)]
+async fn a_stop_between_two_steps_keeps_the_real_cost_and_charges_nothing_unsent(
+    app: Application,
+) -> laravel::Result<()> {
+    let first = used(9_000, 700);
+    let (closing, opening) = in_own_database(&app, APART, async || {
+        let user = on_pro(&app).await?;
+        let other = db::default_connection()?;
+        let steps = vec![
+            vec![Say::AddTask("Report"), Say::Uses(first.clone())],
+            vec![Say::Words("Never sent")],
+        ];
+        // The charge of the first step waits for the wallet.
+        let closing = stopped_while_held(&other, "wallets", &user, steps).await?;
+        // The row of the first request waits for the person it names.
+        let opening = stopped_while_held(&other, "users", &user, vec![vec![Say::Words("Never sent")]]).await?;
+
+        Ok((closing, opening))
+    })
+    .await?;
+
+    assert_eq!(closing, (vec![(cost(&first), false)], 0));
+    assert_eq!(opening, (vec![], 0));
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
 async fn a_message_nothing_can_pay_for_is_refused(app: Application) -> laravel::Result<()> {
     let user = on_pro(&app).await?;
     leave(&user, 0).await?;
@@ -326,6 +482,55 @@ async fn a_request_a_crash_left_behind_is_charged_once_and_a_running_one_is_left
     assert_eq!(charged.len(), 1);
     assert_eq!((charged[0].micros, charged[0].estimated), (5_000, true));
     assert_eq!(UnpaidRequest::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn a_row_that_cannot_be_charged_does_not_hold_up_the_others(app: Application) -> laravel::Result<()> {
+    let user = on_pro(&app).await?;
+    let other = person("bob@example.com").await?;
+    let turn_id = uuid7();
+    // Another person's charge already has this name, so charging the first row fails every time.
+    let taken = wallet::Work::Turn { turn_id, step: 0 };
+    wallet::charge(other.id, taken, MODEL, wallet::Cost::Real(1)).await?;
+    for step in [0, 1] {
+        create!(UnpaidRequest {
+            id: uuid7(),
+            user_id: user.id,
+            turn_id: Some(turn_id),
+            step: Some(step),
+            model: MODEL,
+            micros: 5_000,
+            created_at: laravel::now().timestamp(),
+        })
+        .await?;
+    }
+
+    app.travel(16.minutes());
+    learn::tick().await?;
+
+    assert_eq!(charges(&user, UsageKind::Turn).await?.len(), 1);
+    assert_eq!(UnpaidRequest::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn a_learning_answer_that_does_not_fit_is_charged_for_its_output(app: Application) -> laravel::Result<()> {
+    let user = on_pro(&app).await?;
+    says(&chat_of(&user).await?, "I like deep work before noon").await?;
+    // Cut at its longest length, so it is no JSON.
+    let usage = used(1_200, 4_000);
+    let fake = Learner::fake().script([Reply::text(r#"{"lessons":["#).with_usage(usage.clone())]);
+
+    app.travel(6.minutes());
+    learn::tick().await?;
+
+    fake.assert_prompted_times(1);
+    let charged = charges(&user, UsageKind::Learning).await?;
+    let costs: Vec<_> = charged.iter().map(|entry| (entry.micros, entry.estimated)).collect();
+    assert_eq!(costs, [(cost(&usage), false)]);
 
     Ok(())
 }

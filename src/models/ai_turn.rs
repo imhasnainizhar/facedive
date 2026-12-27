@@ -38,6 +38,7 @@ pub enum NoticeCode {
     LengthLimit,
     Interrupted,
     NoMoney,
+    NeedsPro,
     Other,
 }
 
@@ -56,6 +57,7 @@ impl NoticeCode {
             Self::LengthLimit => "The answer reached its longest length and stopped there. Ask it to go on.",
             Self::Interrupted => "The answer was interrupted. Try again.",
             Self::NoMoney => "The AI usage and credit are used up, so the answer stops here.",
+            Self::NeedsPro => "This needs Pro.",
             Self::Other => "Something went wrong. Try again.",
         }
     }

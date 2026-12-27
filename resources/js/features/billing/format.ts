@@ -5,6 +5,12 @@ export function dollars(micros: number): string {
     return `US$${(cents / 100).toFixed(2)}`;
 }
 
+/** What a purchase's line says about money given back; null for one that was kept. */
+export function refundWords(micros: number, refundedMicros: number): string | null {
+    if (refundedMicros <= 0) return null;
+    return refundedMicros >= micros ? 'Refunded' : `${dollars(refundedMicros)} refunded`;
+}
+
 export function longDate(instant: string, timeZone: string): string {
     const options = { day: 'numeric', month: 'long', year: 'numeric', timeZone } as const;
     return new Intl.DateTimeFormat('en', options).format(new Date(instant));

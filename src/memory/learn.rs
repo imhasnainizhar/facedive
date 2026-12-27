@@ -1,6 +1,6 @@
 //! Learning from chats: a separate small request once a chat has gone quiet (BR-MEM-06, 07, 09).
 
-use laravel::ai::{self, Agent, Schema, Usage};
+use laravel::ai::{self, Agent, Schema};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -11,11 +11,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::store::{self, Writer, sentence};
-use crate::agent::meter::{self, Metered};
+use crate::agent::meter::{self, Metered, Reported};
 use crate::agent::notice::classify_error;
 use crate::agent::providers;
+use crate::config::facedive::Facedive;
 use crate::http::payloads::ModelPayload;
-use crate::models::{AiChat, AiTurn, Feature, Memory, MemoryKind, MemorySource, NoticeCode, StoredPart, User};
+use crate::models::{AiChat, AiTurn, Feature, Memory, MemoryKind, MemorySource, NoticeCode, Plan, StoredPart, User};
 use crate::planner;
 
 const QUIET_MINUTES: i64 = 5;
@@ -134,6 +135,8 @@ async fn lease_next() -> laravel::Result<Option<AiChat>> {
 
 async fn next_due(now: Timestamp) -> laravel::Result<Option<AiChat>> {
     let quiet_since = now - QUIET_MINUTES.minutes();
+    // Where Basic has limits, its chats are left alone rather than leased every hour only to be put off.
+    let pro_only = laravel::config().section::<Facedive>().limits_on(Plan::Basic);
 
     // A running turn writes `beat_at` every second; one whose server died goes quiet like a finished one.
     db::query!(
@@ -141,6 +144,7 @@ async fn next_due(now: Timestamp) -> laravel::Result<Option<AiChat>> {
          FROM ai_chats chat
          JOIN users person ON person.id = chat.user_id
          WHERE person.learns
+            AND (NOT {pro_only} OR person.plan = 'pro')
             AND (chat.learn_after IS NULL OR chat.learn_after <= {now})
             AND NOT EXISTS (
                 SELECT 1 FROM ai_chats being_read
@@ -192,11 +196,12 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
             return put_off(&chat).await;
         }
     }
-    let answer = ask(&person, &model, prompt).await;
+    let reported = Reported::default();
+    let answer = ask(&person, &model, prompt, reported.clone()).await;
     if let Some(mut metered) = metered {
-        match &answer {
-            Ok((_, usage)) => metered.answered(usage),
-            Err(error) => metered.failed(error),
+        metered.answered(&reported.usage());
+        if let Err(error) = &answer {
+            metered.failed(error);
         }
         // A failed charge is made later, by `charge_left_behind`: what was learned is kept.
         if let Err(error) = metered.close().await {
@@ -205,7 +210,7 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
     }
 
     let learned = match answer {
-        Ok((learned, _)) => learned,
+        Ok(learned) => learned,
         Err(error) => {
             // Never the error itself: a provider can repeat the key or the person's words in it.
             let notice = classify_error(&error, model.provider);
@@ -324,7 +329,7 @@ fn prompt_of(person: &User, turns: &[AiTurn], known: &[Memory]) -> String {
     asked.join("\n")
 }
 
-async fn ask(person: &User, model: &ModelPayload, prompt: String) -> laravel::Result<(Learned, Usage)> {
+async fn ask(person: &User, model: &ModelPayload, prompt: String, reported: Reported) -> laravel::Result<Learned> {
     let answer = Learner
         .prompt(prompt)
         .provider(providers::provider_for(person, model.provider).await?)
@@ -333,11 +338,10 @@ async fn ask(person: &User, model: &ModelPayload, prompt: String) -> laravel::Re
         // Without a second step, an answer that does not fit the type is not asked for again.
         .max_steps(1)
         .timeout(REQUEST_SECONDS.seconds())
+        .middleware(reported)
         .await?;
 
-    let usage = answer.usage.clone();
-
-    Ok((answer.output, usage))
+    Ok(answer.output)
 }
 
 /// Marks the chat as read up to `last`. `false` when that moved meanwhile, because the person deleted a memory or

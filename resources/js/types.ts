@@ -82,6 +82,7 @@ export type NoticeCode =
     | 'model_gone'
     | 'no_key'
     | 'no_money'
+    | 'needs_pro'
     | 'step_limit'
     | 'length_limit'
     | 'interrupted'
@@ -178,7 +179,8 @@ export type PlanInfo = {
     creditMicros: number;
     heldMicros: number;
     leftMicros: number;
-    purchases: { id: string; micros: number; boughtAt: string }[];
+    /** `refundedMicros`: the part of the pack taken back by a refund or a dispute. */
+    purchases: { id: string; micros: number; boughtAt: string; refundedMicros: number }[];
 };
 export type PlanSettingsProps = { planSettings: PlanInfo };
 // Memory and the drafted week (docs/architecture/memory.md), word for word. Mirrored by src/http/payloads/memory.rs.
