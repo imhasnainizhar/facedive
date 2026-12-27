@@ -6,7 +6,6 @@ import type { IconName } from '@/components/ui';
 import { BRAND_NAME } from '@/brand';
 import { AgentDock } from '@/features/agent/AgentPanel';
 import { agentOf } from '@/features/agent/store';
-import { useNeedsPro } from '@/features/billing/access';
 import { WaitingMark } from '@/features/connect/WaitingMark';
 import { useOnlineBeat } from '@/features/memory/online';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
@@ -59,7 +58,7 @@ type SidebarProps = {
     onSettings: () => void;
     /** Null where there is no agent, so no memory either. */
     onAgent: (() => void) | null;
-    onMemory: (() => void) | null;
+    onMemory: () => void;
 };
 
 function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: SidebarProps) {
@@ -103,7 +102,7 @@ function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: Side
                         <NavLink row={row} current={current} />
                     </li>
                 ))}
-                {onMemory === null ? null : (
+                {onAgent === null ? null : (
                     <li>
                         <button type="button" onClick={onMemory} className={cx(ROW_CLASSES, 'text-secondary')}>
                             <Icon name="book" size={18} />
@@ -130,8 +129,6 @@ function Sidebar({ current, name, waiting, onSettings, onAgent, onMemory }: Side
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
     const { user, agent, connections } = usePage<SharedProps>().props;
-    const needsPro = useNeedsPro();
-    const hasAgent = agent !== null || needsPro;
     useOnlineBeat(agent?.learns === true ? (user?.id ?? null) : null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
@@ -179,10 +176,7 @@ export function AppShell({ current, title, icon, children }: Props) {
 
     function openAgent() {
         setMenuOpen(false);
-        if (user === null) return;
-        const { actions } = agentOf(user.id);
-        if (needsPro) actions.show();
-        else actions.open();
+        if (user !== null) agentOf(user.id).actions.open();
     }
 
     // A new name or time zone changes what the page behind shows, so its props are asked for again.
@@ -206,8 +200,8 @@ export function AppShell({ current, title, icon, children }: Props) {
                     name={user?.name ?? 'Your'}
                     waiting={connections?.waiting ?? 0}
                     onSettings={openSettings}
-                    onAgent={hasAgent ? openAgent : null}
-                    onMemory={hasAgent ? () => openSection('memory') : null}
+                    onAgent={agent === null ? null : openAgent}
+                    onMemory={() => openSection('memory')}
                 />
             </div>
             {menuOpen ? (
@@ -238,14 +232,9 @@ export function AppShell({ current, title, icon, children }: Props) {
                 <main ref={page} className="min-h-0 flex-1 overflow-y-auto">
                     {children}
                 </main>
-                {hasAgent ? (
-                    <AgentDock
-                        ready={agent?.ready === true}
-                        onSettings={() => openSection('ai')}
-                        onPlan={() => openSection('plan')}
-                        behind={page}
-                    />
-                ) : null}
+                {agent === null ? null : (
+                    <AgentDock ready={agent.ready} onSettings={() => openSection('ai')} behind={page} />
+                )}
             </div>
             {settings === null ? null : (
                 <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />

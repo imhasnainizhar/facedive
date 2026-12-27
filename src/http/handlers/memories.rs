@@ -3,26 +3,24 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::agent::refusal;
-use crate::http::payloads::{MemoryEnvelope, MemoryPayload};
+use crate::http::payloads::{MemoryEnvelope, MemoryPagePayload, MemoryPayload};
+use crate::memory::habits;
 use crate::memory::store::{self, MemoryInput, MemorySwitches, NewMemory};
-use crate::models::{Feature, Memory, User};
+use crate::models::{Memory, User};
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let settings = store::settings(&user).await?;
+    let page = MemoryPagePayload {
+        settings: store::settings(&user).await?,
+        online: habits::hours_kept(&user).await?,
+    };
 
-    Ok(inertia::render("Settings", props! { memorySettings => settings }))
+    Ok(inertia::render("Settings", props! { memorySettings => page }))
 }
 
 pub async fn update_settings(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<MemorySwitches>,
 ) -> laravel::Result<StatusCode> {
-    let switches_on = input.learns == Some(true) || input.uses == Some(true);
-    if switches_on && !user.can(Feature::Memory) {
-        return Err(refusal::pro_only());
-    }
-
     store::switch(&user, &input).await?;
 
     Ok(StatusCode::OK)
