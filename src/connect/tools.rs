@@ -1,6 +1,6 @@
-//! The tools an app sees: names, descriptions, hints and dispatch. Each one calls an action of `agent::actions` with
-//! `Source::Connection`; a refusal of the planner comes back as a tool error the model can read, not as an HTTP error
-//! (docs/architecture/connector.md).
+//! The tools an app sees: names, descriptions, hints and dispatch. Those about tasks and events call an action of
+//! `agent::actions` with `Source::Connection`, those about runs and schedules call `work`; a refusal comes back as a
+//! tool error the model can read, not as an HTTP error (docs/architecture/connector.md).
 
 use laravel::db;
 use laravel::model::create;
@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::agent::actions::{self, AddEvent, AddTask, ChangeEvent, ChangeTask, ItemRef, Source, TaskState};
 use crate::agent::item::{self, Item};
 use crate::connect::grants::Caller;
+use crate::connect::work::{self, Finished, Report};
 use crate::models::{AiChange, ChangeState, ConnectCall};
 use crate::planner;
 
@@ -240,6 +241,60 @@ pub fn list() -> Vec<Tool> {
             }),
             annotations: ASK,
         },
+        Tool {
+            name: "take_due_work",
+            title: "Take due work",
+            description: "Gives this app the oldest run the person planned for their own app whose time has come: its \
+                          title, their own instructions and the time they planned it for. Each run is given out once, \
+                          to one app, and is then shown as running until its result arrives through finish_work. The \
+                          answer also says how many more are waiting, or that nothing is due.",
+            input_schema: json!({ "type": "object", "properties": {} }),
+            annotations: ADD,
+        },
+        Tool {
+            name: "finish_work",
+            title: "Send back a result",
+            description: "Saves the result of a run that this app got from take_due_work and shows it to the person \
+                          in Facedive. A result sent after more than an hour is still saved. A run keeps its first \
+                          result, and one that the person stopped takes none.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string", "description": "The run_id from take_due_work." },
+                    "result": { "type": "string", "minLength": 1, "maxLength": 50000, "description": "What came of the work, as text for the person. When it failed, why." },
+                    "failed": { "type": "boolean", "description": "true when the work could not be done." },
+                },
+                "required": ["run_id", "result"],
+            }),
+            annotations: ASK,
+        },
+        Tool {
+            name: "report_schedules",
+            title: "Show this app's schedules",
+            description: "Shows the schedules that exist inside this app on the person's Facedive calendar, labelled \
+                          as reported by this app. The list replaces the one this app sent before, so it must be \
+                          whole; an empty list removes it. It starts and changes nothing in either app.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "schedules": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+                                "runs_when": { "type": "string", "minLength": 1, "maxLength": 200, "description": "When it runs, in words, like \"every weekday at 9:00\"." },
+                                "next_at": { "type": "string", "description": "When it runs next, with the offset, like 2026-12-29T09:00:00+01:00. Leave it out when unknown: the schedule is then listed but not on the calendar." },
+                            },
+                            "required": ["name", "runs_when"],
+                        },
+                    },
+                },
+                "required": ["schedules"],
+            }),
+            annotations: EDIT,
+        },
     ]
 }
 
@@ -352,6 +407,23 @@ async fn run(caller: &Caller, name: &str, arguments: Value) -> laravel::Result<O
             };
 
             ask(caller, source, items).await
+        }
+        "take_due_work" => work::take(caller).await.map(|taken| Outcome::done(&taken)),
+        "finish_work" => {
+            let input: Finished = match read(name, &arguments) {
+                Ok(input) => input,
+                Err(outcome) => return Ok(outcome),
+            };
+
+            work::finish(caller, input).await.map(|saved| Outcome::done(&saved))
+        }
+        "report_schedules" => {
+            let input: Report = match read(name, &arguments) {
+                Ok(input) => input,
+                Err(outcome) => return Ok(outcome),
+            };
+
+            work::report(caller, input).await.map(|shown| Outcome::done(&shown))
         }
         _ => unreachable!("`call` checked the name against the list"),
     }

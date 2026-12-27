@@ -129,7 +129,8 @@ pub struct Added {
     pub reply: Value,
 }
 
-fn refuse(message: impl Into<String>) -> laravel::Error {
+/// A refusal the model reads as a sentence.
+pub fn refuse(message: impl Into<String>) -> laravel::Error {
     laravel::abort_with(422, message)
 }
 

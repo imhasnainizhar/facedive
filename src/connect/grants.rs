@@ -331,6 +331,13 @@ pub async fn end_idle() -> laravel::Result<u64> {
         .filter(ConnectToken::expires_at.lt(expired_before))
         .delete()
         .await?;
+    // They are out of sight since the connection ended (BR-CON-23).
+    db::query!(
+        "DELETE FROM reported_schedules USING connections
+         WHERE connections.id = reported_schedules.connection_id AND connections.ended_at IS NOT NULL"
+    )
+    .delete()
+    .await?;
     // Anyone can register an app, so the ones that lead to nothing must not pile up.
     db::query!(
         "DELETE FROM connect_clients
