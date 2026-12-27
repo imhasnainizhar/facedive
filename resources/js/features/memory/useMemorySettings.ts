@@ -1,7 +1,7 @@
 // Loading and changing what Settings > Memory shows.
 
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { RefObject } from 'react';
 import { GONE, memoryApi } from './api';
 import { draftsOf, NEW } from './drafts';
@@ -10,7 +10,7 @@ import type { MemoryFormProps } from './MemoryForm';
 import { loadMemorySettings, parseMemorySettings } from './settings';
 import { agentOf } from '@/features/agent/store';
 import { billingWall } from '@/features/billing/access';
-import { settledFocus, useStatus } from '@/features/agent/status';
+import { useStatus } from '@/features/agent/status';
 import { sameSession, sessionNow } from '@/features/runs/session';
 import type { FieldErrors, Outcome } from '@/lib/http';
 import type { MemorySettingsProps, SharedProps } from '@/types';
@@ -18,8 +18,15 @@ import type { MemorySettingsProps, SharedProps } from '@/types';
 /** Must equal MOST_MEMORIES in src/memory/store.rs (BR-MEM-10). */
 const MOST_MEMORIES = 200;
 
-/** `top` takes the focus when the button that was pressed is gone. */
-export function useMemorySettings(top: RefObject<HTMLElement | null>) {
+/**
+ * What follows an action once the page shows it. `opens` names the button that takes the focus if the pressed one went
+ * with the action; null sends the focus to the top of the pane whatever has it.
+ */
+type After = { opens: string | null; said: string };
+
+type Refs = { pane: RefObject<HTMLElement | null>; top: RefObject<HTMLElement | null> };
+
+export function useMemorySettings({ pane, top }: Refs) {
     const page = usePage<SharedProps>();
     const owner = page.props.user?.id ?? '';
     const version = page.version ?? null;
@@ -34,6 +41,7 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
     /** Whether a form was opened here, as against one that came back with the section. */
     const [pressed, setPressed] = useState(false);
     const missing = data === null;
+    const after = useRef<After | null>(null);
     const learns = data?.learns;
     const sharedLearns = page.props.agent?.learns;
 
@@ -49,6 +57,19 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
             current = false;
         };
     }, [missing, version, attempt]);
+
+    // After every render and not on a timer: after a server's answer, a timer can fire before the page has changed.
+    useEffect(() => {
+        const next = after.current;
+        if (next === null || missing) return;
+        after.current = null;
+        if (next.opens === null) top.current?.focus();
+        else if (document.activeElement === null || document.activeElement === document.body) {
+            const button = pane.current?.querySelector<HTMLElement>(`[data-opens="${next.opens}"]`);
+            (button ?? top.current)?.focus();
+        }
+        if (next.said !== '') say(next.said);
+    });
 
     // useOnlineBeat reads agent.learns from the shared props, which saving the switch here does not reload.
     useEffect(() => {
@@ -70,13 +91,13 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
         return sameSession(session) ? result : null;
     }
 
-    function focusAfter(gone: HTMLElement, text: string) {
-        settledFocus(
-            gone,
-            () => top.current,
-            () => text,
-            say,
-        );
+    /** The row after this one, or before it, to go on with once this one is deleted. */
+    function neighbour(id: string): string | null {
+        const rows = [...(pane.current?.querySelectorAll<HTMLElement>('[data-opens]') ?? [])]
+            .map((button) => button.dataset.opens)
+            .filter((each) => each !== NEW);
+        const at = rows.indexOf(id);
+        return rows[at + 1] ?? rows[at - 1] ?? null;
     }
 
     async function save(id: string, values: MemoryValues): Promise<FieldErrors | null> {
@@ -84,6 +105,7 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
         if (result === null) return null;
         if (!result.ok) {
             if (result.code === GONE && id !== NEW) {
+                after.current = { opens: neighbour(id) ?? NEW, said: '' };
                 without(id);
                 drafts.forget(id);
                 setProblem(result);
@@ -100,6 +122,7 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
         setProblem(null);
         // Also a new one may be listed already: it was stored by a send whose reply was lost.
         const listed = data?.memories.some((each) => each.id === memory.id) === true;
+        after.current = { opens: id, said: id === NEW ? 'Memory added' : 'Memory saved' };
         // A full list dropped one to make room, and only the server knows which.
         if (!listed && (data?.memories.length ?? 0) >= MOST_MEMORIES) setData(null);
         else {
@@ -110,24 +133,23 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
                     : [memory, ...now.memories],
             }));
         }
-        say(id === NEW ? 'Memory added' : 'Memory saved');
         return null;
     }
 
-    async function remove(id: string, button: HTMLElement) {
+    async function remove(id: string) {
         setBusy(id);
         setProblem(null);
         const result = await answer(memoryApi.deleteMemory(id));
         if (result === null) return;
         setBusy(null);
         if (!result.ok && result.code !== GONE) return setProblem(result);
+        after.current = { opens: neighbour(id) ?? NEW, said: 'Memory deleted' };
         without(id);
         drafts.forget(id);
         agentOf(owner).actions.memoryGone(id);
-        focusAfter(button, 'Memory deleted');
     }
 
-    async function removeAll(button: HTMLElement) {
+    async function removeAll() {
         setBusy('all');
         setProblem(null);
         const result = await answer(memoryApi.deleteAll());
@@ -143,9 +165,9 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
         const fresh = await loadMemorySettings(version);
         if (!sameSession(session)) return;
         setBusy(null);
+        after.current = { opens: null, said: 'All memories deleted' };
         // Without an answer the pane loads again, and offers Try again.
         setData(fresh.ok ? fresh.body : null);
-        focusAfter(button, 'All memories deleted');
     }
 
     async function flip(which: 'learns' | 'uses', on: boolean) {
@@ -164,7 +186,10 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
             values,
             onChange: (next) => void drafts.write(id, next),
             onSave: () => save(id, values),
-            onCancel: () => drafts.cancel(id),
+            onCancel: () => {
+                after.current = { opens: id, said: '' };
+                drafts.cancel(id);
+            },
             autoFocus: pressed,
         };
     }
@@ -173,6 +198,7 @@ export function useMemorySettings(top: RefObject<HTMLElement | null>) {
         data,
         failure,
         retry: () => {
+            after.current = { opens: null, said: '' };
             setFailure(null);
             setAttempt((count) => count + 1);
         },

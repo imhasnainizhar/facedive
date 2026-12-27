@@ -1,4 +1,3 @@
-import type { MouseEvent } from 'react';
 import { MemoryForm } from './MemoryForm';
 import type { MemoryFormProps } from './MemoryForm';
 import { Button } from '@/components/ui/Button';
@@ -23,7 +22,7 @@ type Props = {
     deleting: boolean;
     /** Absent where a memory can only be read and deleted. */
     onEdit?: (() => void) | undefined;
-    onDelete: (pressed: HTMLElement) => void;
+    onDelete: () => void;
 };
 
 export function MemoryRow({ memory, timeZone, form, deleting, onEdit, onDelete }: Props) {
@@ -37,15 +36,22 @@ export function MemoryRow({ memory, timeZone, form, deleting, onEdit, onDelete }
                     </div>
                     <div className="-ml-3 flex gap-1 sm:ml-0">
                         {onEdit === undefined ? null : (
-                            <Button variant="text" aria-label={`Edit: ${memory.text}`} onClick={onEdit}>
+                            <Button
+                                variant="text"
+                                data-opens={memory.id}
+                                aria-label={`Edit: ${memory.text}`}
+                                onClick={onEdit}
+                            >
                                 Edit
                             </Button>
                         )}
                         <Button
                             variant="text"
+                            // Without Edit, this is where the focus goes after the row beside it is deleted.
+                            data-opens={onEdit === undefined ? memory.id : undefined}
                             aria-label={`Delete: ${memory.text}`}
                             loading={deleting}
-                            onClick={(event: MouseEvent<HTMLElement>) => onDelete(event.currentTarget)}
+                            onClick={onDelete}
                         >
                             Delete
                         </Button>

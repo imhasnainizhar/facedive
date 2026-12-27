@@ -75,6 +75,6 @@ export function useWeekSuggestions({ owner, days, weekStart, weekEnd, today, cal
         dismiss,
         busy: drafted.busy,
         failed: drafted.failed,
-        retry: drafted.retry,
+        retry: () => void drafted.retry().then(keepFocus),
     };
 }

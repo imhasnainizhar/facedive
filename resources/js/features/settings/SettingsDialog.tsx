@@ -68,7 +68,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
             <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
                 <nav
                     aria-label="Settings"
-                    className="flex flex-none flex-row gap-1 overflow-x-auto bg-sidebar p-2 sm:w-60 sm:flex-col sm:overflow-auto sm:px-2 sm:py-3"
+                    className="flex flex-none flex-row flex-wrap gap-1 bg-sidebar p-2 sm:w-60 sm:flex-col sm:flex-nowrap sm:overflow-auto sm:px-2 sm:py-3"
                 >
                     <div className="hidden px-2 pb-1.5 pt-1 text-small font-medium text-secondary sm:block">
                         Account

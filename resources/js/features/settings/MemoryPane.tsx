@@ -31,8 +31,9 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
     const basic = useNeedsPro();
     const zone = usePage<SharedProps>().props.user?.timezone ?? 'UTC';
     const timeZone = isValidTimeZone(zone) ? zone : 'UTC';
+    const pane = useRef<HTMLDivElement>(null);
     const top = useRef<HTMLDivElement>(null);
-    const settings = useMemorySettings(top);
+    const settings = useMemorySettings({ pane, top });
     const { data, failure, busy, problem, editing } = settings;
 
     const needs = basic ? <NeedsPro feature="memory" onSeePlan={onPlan} /> : null;
@@ -78,7 +79,7 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                     }
                     deleting={busy === memory.id}
                     onEdit={basic ? undefined : () => settings.openForm(memory.id)}
-                    onDelete={(pressed) => void settings.remove(memory.id, pressed)}
+                    onDelete={() => void settings.remove(memory.id)}
                 />
             ));
     }
@@ -87,11 +88,11 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
     const episodes = rows(data.memories, 'episode');
 
     return (
-        <div>
+        <div ref={pane}>
             <div
                 ref={top}
                 tabIndex={-1}
-                className="mt-3 flex flex-col border-t border-hairline outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                className="mt-3 flex flex-col border-t border-hairline focus-visible:outline-2 focus-visible:outline-accent-text"
             >
                 {basic ? (
                     <div className="pt-5">{needs}</div>
@@ -142,7 +143,9 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                             submitLabel="Remember this"
                         />
                     ) : (
-                        <Button onClick={() => settings.openForm(NEW)}>Add a memory</Button>
+                        <Button data-opens={NEW} onClick={() => settings.openForm(NEW)}>
+                            Add a memory
+                        </Button>
                     )}
                 </div>
             )}
@@ -175,7 +178,7 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                 </Group>
             )}
 
-            {data.memories.length === 0 && data.habits.length === 0 ? null : (
+            {data.memories.length === 0 && !data.online ? null : (
                 <DeleteAll busy={busy === 'all'} onDelete={settings.removeAll} say={settings.say} />
             )}
             <div role="status" aria-live="polite" className="sr-only">
