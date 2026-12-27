@@ -41,6 +41,7 @@ export function billingWall(
 ): Wall | null {
     if (code === 'pro_only') return { sentence: 'This is part of Pro.', button: 'See Pro' };
     if (code === 'needs_pro') {
+        if (where === 'turn') return { sentence: 'This needs Pro, so the answer stops here.', button: 'See Pro' };
         return { sentence: 'This run did not start because agent runs are part of Pro.', button: 'See Pro' };
     }
     if (code !== 'no_money') return null;

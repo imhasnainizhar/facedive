@@ -85,5 +85,9 @@ export function useReturn(
         };
     }, [waiting]);
 
-    return { back, checking, check };
+    // The news can be here before the first look: the page never says both "Pro" and "not confirmed".
+    const here = waiting && info !== null && arrived(info, intent);
+    const shown: Back = here ? { state: 'confirmed' } : back;
+
+    return { back: shown, checking, check };
 }

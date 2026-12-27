@@ -31,6 +31,7 @@ export function isPlanInfo(value: unknown): value is PlanInfo {
                 isRecord(bought) &&
                 isString(bought.id) &&
                 typeof bought.micros === 'number' &&
+                typeof bought.refundedMicros === 'number' &&
                 isString(bought.boughtAt) &&
                 isDateOrNull(bought.boughtAt),
         )
