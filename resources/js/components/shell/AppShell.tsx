@@ -137,6 +137,14 @@ export function AppShell({ current, title, icon, children }: Props) {
     const menuButton = useRef<HTMLButtonElement>(null);
 
     useEffect(() => router.on('navigate', () => setMenuOpen(false)), []);
+    // While the phone's menu is open, messages stand clear of its foot (components/ui/Toast).
+    useEffect(() => {
+        if (!menuOpen) return;
+        document.documentElement.dataset.sideMenu = 'open';
+        return () => {
+            delete document.documentElement.dataset.sideMenu;
+        };
+    }, [menuOpen]);
     useEffect(() => {
         if (!menuOpen) return;
         // Taken first: the menu is on top of the agent's panel, so the panel keeps this Escape.

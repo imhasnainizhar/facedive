@@ -41,7 +41,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
                 role="region"
                 aria-label="Notifications"
-                className="pointer-events-none fixed inset-x-0 bottom-2 z-50 flex max-h-[calc(100dvh-1rem)] flex-col items-center gap-2 overflow-y-auto px-4 py-2"
+                // With the phone's menu open they stand above its Settings row, and short enough to leave its other rows.
+                className="pointer-events-none fixed inset-x-0 bottom-2 z-50 flex max-h-[calc(100dvh-1rem)] flex-col items-center gap-2 overflow-y-auto px-4 py-2 in-data-[side-menu=open]:bottom-14 in-data-[side-menu=open]:max-h-[40dvh]"
             >
                 {toasts.map((toast) => (
                     <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
