@@ -92,8 +92,16 @@ pub async fn detach(user: &User, task_id: &str, file_id: &str) -> laravel::Resul
     Ok(())
 }
 
+pub struct FilesByTask(HashMap<Uuid, Vec<TaskFile>>);
+
+impl FilesByTask {
+    pub fn for_task(&self, id: Uuid) -> &[TaskFile] {
+        self.0.get(&id).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// The files of these tasks, by task, oldest first. The caller has already checked whose the tasks are.
-pub async fn of(tasks: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<TaskFile>>> {
+pub async fn of(tasks: &[Uuid]) -> laravel::Result<FilesByTask> {
     let files: Vec<TaskFile> = TaskFile::query()
         .filter(TaskFile::task_id.is_in(tasks.to_vec()))
         .order_by(TaskFile::created_at.asc())
@@ -106,7 +114,7 @@ pub async fn of(tasks: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<TaskFile>>>
         by_task.entry(file.task_id).or_default().push(file);
     }
 
-    Ok(by_task)
+    Ok(FilesByTask(by_task))
 }
 
 fn has_control(text: &str) -> bool {

@@ -22,6 +22,7 @@ function isConnections(value: unknown): value is Integrations {
         isBoolean(google.ready) &&
         isStringOrNull(google.email) &&
         isBoolean(google.trouble) &&
+        isBoolean(google.unavailable) &&
         isStringOrNull(google.syncedAt) &&
         (drive === null ||
             (isRecord(drive) &&

@@ -98,7 +98,11 @@ pub async fn accept(user: &User, ids: &[Uuid]) -> laravel::Result<UndoAllPayload
             made.push(ChangePayload::new(&change, Some(item.payload().await?)));
         }
 
-        Ok(UndoAllPayload { changes: made, left })
+        Ok(UndoAllPayload {
+            changes: made,
+            left,
+            left_titles: Vec::new(),
+        })
     })
     .await
 }

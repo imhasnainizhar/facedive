@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use laravel::config::{Env, Section};
 
-use super::facedive::{LocalAiUrl, OnlyWhenLocal};
+use super::facedive::{LocalUrl, OnlyWhenLocal};
 
 const GOOGLE: [&str; 2] = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"];
 const DRIVE: [&str; 2] = ["GOOGLE_PICKER_KEY", "GOOGLE_PROJECT_NUMBER"];
@@ -77,10 +77,10 @@ pub struct Integrations {
 
     /// Local checks only: every call to Google goes to this stand-in server.
     #[env("FACEDIVE_GOOGLE_STAND_IN_URL")]
-    pub google_stand_in_url: Option<LocalAiUrl>,
-    /// Local checks only: every call to Slack goes to this stand-in server.
+    pub google_stand_in_url: Option<LocalUrl>,
+    /// Local checks only: the server's calls to Slack's API go here.
     #[env("FACEDIVE_SLACK_STAND_IN_URL")]
-    pub slack_stand_in_url: Option<LocalAiUrl>,
+    pub slack_stand_in_url: Option<LocalUrl>,
 }
 
 impl Integrations {
@@ -108,11 +108,11 @@ impl Integrations {
     }
 
     pub fn google_stand_in(&self) -> Option<&str> {
-        self.google_stand_in_url.as_ref().map(LocalAiUrl::as_str)
+        self.google_stand_in_url.as_ref().map(LocalUrl::as_str)
     }
 
     pub fn slack_stand_in(&self) -> Option<&str> {
-        self.slack_stand_in_url.as_ref().map(LocalAiUrl::as_str)
+        self.slack_stand_in_url.as_ref().map(LocalUrl::as_str)
     }
 
     /// Half a group stops the server, naming what is missing. So does a stand-in server outside a local installation.

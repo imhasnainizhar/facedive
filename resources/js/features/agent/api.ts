@@ -100,7 +100,8 @@ export function isTurn(value: unknown): value is Turn {
 export type Sent = { chat: Chat; turn: Turn };
 /** `unreadable`: the ids of turns the server sent that this page does not understand (an update may have added a value). */
 export type Opened = { chat: Chat; turns: Turn[]; unreadable?: string[] };
-export type Undone = { changes: Change[]; left: number };
+/** `leftTitles` names the items behind `left`. */
+export type Undone = { changes: Change[]; left: number; leftTitles?: string[] };
 export type NewTurn = { key: string; chatId: string | null; message: string; model: Model | null };
 
 export type AgentApi = {
@@ -140,7 +141,11 @@ export const agentApi: AgentApi = {
     undoTurn: (id) =>
         checked(send('POST', `/agent/turns/${id}/undo`), (body) =>
             Array.isArray(body.changes) && body.changes.every(isChange) && typeof body.left === 'number'
-                ? { changes: body.changes, left: body.left }
+                ? {
+                      changes: body.changes,
+                      left: body.left,
+                      leftTitles: Array.isArray(body.leftTitles) ? body.leftTitles.filter(isString) : [],
+                  }
                 : null,
         ),
     undoChange: (id) => checked(send('POST', `/agent/changes/${id}/undo`), oneChange),

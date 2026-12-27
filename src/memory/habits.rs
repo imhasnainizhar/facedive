@@ -8,7 +8,7 @@ use laravel::time::civil::Date;
 
 use crate::http::payloads::HabitPayload;
 use crate::models::User;
-use crate::planner;
+use crate::planner::{self, clock};
 
 const WINDOW_DAYS: i64 = 56;
 /// One busy day is no habit, however much was on it.
@@ -315,8 +315,4 @@ fn everything(planned: &[Planned]) -> Option<&Planned> {
     planned
         .iter()
         .find(|count| count.kind.is_none() && count.weekday.is_none())
-}
-
-fn clock(minute: i32) -> String {
-    format!("{:02}:{:02}", minute / 60, minute % 60)
 }

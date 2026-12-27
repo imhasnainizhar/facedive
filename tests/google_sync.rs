@@ -975,6 +975,28 @@ async fn a_series_deleted_in_google_takes_its_days_with_it(app: Application) -> 
 }
 
 #[laravel::test(app = google_app)]
+async fn deleting_a_series_in_google_keeps_the_series_split_off_from_it(app: Application) -> laravel::Result<()> {
+    let (_, google) = connected(&app).await?;
+    let _http = google.answer();
+    for (title, series, moment) in [
+        ("Earlier", "standup", "20270311T100000Z"),
+        ("Later", "standup_R20270312T100000", "20270312T100000Z"),
+    ] {
+        let mut day = timed(title, "2027-03-11T10:00:00Z", "2027-03-11T11:00:00Z");
+        day["recurringEventId"] = json!(series);
+        google.put(&format!("{series}_{moment}"), day);
+    }
+    sync(&app).await?;
+
+    google.cancel("standup");
+    sync(&app).await?;
+
+    assert_eq!(titles().await?, ["Later"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
 async fn a_wake_during_a_step_makes_it_end_due_again(app: Application) -> laravel::Result<()> {
     let (user, google) = connected(&app).await?;
     let _http = google.answer();

@@ -44,9 +44,7 @@ pub async fn calendar(
         .get()
         .await?;
 
-    let events = Event::query()
-        .filter(Event::user_id.eq(user.id) & Event::deleted_at.is_null())
-        .filter(Event::starts_at.lt(week_ends_at) & Event::ends_at.gt(week_starts_at))
+    let events = Event::overlapping(user.id, week_starts_at, week_ends_at)
         .order_by(Event::starts_at)
         .get()
         .await?;

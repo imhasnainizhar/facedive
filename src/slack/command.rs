@@ -11,12 +11,11 @@ use super::{PART_OF_PRO, escape, link};
 use crate::config::integrations::Integrations;
 use crate::models::{SlackReceipt, User};
 use crate::outbound::client;
-use crate::planner;
 use crate::planner::tasks::{self, Creation, NewTask};
+use crate::planner::{self, TITLE_MAX};
 
 /// The `callback_id` of the shortcut in docs/setup/slack-app.yaml.
 const SHORTCUT: &str = "add_to_facedive";
-const TITLE_LENGTH: usize = 200;
 const LAST_START: i16 = 23 * 60 + 55;
 const USAGE: &str = "Write what to do, and a day and time if it has one: `/facedive buy milk tomorrow 15:00`";
 
@@ -47,7 +46,7 @@ pub async fn typed(body: &[u8]) -> laravel::Result<String> {
     if title.is_empty() {
         return Ok(USAGE.to_owned());
     }
-    if title.chars().count() > TITLE_LENGTH {
+    if title.chars().count() > TITLE_MAX {
         return Ok(not_added("A task has at most 200 characters.", &text));
     }
     if start_minute.is_some_and(|start| start > LAST_START) {
@@ -121,7 +120,7 @@ async fn add_message(shortcut: &Shortcut) -> laravel::Result<String> {
     }
 
     let link = message_link(shortcut);
-    let title = format!("{} {link}", cut(&first_line, TITLE_LENGTH - 1 - link.chars().count()));
+    let title = format!("{} {link}", cut(&first_line, TITLE_MAX - 1 - link.chars().count()));
 
     add(&user, &shortcut.trigger_id, title, None, None).await
 }
@@ -209,7 +208,7 @@ async fn add(
 
     let day = due_on.map(|day| day.format(", %A %-d %B")).unwrap_or_default();
     let time = start_minute
-        .map(|start| format!(" at {:02}:{:02}", start / 60, start % 60))
+        .map(|start| format!(" at {}", planner::clock(start)))
         .unwrap_or_default();
 
     Ok(format!("Added: {}{day}{time}", escape(&task.title)))

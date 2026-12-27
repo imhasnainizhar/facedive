@@ -133,6 +133,7 @@ function unavailable(ready: boolean, variables: string, { selfHost, paused }: Ga
 }
 
 const PAUSED = 'Paused until you are on Pro again.';
+const UNREACHABLE = "Google Calendar can't be reached for this account right now. Facedive keeps trying.";
 
 function GoogleRow({
     google,
@@ -165,6 +166,10 @@ function GoogleRow({
                     <p>Connected as {google.email}</p>
                     {google.trouble ? (
                         <Trouble service="Google Calendar" href="/google/connect" />
+                    ) : google.unavailable && !gate.paused ? (
+                        <p role="alert" className="text-danger">
+                            {UNREACHABLE}
+                        </p>
                     ) : (
                         <p className="text-small text-secondary">
                             {gate.paused ? PAUSED : syncedWords(google.syncedAt, timeZone)}
@@ -322,7 +327,16 @@ export function ConnectionsPane() {
                             setConnections((now) =>
                                 now === null
                                     ? now
-                                    : { ...now, google: { ...google, email: null, trouble: false, syncedAt: null } },
+                                    : {
+                                          ...now,
+                                          google: {
+                                              ...google,
+                                              email: null,
+                                              trouble: false,
+                                              unavailable: false,
+                                              syncedAt: null,
+                                          },
+                                      },
                             )
                         }
                     />
