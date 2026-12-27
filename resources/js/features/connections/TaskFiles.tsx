@@ -1,11 +1,12 @@
 // Each change is sent at once; there is nothing to save.
 
-import { usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, useToast } from '@/components/ui';
 import { Spinner } from '@/components/ui/Spinner';
+import { useNeedsPro } from '@/features/billing/access';
+import { PlanNotice } from '@/features/billing/NeedsPro';
 import type { Outcome } from '@/lib/http';
-import type { SharedProps, TaskFile } from '@/types';
+import type { TaskFile } from '@/types';
 import { googleLink } from './api';
 import type { NewTaskFile } from './api';
 import { PickerProblem, pickDriveFile } from './picker';
@@ -14,12 +15,15 @@ import { useConnections } from './useConnections';
 /** The most files one task holds (BR-DRV-01). */
 const MAX_FILES = 10;
 
+const PAUSED = { sentence: 'Attaching from Google Drive is part of Pro.', button: 'See Pro' } as const;
+
 type Props = {
     files: readonly TaskFile[];
     /** The task's title, for a refusal that arrives after the panel has gone. */
     title: string;
     onAttach: (file: NewTaskFile) => Promise<Outcome>;
     onDetach: (fileId: string) => Promise<Outcome>;
+    onPlan: () => void;
 };
 
 /** The focus fell to the page (Google's window took it, or its button is gone): it goes to `target`. */
@@ -29,10 +33,13 @@ function returnFocus(target: () => HTMLElement | null) {
     }, 0);
 }
 
-export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
-    // Asked when a task is opened; on Basic nobody is asked.
-    const paused = usePage<SharedProps>().props.user?.plan === 'basic';
-    const connections = useConnections(!paused);
+export function TaskFiles({ files, title, onAttach, onDetach, onPlan }: Props) {
+    const basic = useNeedsPro();
+    // Asked on Basic too: only an installation with Drive set up says that attaching needs Pro.
+    const connections = useConnections(true);
+    /** The server refused an attach: Pro ended while this was open. */
+    const [refusedPlan, setRefusedPlan] = useState(false);
+    const paused = basic || refusedPlan;
     const toast = useToast();
     const [busy, setBusy] = useState<'opening' | 'attaching' | null>(null);
     const [removing, setRemoving] = useState<readonly string[]>([]);
@@ -49,7 +56,7 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
         };
     }, []);
 
-    const found = paused ? null : (connections.value?.drive ?? null);
+    const found = connections.value?.drive ?? null;
     const drive = found?.ready === true ? found : null;
     const failed = !paused && connections.failure !== null;
     const full = files.length >= MAX_FILES;
@@ -69,7 +76,8 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
             if (picked !== null) {
                 setBusy('attaching');
                 const result = await onAttach(picked);
-                if (!result.ok) refused(result.message);
+                if (!result.ok && result.code === 'pro_only' && open.current) setRefusedPlan(true);
+                else if (!result.ok) refused(result.message);
                 else if (open.current) setSaid(`${picked.name} attached`);
             }
         } catch (problem) {
@@ -95,8 +103,9 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
         if (!result.ok) refused(result.message);
     }
 
-    const canAttach = drive !== null;
-    if (files.length === 0 && !canAttach && !failed) return null;
+    const offered = drive !== null;
+    const canAttach = offered && !paused;
+    if (files.length === 0 && !offered && !failed) return null;
 
     return (
         <section
@@ -152,6 +161,7 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
                     </Button>
                 </div>
             ) : null}
+            {offered && paused && !full ? <PlanNotice wall={PAUSED} onPlan={onPlan} className="mt-2 px-2" /> : null}
             {canAttach && full ? (
                 <p className="px-2 text-small text-secondary">A task holds at most {MAX_FILES} files.</p>
             ) : null}

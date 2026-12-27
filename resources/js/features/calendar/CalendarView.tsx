@@ -627,7 +627,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onDelete={() => live !== null && remove(live.kind, live.item)}
                     onClose={close}
                     onRefusedLate={refusedLate}
-                    below={
+                    below={(seePlan) =>
                         live?.kind === 'task' ? (
                             <TaskFiles
                                 key={live.item.id}
@@ -635,6 +635,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                                 title={live.item.title}
                                 onAttach={(file) => data.attach(live.item.id, file)}
                                 onDetach={(fileId) => data.detach(live.item.id, fileId)}
+                                onPlan={seePlan}
                             />
                         ) : null
                     }
