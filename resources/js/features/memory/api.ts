@@ -1,0 +1,58 @@
+// The memory routes of docs/architecture/memory.md. Every reply is checked before the rest of the page sees it.
+
+import { GONE, checked, done, isDate, isRecord, isString, send } from '@/lib/http';
+import type { Outcome } from '@/lib/http';
+import type { Habit, Memory, MemoryKind, MemorySource, Remembered } from '@/types';
+
+export { GONE };
+
+export const MEMORY_KINDS = ['preference', 'episode'] as const;
+export const MEMORY_SOURCES = ['chat', 'person'] as const;
+
+const isKind = (value: unknown): value is MemoryKind => MEMORY_KINDS.some((kind) => kind === value);
+const isSource = (value: unknown): value is MemorySource => MEMORY_SOURCES.some((source) => source === value);
+
+export function isMemory(value: unknown): value is Memory {
+    return (
+        isRecord(value) &&
+        isString(value.id) &&
+        isKind(value.kind) &&
+        isString(value.text) &&
+        (value.happenedOn === null || isDate(value.happenedOn)) &&
+        isSource(value.source) &&
+        isDate(value.updatedAt)
+    );
+}
+
+export function isHabit(value: unknown): value is Habit {
+    return isRecord(value) && isString(value.text) && isString(value.basis);
+}
+
+export function isRemembered(value: unknown): value is Remembered {
+    return isRecord(value) && isString(value.id) && isString(value.text) && typeof value.forgotten === 'boolean';
+}
+
+const oneMemory = (sending: Promise<Outcome<unknown>>): Promise<Outcome<Memory>> =>
+    checked(sending, ({ memory }) => (isMemory(memory) ? memory : null));
+
+/** The body of PATCH /memories/{id}; POST takes a key with it. `happenedOn` goes with an episode only. */
+export type MemoryInput = { kind: MemoryKind; text: string; happenedOn?: string };
+export type MemorySwitches = { learns?: boolean; uses?: boolean };
+
+export type MemoryApi = {
+    addMemory: (memory: MemoryInput & { key: string }) => Promise<Outcome<Memory>>;
+    editMemory: (id: string, memory: MemoryInput) => Promise<Outcome<Memory>>;
+    deleteMemory: (id: string) => Promise<Outcome>;
+    deleteAll: () => Promise<Outcome>;
+    saveSwitches: (switches: MemorySwitches) => Promise<Outcome>;
+    noteOnline: () => Promise<Outcome>;
+};
+
+export const memoryApi: MemoryApi = {
+    addMemory: (memory) => oneMemory(send('POST', '/memories', memory)),
+    editMemory: (id, memory) => oneMemory(send('PATCH', `/memories/${id}`, memory)),
+    deleteMemory: (id) => done(send('DELETE', `/memories/${id}`)),
+    deleteAll: () => done(send('DELETE', '/memories')),
+    saveSwitches: (switches) => done(send('PATCH', '/settings/memory', switches)),
+    noteOnline: () => done(send('POST', '/online')),
+};

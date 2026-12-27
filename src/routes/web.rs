@@ -1,11 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, billing, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
+    agent, ai_settings, auth, connections, done_tasks, events, memories, oauth, online, pages, run_plans, run_settings,
+    runs, settings, suggestions, tasks, week_draft,
 };
-use crate::http::middleware::{agent_gate, billing_gate};
+use crate::http::middleware::{agent_gate, connect_gate};
 
 /// Every route of docs/architecture/interface-contract.md. Handlers that answer 501 are not built yet.
 pub fn routes(route: &mut Router) {
@@ -46,7 +46,7 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/account", settings::update_account);
     });
 
-    // Nothing about the agent or its runs exists on the platform: the gate answers 404 before anything else, signed in or not.
+    // Nothing about the agent, its runs or its memory exists on the platform: the gate answers 404 before anything else, signed in or not.
     route.middleware(agent_gate).group(|route| {
         route.middleware(Authenticate).group(|route| {
             route.post("/agent/turns", agent::store_turn);
@@ -82,23 +82,31 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/runs", run_settings::show);
             route.post("/settings/runs/routines", run_settings::save_routine);
             route.delete("/settings/runs/routines/{id}", run_settings::remove_routine);
+
+            route.get("/settings/memory", memories::show);
+            route.patch("/settings/memory", memories::update_settings);
+            route.post("/memories", memories::store);
+            route.patch("/memories/{id}", memories::update);
+            route.delete("/memories/{id}", memories::destroy);
+            route.delete("/memories", memories::destroy_all);
+            route.post("/online", online::store);
+
+            route.post("/week-draft", week_draft::store);
+            route.get("/suggestions", suggestions::index);
+            route.post("/suggestions/accept", suggestions::accept);
+            route.post("/suggestions/dismiss", suggestions::dismiss);
         });
     });
 
-    // Plans exist only on the platform: in self-host the gate answers 404 before anything else (BR-ACC-02).
-    route.middleware(billing_gate).group(|route| {
+    // The pages of the connector that need a person: consent and the list of connected apps. What apps call is in
+    // `routes/connect.rs`.
+    route.middleware(connect_gate).group(|route| {
         route.middleware(Authenticate).group(|route| {
-            route.get("/settings/plan", billing::show);
+            route.get("/oauth/authorize", oauth::show_authorize);
+            route.post("/oauth/authorize", oauth::decide);
 
-            // Each of these asks Stripe, which counts our calls for everyone together.
-            route
-                .middleware(Throttle::per_minute(30).bucket("billing"))
-                .group(|route| {
-                    route.post("/billing/upgrade", billing::upgrade);
-                    route.post("/billing/credits", billing::buy_credits);
-                    route.post("/billing/portal", billing::open_portal);
-                    route.post("/billing/refresh", billing::refresh);
-                });
+            route.get("/settings/apps", connections::show);
+            route.delete("/settings/apps/{id}", connections::destroy);
         });
     });
 

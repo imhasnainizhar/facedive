@@ -155,7 +155,10 @@ async fn the_shared_prop_agent_is_null_on_the_platform(app: Application) -> lara
 #[laravel::test]
 async fn the_shared_prop_agent_is_ready_once_a_key_is_saved(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
-    assert_eq!(agent_prop(&app, &owner).await, json!({ "ready": false, "model": null }));
+    assert_eq!(
+        agent_prop(&app, &owner).await,
+        json!({ "ready": false, "model": null, "learns": true })
+    );
 
     create!(AiKey {
         user: &owner,
@@ -174,7 +177,7 @@ async fn the_shared_prop_agent_is_ready_once_a_key_is_saved(app: Application) ->
 
     assert_eq!(
         agent_prop(&app, &owner).await,
-        json!({ "ready": true, "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5" } })
+        json!({ "ready": true, "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5" }, "learns": true })
     );
 
     // The database holds ciphertext, never the key (BR-AGT-29).
