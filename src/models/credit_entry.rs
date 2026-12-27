@@ -23,7 +23,7 @@ pub struct CreditEntry {
     pub kind: CreditKind,
     pub micros: i64,
     /// Unique per kind. Stripe's id of the payment for a purchase; `{payment}:{refund or dispute}:{number}` for what is
-    /// taken back or returned; the kind and source of the usage entry for a use.
+    /// taken back or returned; the id of the usage entry for a use.
     pub source: String,
     pub created_at: Timestamp,
 }

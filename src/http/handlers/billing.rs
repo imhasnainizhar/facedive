@@ -6,7 +6,7 @@ use laravel::str::Uuid;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
-use crate::billing::{CreditPack, stripe, sync};
+use crate::billing::{CreditPack, checkout, stripe, sync};
 use crate::http::payloads::PlanPayload;
 use crate::models::User;
 
@@ -34,7 +34,7 @@ pub async fn upgrade(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<Upgrade>,
 ) -> laravel::Result<Json<Value>> {
-    let url = sync::upgrade(&user, input.key).await?;
+    let url = checkout::upgrade(&user, input.key).await?;
 
     Ok(Json(json!({ "url": url })))
 }
@@ -43,23 +43,21 @@ pub async fn buy_credits(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<BuyCredits>,
 ) -> laravel::Result<Json<Value>> {
-    let pack = match input.dollars {
-        10 => CreditPack::Ten,
-        20 => CreditPack::Twenty,
-        50 => CreditPack::Fifty,
-        _ => invalid!(dollars => "Choose 10, 20 or 50 dollars."),
+    let asked = CreditPack::ALL.into_iter().find(|pack| pack.dollars() == input.dollars);
+    let Some(pack) = asked else {
+        invalid!(dollars => "Choose 10, 20 or 50 dollars.");
     };
-    let url = sync::buy_credits(&user, pack, input.key).await?;
+    let url = checkout::buy_credits(&user, pack, input.key).await?;
 
     Ok(Json(json!({ "url": url })))
 }
 
 pub async fn open_portal(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
-    Ok(Json(json!({ "url": sync::manage(&user).await? })))
+    Ok(Json(json!({ "url": checkout::manage(&user).await? })))
 }
 
 pub async fn refresh(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Value>> {
-    sync::refresh(&user).await?;
+    sync::refresh(user.id).await?;
     let user = User::find(user.id).await?.or_abort(404)?;
 
     Ok(Json(json!({ "plan": PlanPayload::of(&user).await? })))

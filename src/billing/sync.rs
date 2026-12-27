@@ -2,18 +2,20 @@
 //! `users.plan`.
 //!
 //! An event, a visit from Stripe's page and the tick all end in the same two steps: read what Stripe says now, then
-//! store it in one transaction. So it does not matter which of them comes first, late, twice or never.
+//! store it in one transaction, so order and repeats do not matter. A refund or dispute whose event is lost is found
+//! only by [`catch_up`].
 
+use laravel::cache;
 use laravel::db;
-use laravel::errors::{Errors, Status};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
 use laravel::time::Timestamp;
-use serde_json::json;
 
 use super::CreditPack;
-use super::stripe::{self, Checkout, Event, Invoice, Sale};
+/// `app.rs` registers it from here.
+pub use super::refusal::render;
+use super::stripe::{self, Event, Invoice, MICROS_PER_CENT, Reversal, Sale};
 use super::wallet::{self, TakenBack};
 use crate::config::facedive::Facedive;
 use crate::models::{Plan, StripeEvent, Subscription, SubscriptionStatus, User, Wallet};
@@ -25,97 +27,106 @@ const LIVE: [SubscriptionStatus; 3] = [
     SubscriptionStatus::Trialing,
 ];
 
-/// The events that [`receive`] carries out, by name because Stripe's list takes no pattern, and at most 20.
-const NEWS: [&str; 18] = [
-    "checkout.session.completed",
-    "checkout.session.async_payment_succeeded",
-    "invoice.paid",
-    "invoice.payment_failed",
-    "invoice.payment_action_required",
-    "refund.created",
-    "refund.updated",
-    "refund.failed",
-    "charge.dispute.created",
-    "charge.dispute.updated",
-    "charge.dispute.closed",
-    "charge.dispute.funds_withdrawn",
-    "charge.dispute.funds_reinstated",
-    "customer.subscription.created",
-    "customer.subscription.updated",
-    "customer.subscription.deleted",
-    "customer.subscription.paused",
-    "customer.subscription.resumed",
+/// What an event is about, and so what is read again.
+#[derive(Clone, Copy)]
+enum Subject {
+    Page,
+    Invoice,
+    Refund,
+    Dispute,
+    Subscription,
+}
+
+/// The events that are carried out. [`catch_up`] asks for them by name, because Stripe's list takes no pattern, and at
+/// most 20.
+const NEWS: [(&str, Subject); 18] = [
+    ("checkout.session.completed", Subject::Page),
+    ("checkout.session.async_payment_succeeded", Subject::Page),
+    ("invoice.paid", Subject::Invoice),
+    ("invoice.payment_failed", Subject::Invoice),
+    ("invoice.payment_action_required", Subject::Invoice),
+    ("refund.created", Subject::Refund),
+    ("refund.updated", Subject::Refund),
+    ("refund.failed", Subject::Refund),
+    ("charge.dispute.created", Subject::Dispute),
+    ("charge.dispute.updated", Subject::Dispute),
+    ("charge.dispute.closed", Subject::Dispute),
+    ("charge.dispute.funds_withdrawn", Subject::Dispute),
+    ("charge.dispute.funds_reinstated", Subject::Dispute),
+    ("customer.subscription.created", Subject::Subscription),
+    ("customer.subscription.updated", Subject::Subscription),
+    ("customer.subscription.deleted", Subject::Subscription),
+    ("customer.subscription.paused", Subject::Subscription),
+    ("customer.subscription.resumed", Subject::Subscription),
 ];
 
 /// How far back lost events are looked for: longer than a day, for a server that was down.
 const NEWS_DAYS: i64 = 7;
 
-/// How many people one tick asks Stripe about.
+/// Set while the last [`catch_up`] did not get Stripe's list, so that the next [`tick`] tries it again.
+const NEWS_MISSED: &str = "billing-news-missed";
+
 const PEOPLE_PER_TICK: i64 = 100;
 
-/// Why a person cannot go on to pay. The body is `{ code, message }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error, Status)]
-pub enum Refusal {
-    #[error("You are on Pro already.")]
-    #[status(409)]
-    AlreadyPro,
-    #[error("Credits need Pro. Upgrade first.")]
-    #[status(403)]
-    ProOnly,
-    #[error("Payment is not open yet.")]
-    #[status(503)]
-    PaymentsClosed,
-}
-
-/// Registers the body of [`Refusal`] with the error handler (`with_errors` in `app.rs`).
-pub fn render(errors: &mut Errors) {
-    errors.render(|refusal: &Refusal, _request, status| {
-        let code = match refusal {
-            Refusal::AlreadyPro => "already_pro",
-            Refusal::ProOnly => "pro_only",
-            Refusal::PaymentsClosed => "payments_closed",
-        };
-
-        Some((status, Json(json!({ "code": code, "message": refusal.to_string() }))))
-    });
+#[derive(Debug, thiserror::Error)]
+#[error("customer {customer_id} had a second subscription {id}: ended {ended}, {payment}")]
+struct SecondSubscription {
+    customer_id: String,
+    id: String,
+    ended: bool,
+    payment: &'static str,
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("customer {customer_id} paid for two subscriptions; {ended} was refunded and ended")]
-struct TwoSubscriptions {
+#[error("subscription {id} of customer {customer_id} is not at STRIPE_PRO_PRICE, so it gives no Pro")]
+struct OtherPrice {
     customer_id: String,
-    ended: String,
+    id: String,
 }
 
 /// What Stripe says about one person, read before the transaction so that a slow answer holds no lock.
 struct Truth {
     owner: Uuid,
     plan: Option<PlanTruth>,
-    /// Paid credits and their payment intent.
-    bought: Option<(CreditPack, String)>,
-    /// A refund or dispute, with the payment it is about.
-    back: Option<Back>,
-    /// A Checkout page that can no longer be paid.
+    bought: Option<Bought>,
+    reversed: Option<Reversed>,
     closed_page: Option<String>,
 }
 
 struct PlanTruth {
     asked_at: Timestamp,
     subscriptions: Vec<stripe::Subscription>,
-    /// The paid bill of a month of the subscription that gives Pro.
     paid_month: Option<Invoice>,
 }
 
-struct Back {
+struct Bought {
+    pack: CreditPack,
+    payment_intent: String,
+    /// The price with its tax.
+    paid_cents: i64,
+}
+
+/// How much of a payment is not with us now.
+struct Reversed {
     why: TakenBack,
     id: String,
     payment_intent: String,
-    /// The bill of a month, unless the payment bought credits.
-    bill: Option<Invoice>,
+    asked_at: Timestamp,
+    away_cents: i64,
+    paid_cents: i64,
+    paid_for: PaidFor,
+}
+
+enum PaidFor {
+    Month { invoice_id: String },
+    Credits(CreditPack),
 }
 
 /// Carries an event out once, from what Stripe says now. The event's id and its effects are one transaction.
 pub async fn receive(event: &Event) -> laravel::Result<()> {
+    let Some((_, subject)) = NEWS.iter().find(|(kind, _)| *kind == event.kind) else {
+        return Ok(());
+    };
     if StripeEvent::query()
         .filter(StripeEvent::id.eq(&event.id))
         .exists()
@@ -125,36 +136,35 @@ pub async fn receive(event: &Event) -> laravel::Result<()> {
     }
 
     let id = &event.object_id;
-    let truth = match event.kind.as_str() {
-        "checkout.session.completed" | "checkout.session.async_payment_succeeded" => of_page(id).await?,
-        "invoice.paid" | "invoice.payment_failed" | "invoice.payment_action_required" => of_invoice(id).await?,
-        "refund.created" | "refund.updated" | "refund.failed" => of_back(TakenBack::Refund, id).await?,
-        kind if kind.starts_with("charge.dispute.") => of_back(TakenBack::Dispute, id).await?,
-        kind if kind.starts_with("customer.subscription.") => of_subscription(id).await?,
-        _ => None,
+    let truth = match subject {
+        Subject::Page => of_page(id).await?,
+        Subject::Invoice => of_invoice(id).await?,
+        Subject::Refund => of_reversal(TakenBack::Refund, id).await?,
+        Subject::Dispute => of_reversal(TakenBack::Dispute, id).await?,
+        Subject::Subscription => of_subscription(id).await?,
     };
 
-    // Without one it is about someone who is no customer of Facedive, or about nothing Facedive keeps.
+    // Without one it is about someone who is no customer of Facedive.
     match truth {
         Some(truth) => store(truth, Some(event)).await,
         None => Ok(()),
     }
 }
 
-/// Asks Stripe itself, for a person who is back from paying before the webhook came.
-pub async fn refresh(user: &User) -> laravel::Result<()> {
-    let Some(wallet) = wallet_of(user.id).await? else {
+/// Reads a person's state from Stripe without waiting for an event.
+pub async fn refresh(user_id: Uuid) -> laravel::Result<()> {
+    let Some(wallet) = wallet_of(user_id).await? else {
         return Ok(());
     };
     let Some(customer_id) = wallet.stripe_customer_id else {
         return Ok(());
     };
 
-    let mut truth = Truth::about(user.id);
+    let mut truth = Truth::about(user_id);
     if let Some(page) = &wallet.open_checkout_id
         && let Some(of_page) = of_page(page).await?
     {
-        if of_page.owner == user.id {
+        if of_page.owner == user_id {
             truth = of_page;
         } else if of_page.closed_page.is_some() {
             settle_page(page).await?;
@@ -167,11 +177,16 @@ pub async fn refresh(user: &User) -> laravel::Result<()> {
     store(truth, None).await
 }
 
-/// Asks Stripe about people for whom an event may have been lost: with a page that is still open here, without this
-/// month's allowance, or not heard of for a day.
+/// Asks Stripe about people for whom an event may have been lost: a page still open here, or a live subscription that has
+/// no current allowance after an hour or was not read for a day.
 pub async fn tick() -> laravel::Result<()> {
     if laravel::config().section::<Facedive>().payments().is_none() {
         return Ok(());
+    }
+    if cache::has(NEWS_MISSED).await?
+        && let Err(error) = catch_up().await
+    {
+        laravel::report(error);
     }
 
     let now = laravel::now().timestamp();
@@ -181,7 +196,7 @@ pub async fn tick() -> laravel::Result<()> {
          WHERE stripe_customer_id IS NOT NULL AND updated_at < {minutes_ago} AND (
              open_checkout_id IS NOT NULL OR EXISTS (
                  SELECT 1 FROM subscriptions
-                 WHERE subscriptions.user_id = wallets.user_id AND status IN ('active', 'past_due', 'trialing') AND (
+                 WHERE subscriptions.user_id = wallets.user_id AND status IN ({...LIVE}) AND (
                      synced_at < {day_ago} OR (synced_at < {hour_ago} AND NOT EXISTS (
                          SELECT 1 FROM allowances
                          WHERE allowances.user_id = wallets.user_id AND period_start <= {now} AND period_end > {now}
@@ -201,8 +216,7 @@ pub async fn tick() -> laravel::Result<()> {
             .update()
             .await?;
 
-        let asked = async { refresh(&User::find(user_id).await?.or_abort(404)?).await };
-        if let Err(error) = asked.await {
+        if let Err(error) = refresh(user_id).await {
             laravel::report(error);
         }
     }
@@ -210,14 +224,24 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Asks Stripe for the events of the last days and carries out those that never came (BR-PLN-19).
 pub async fn catch_up() -> laravel::Result<()> {
     if laravel::config().section::<Facedive>().payments().is_none() {
         return Ok(());
     }
 
+    refund_what_is_owed().await?;
+
     let since = laravel::now().minus(NEWS_DAYS.days()).timestamp();
-    for event in stripe::events_since(since, &NEWS).await? {
+    let events = match stripe::events_since(since, &NEWS.map(|(kind, _)| kind)).await {
+        Ok(events) => events,
+        Err(error) => {
+            cache::put(NEWS_MISSED, true, 1.day()).await?;
+            return Err(error);
+        }
+    };
+    cache::forget(NEWS_MISSED).await?;
+
+    for event in events {
         // One that cannot be carried out does not hold up the rest.
         if let Err(error) = receive(&event).await {
             laravel::report(error);
@@ -227,48 +251,27 @@ pub async fn catch_up() -> laravel::Result<()> {
     Ok(())
 }
 
-/// The address of the page to pay for Pro, after closing the one opened earlier. 409 `already_pro`, 503
-/// `payments_closed`.
-pub async fn upgrade(user: &User, key: Uuid) -> laravel::Result<String> {
-    must_be_open()?;
+/// Tries again to give back what second subscriptions cost (BR-PLN-09).
+async fn refund_what_is_owed() -> laravel::Result<()> {
+    let owed = db::query!("SELECT payment_intent FROM owed_refunds")
+        .select_as::<String>()
+        .await?;
 
-    let customer_id = customer_of(user).await?;
-    let mut truth = Truth::about(user.id);
-    truth.plan = Some(read_plan(&customer_id, None).await?);
-    store(truth, None).await?;
-    must_be_on_basic(user.id).await?;
-
-    let page = hand_out(user.id, &customer_id, Sale::Pro, key).await?;
-    // The page closed just now may have been paid a moment earlier.
-    must_be_on_basic(user.id).await?;
-
-    Ok(page.url)
-}
-
-/// The address of the page to buy credits. 403 `pro_only`, 503 `payments_closed`.
-pub async fn buy_credits(user: &User, pack: CreditPack, key: Uuid) -> laravel::Result<String> {
-    must_be_open()?;
-    if user.limits_on() {
-        return Err(Refusal::ProOnly.into());
+    for payment_intent in owed {
+        match stripe::refund_payment(&payment_intent).await {
+            Ok(true) => {
+                db::query!("DELETE FROM owed_refunds WHERE payment_intent = {payment_intent}")
+                    .delete()
+                    .await?;
+            }
+            Ok(false) => {}
+            Err(error) => laravel::report(error),
+        }
     }
 
-    let customer_id = customer_of(user).await?;
-
-    Ok(hand_out(user.id, &customer_id, Sale::Credits(pack), key).await?.url)
+    Ok(())
 }
 
-/// The address of the page to manage the payment. 404 for a person who never paid.
-pub async fn manage(user: &User) -> laravel::Result<String> {
-    must_be_open()?;
-    let customer_id = wallet_of(user.id)
-        .await?
-        .and_then(|wallet| wallet.stripe_customer_id)
-        .or_abort(404)?;
-
-    stripe::open_portal(&customer_id).await
-}
-
-/// The subscription that gives the person Pro.
 pub async fn live_subscription(user_id: Uuid) -> laravel::Result<Option<Subscription>> {
     Subscription::query()
         .filter(Subscription::user_id.eq(user_id) & Subscription::status.is_in(LIVE))
@@ -276,76 +279,20 @@ pub async fn live_subscription(user_id: Uuid) -> laravel::Result<Option<Subscrip
         .await
 }
 
-fn must_be_open() -> laravel::Result<()> {
-    match laravel::config().section::<Facedive>().payments() {
-        Some(_) => Ok(()),
-        None => Err(Refusal::PaymentsClosed.into()),
-    }
-}
-
-async fn must_be_on_basic(user_id: Uuid) -> laravel::Result<()> {
-    match live_subscription(user_id).await? {
-        Some(_) => Err(Refusal::AlreadyPro.into()),
-        None => Ok(()),
-    }
-}
-
-async fn wallet_of(user_id: Uuid) -> laravel::Result<Option<Wallet>> {
+pub(super) async fn wallet_of(user_id: Uuid) -> laravel::Result<Option<Wallet>> {
     Wallet::query().filter(Wallet::user_id.eq(user_id)).first().await
 }
 
-/// The person at Stripe, made on the first payment. Of two made at once, the first one stored stays.
-async fn customer_of(user: &User) -> laravel::Result<String> {
-    if let Some(known) = wallet_of(user.id).await?.and_then(|wallet| wallet.stripe_customer_id) {
-        return Ok(known);
-    }
-    let made = stripe::create_customer(user).await?;
+/// Reads the person's plan from Stripe and stores it.
+pub(super) async fn sync_plan(user_id: Uuid, customer_id: &str) -> laravel::Result<()> {
+    let mut truth = Truth::about(user_id);
+    truth.plan = Some(read_plan(customer_id, None).await?);
 
-    db::transaction(async |_| {
-        let mut wallet = wallet::lock(user.id).await?;
-        if let Some(known) = wallet.stripe_customer_id {
-            return Ok(known);
-        }
-        update!(wallet {
-            stripe_customer_id: Some(made.clone())
-        })
-        .await?;
-
-        Ok(made)
-    })
-    .await
-}
-
-/// Opens a page to pay on and closes the one before it, so that a person has one at a time (BR-PLN-09).
-async fn hand_out(user_id: Uuid, customer_id: &str, sale: Sale, key: Uuid) -> laravel::Result<Checkout> {
-    let mut page = stripe::open_checkout(customer_id, sale, key).await?;
-    // The same key gives the same page again, even one that was paid or closed since.
-    if !stripe::session(&page.id).await?.is_some_and(|page| page.open) {
-        settle_page(&page.id).await?;
-        page = stripe::open_checkout(customer_id, sale, uuid7()).await?;
-    }
-
-    // Another tab may store its page between the two steps; then that one is closed as well.
-    loop {
-        let earlier = wallet_of(user_id).await?.and_then(|wallet| wallet.open_checkout_id);
-        match earlier {
-            Some(earlier) if earlier == page.id => return Ok(page),
-            Some(earlier) => {
-                stripe::expire_checkout(&earlier).await?;
-                settle_page(&earlier).await?;
-            }
-            None => {
-                update!(Wallet::query().filter(Wallet::user_id.eq(user_id) & Wallet::open_checkout_id.is_null()) {
-                    open_checkout_id: Some(page.id.clone()),
-                })
-                .await?;
-            }
-        }
-    }
+    store(truth, None).await
 }
 
 /// Stores what became of a closed page. It leaves the wallet that opened it, also when someone else's customer paid.
-async fn settle_page(id: &str) -> laravel::Result<()> {
+pub(super) async fn settle_page(id: &str) -> laravel::Result<()> {
     if let Some(truth) = of_page(id).await? {
         store(truth, None).await?;
     }
@@ -360,7 +307,7 @@ impl Truth {
             owner,
             plan: None,
             bought: None,
-            back: None,
+            reversed: None,
             closed_page: None,
         }
     }
@@ -416,50 +363,71 @@ async fn of_invoice(id: &str) -> laravel::Result<Option<Truth>> {
     Ok(Some(truth))
 }
 
-/// The refund can be heard of before the payment, so what is not known here is looked up. `None` for a payment that
-/// bought neither credits nor a month.
-async fn of_back(why: TakenBack, id: &str) -> laravel::Result<Option<Truth>> {
-    let Some(payment_intent) = read_back(why, id).await?.payment_intent else {
+/// The refund can be heard of before the payment, so what is not known here is looked up. `None` when no payment of a
+/// Facedive customer is found.
+async fn of_reversal(why: TakenBack, id: &str) -> laravel::Result<Option<Truth>> {
+    let reversal = match why {
+        TakenBack::Refund => stripe::refund(id).await?,
+        TakenBack::Dispute => stripe::dispute(id).await?,
+    };
+    let Some(payment_intent) = reversal.payment_intent else {
         return Ok(None);
     };
+
+    let asked_at = laravel::now().timestamp();
+    let mut reversals = stripe::refunds_of(&payment_intent).await?;
+    reversals.extend(stripe::disputes_of(&payment_intent).await?);
+
     let page = stripe::session_of_payment(&payment_intent).await?;
     let bought = page.as_ref().and_then(credits_of);
     let bill = match bought {
         Some(_) => None,
         None => stripe::invoice_of_payment(&payment_intent).await?,
     };
-    let customer_id = match (&bill, page) {
-        (Some(bill), _) => bill.customer_id.clone(),
-        (None, Some(page)) => page.customer_id,
-        (None, None) => return Ok(None),
+    let (customer_id, paid_for, paid_cents) = match (page, &bought, &bill) {
+        (Some(page), Some(bought), _) => (page.customer_id, PaidFor::Credits(bought.pack), bought.paid_cents),
+        (_, _, Some(bill)) => {
+            let invoice_id = bill.id.clone();
+            (bill.customer_id.clone(), PaidFor::Month { invoice_id }, bill.paid_cents)
+        }
+        _ => return Ok(None),
     };
     let Some(mut truth) = Truth::about_customer(&customer_id).await? else {
         return Ok(None);
     };
-    if let Some(bill) = &bill {
-        truth.plan = Some(read_plan(&customer_id, Some(bill.clone())).await?);
+
+    if bill.is_some() {
+        truth.plan = Some(read_plan(&customer_id, bill).await?);
     }
     truth.bought = bought;
-    truth.back = Some(Back {
+    truth.reversed = Some(Reversed {
         why,
         id: id.to_owned(),
         payment_intent,
-        bill,
+        asked_at,
+        away_cents: away_cents(&reversals, paid_cents),
+        paid_cents,
+        paid_for,
     });
 
     Ok(Some(truth))
 }
 
-async fn read_back(why: TakenBack, id: &str) -> laravel::Result<stripe::Returned> {
-    match why {
-        TakenBack::Refund => stripe::refund(id).await,
-        TakenBack::Dispute => stripe::dispute(id).await,
-    }
+fn away_cents(reversals: &[Reversal], paid_cents: i64) -> i64 {
+    let away = reversals.iter().filter(|one| one.away);
+
+    away.map(|one| one.cents.unwrap_or(paid_cents))
+        .sum::<i64>()
+        .min(paid_cents)
 }
 
-fn credits_of(session: &stripe::Session) -> Option<(CreditPack, String)> {
+fn credits_of(session: &stripe::Session) -> Option<Bought> {
     match (session.sale, &session.payment_intent) {
-        (Sale::Credits(pack), Some(payment)) if session.paid => Some((pack, payment.clone())),
+        (Sale::Credits(pack), Some(payment)) if session.paid => Some(Bought {
+            pack,
+            payment_intent: payment.clone(),
+            paid_cents: session.total_cents.unwrap_or(pack.micros() / MICROS_PER_CENT),
+        }),
         _ => None,
     }
 }
@@ -467,7 +435,16 @@ fn credits_of(session: &stripe::Session) -> Option<(CreditPack, String)> {
 /// `invoice` is the one to look at for a paid month; without it, the latest one of the subscription.
 async fn read_plan(customer_id: &str, invoice: Option<Invoice>) -> laravel::Result<PlanTruth> {
     let asked_at = laravel::now().timestamp();
-    let mut subscriptions = stripe::subscriptions_of(customer_id).await?;
+    let (mut subscriptions, others): (Vec<_>, Vec<_>) = stripe::subscriptions_of(customer_id)
+        .await?
+        .into_iter()
+        .partition(|one| one.is_pro);
+    for other in others.into_iter().filter(|one| LIVE.contains(&one.status)) {
+        laravel::report(OtherPrice {
+            customer_id: customer_id.to_owned(),
+            id: other.id,
+        });
+    }
     end_second_ones(customer_id, &mut subscriptions).await?;
 
     let live = subscriptions.iter().find(|one| LIVE.contains(&one.status));
@@ -486,8 +463,9 @@ async fn read_plan(customer_id: &str, invoice: Option<Invoice>) -> laravel::Resu
     })
 }
 
-/// Of several subscriptions that give Pro the oldest stays; the others are refunded and ended (BR-PLN-09). The refund
-/// goes first: if it fails, the subscription is still there to be found again.
+/// Of several subscriptions that give Pro the oldest stays; the others are refunded and ended (BR-PLN-09). The refund,
+/// or the record that it is owed, goes first: if ending fails, the subscription is still there to be found again. What
+/// Stripe refuses does not hold up the person's plan.
 async fn end_second_ones(customer_id: &str, subscriptions: &mut [stripe::Subscription]) -> laravel::Result<()> {
     let mut live: Vec<_> = subscriptions
         .iter_mut()
@@ -496,21 +474,32 @@ async fn end_second_ones(customer_id: &str, subscriptions: &mut [stripe::Subscri
     live.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
 
     for second in live.into_iter().skip(1) {
-        if let Some(id) = &second.latest_invoice
-            && let Some(payment_intent) = stripe::invoice(id).await?.payment_intent
-        {
-            stripe::refund_payment(&payment_intent).await?;
-        }
-        stripe::cancel_subscription(&second.id).await?;
+        let paid_with = match &second.latest_invoice {
+            Some(id) => stripe::invoice(id).await?.payment_intent,
+            None => None,
+        };
+        let payment = match paid_with {
+            None => "nothing was paid for it",
+            Some(payment_intent) if stripe::refund_payment(&payment_intent).await? => "its payment was refunded",
+            Some(payment_intent) => {
+                db::query!(
+                    "INSERT INTO owed_refunds (payment_intent, customer_id) VALUES ({payment_intent}, {customer_id})
+                     ON CONFLICT DO NOTHING"
+                )
+                .insert()
+                .await?;
+                "its refund was refused and is tried again once a day"
+            }
+        };
+        let ended = stripe::cancel_subscription(&second.id).await?;
         second.status = SubscriptionStatus::Canceled;
 
-        laravel::report(laravel::Error::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            TwoSubscriptions {
-                customer_id: customer_id.to_owned(),
-                ended: second.id.clone(),
-            },
-        ));
+        laravel::report(SecondSubscription {
+            customer_id: customer_id.to_owned(),
+            id: second.id.clone(),
+            ended,
+            payment,
+        });
     }
 
     Ok(())
@@ -540,11 +529,11 @@ async fn store(truth: Truth, event: Option<&Event>) -> laravel::Result<()> {
         if let Some(plan) = &truth.plan {
             store_plan(owner, plan).await?;
         }
-        if let Some((pack, payment_intent)) = &truth.bought {
-            wallet::add_credits(owner, *pack, payment_intent).await?;
+        if let Some(bought) = &truth.bought {
+            wallet::add_credits(owner, bought.pack, &bought.payment_intent).await?;
         }
-        if let Some(back) = &truth.back {
-            store_back(owner, back).await?;
+        if let Some(reversed) = &truth.reversed {
+            store_reversed(owner, reversed).await?;
         }
 
         Ok(())
@@ -594,21 +583,32 @@ async fn store_plan(owner: Uuid, truth: &PlanTruth) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Reads what became of the payment now that the wallet is locked: of two events handled at the same moment, the one
-/// that is stored last must not bring an older answer.
-async fn store_back(owner: Uuid, back: &Back) -> laravel::Result<()> {
-    let refunded = away(&stripe::refunds_of(&back.payment_intent).await?);
-
-    if let Some(bill) = &back.bill {
-        return wallet::refund_month(owner, &bill.id, refunded >= bill.paid_micros).await;
+/// Of two answers about one payment the one that was asked for later stays, in whatever order they are stored.
+async fn store_reversed(owner: Uuid, reversed: &Reversed) -> laravel::Result<()> {
+    let newest = db::query!(
+        "INSERT INTO payment_checks (payment_intent, user_id, asked_at)
+         VALUES ({reversed.payment_intent}, {owner}, {reversed.asked_at})
+         ON CONFLICT (payment_intent) DO UPDATE SET asked_at = excluded.asked_at
+         WHERE payment_checks.asked_at <= excluded.asked_at"
+    )
+    .insert()
+    .await?
+    .rows_affected();
+    if newest == 0 {
+        return Ok(());
     }
 
-    let disputed = away(&stripe::disputes_of(&back.payment_intent).await?);
-    wallet::match_money_back(owner, &back.payment_intent, back.why, &back.id, refunded + disputed).await?;
+    match &reversed.paid_for {
+        PaidFor::Month { invoice_id } if reversed.away_cents > 0 && reversed.away_cents >= reversed.paid_cents => {
+            wallet::end_month(owner, invoice_id).await
+        }
+        PaidFor::Month { invoice_id } => wallet::restore_month(owner, invoice_id).await,
+        PaidFor::Credits(pack) => {
+            // The same part of the credits as of the price: tax may be on top of it.
+            let away_micros = pack.micros() * reversed.away_cents / reversed.paid_cents.max(1);
+            wallet::match_money_back(owner, &reversed.payment_intent, reversed.why, &reversed.id, away_micros).await?;
 
-    Ok(())
-}
-
-fn away(returned: &[stripe::Returned]) -> i64 {
-    returned.iter().filter(|one| one.away).map(|one| one.micros).sum()
+            Ok(())
+        }
+    }
 }

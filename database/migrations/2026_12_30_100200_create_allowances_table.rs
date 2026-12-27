@@ -1,6 +1,6 @@
 use laravel::db::Transaction;
 
-// The AI usage a paid month includes. It is written once, by the paid invoice, so a failed renewal gives nothing
+// The AI usage a paid month includes. The paid invoice creates the row, once, so a failed renewal gives nothing
 // (BR-PLN-08) and a repeated one changes nothing (BR-PLN-19).
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
