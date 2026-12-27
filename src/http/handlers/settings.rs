@@ -6,6 +6,7 @@ use laravel::validation::{Sometimes, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::google;
 use crate::http::payloads::UserPayload;
 use crate::models::{Accent, User};
 use crate::runs;
@@ -58,13 +59,14 @@ pub async fn update_account(
         form.timezone = Sometimes::Present(known);
     }
 
-    let zone_changed = form.timezone.present().is_some_and(|zone| *zone != user.timezone);
+    let old_zone = user.timezone.clone();
 
-    // Together, so a plan never keeps moments worked out for the zone the person has left.
+    // Together, so no plan or all-day event keeps moments worked out for the zone the person has left.
     db::transaction(async |_| {
         update!(user { ..form }).await?;
-        if zone_changed {
+        if user.timezone != old_zone {
             runs::plans::rezone(&user).await?;
+            google::link::rezone(&user, &old_zone).await?;
         }
 
         Ok(())

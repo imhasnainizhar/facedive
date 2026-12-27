@@ -26,7 +26,7 @@ const MAX_SCHEDULE_ROWS: usize = 100;
 const MAX_FOUND_TASKS: usize = 50;
 const MAX_ASKED_ITEMS: usize = 50;
 const MAX_DAYS: i32 = 31;
-const GOOGLE: &str = "This event comes from Google Calendar, so it can't be changed here.";
+const GOOGLE: &str = "This event can only be changed in Google Calendar.";
 
 /// The running agent: whose tasks and events it may touch, and the turn its changes belong to.
 pub struct PlannerAgent {
@@ -112,6 +112,15 @@ fn explain_refusal(error: laravel::Error, what: &str, id: &str) -> laravel::Erro
         StatusCode::FORBIDDEN => laravel::abort_with(403, GOOGLE),
         _ => error,
     }
+}
+
+/// A person may change their own events of Google's; the agent may not (BR-GOO-04).
+fn only_ours(event: &Event) -> laravel::Result<()> {
+    if event.source == EventSource::Google || !event.editable {
+        return Err(laravel::abort_with(403, GOOGLE));
+    }
+
+    Ok(())
 }
 
 fn day(text: &str) -> laravel::Result<Date> {
@@ -257,7 +266,7 @@ pub async fn get_schedule(
     let mut schedule = json!({
         "from": first.to_string(),
         "to": last.to_string(),
-        "tasks": tasks.iter().map(item::task_line).collect::<Vec<_>>(),
+        "tasks": item::task_lines(&tasks).await?,
         "events": events.iter().map(|event| item::event_line(&user, event)).collect::<Vec<_>>(),
     });
     if cut {
@@ -304,7 +313,7 @@ pub async fn find_tasks(
     let more = tasks.len() > MAX_FOUND_TASKS;
     tasks.truncate(MAX_FOUND_TASKS);
 
-    let mut found = json!({ "tasks": tasks.iter().map(item::task_line).collect::<Vec<_>>() });
+    let mut found = json!({ "tasks": item::task_lines(&tasks).await? });
     if more {
         found["note"] = json!(format!(
             "Only the first {MAX_FOUND_TASKS} are listed. Add words to narrow the search."
@@ -458,7 +467,7 @@ pub async fn add_event(
 }
 
 /// Changes an event: only the fields given are changed. Giving only a day or a start time moves the whole event and
-/// keeps its length. Events that came from Google Calendar cannot be changed.
+/// keeps its length. Events marked as from Google Calendar cannot be changed.
 #[ai::tool(sequential)]
 pub async fn edit_event(
     agent: &PlannerAgent,
@@ -480,6 +489,7 @@ pub async fn edit_event(
         let current = Event::lock_live(&user, &id)
             .await
             .map_err(|error| explain_refusal(error, "event", &id))?;
+        only_ours(&current)?;
         let (starts_at, ends_at) = new_times(
             &user,
             &current,
@@ -529,9 +539,7 @@ pub async fn ask_to_delete(
                 ItemKind::Task => Item::Task(Task::find_live(&user, id).await.map_err(|error| explain_refusal(error, "task", id))?),
                 ItemKind::Event => {
                     let event = Event::find_live(&user, id).await.map_err(|error| explain_refusal(error, "event", id))?;
-                    if event.source == EventSource::Google {
-                        return Err(laravel::abort_with(403, GOOGLE));
-                    }
+                    only_ours(&event)?;
                     Item::Event(event)
                 }
             };
