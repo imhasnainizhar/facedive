@@ -16,7 +16,7 @@ use super::CreditPack;
 use super::stripe::{self, Checkout, Event, Invoice, Sale};
 use super::wallet::{self, TakenBack};
 use crate::config::facedive::Facedive;
-use crate::models::{CreditEntry, CreditKind, Plan, StripeEvent, Subscription, SubscriptionStatus, User, Wallet};
+use crate::models::{Plan, StripeEvent, Subscription, SubscriptionStatus, User, Wallet};
 
 /// The states in which a person has Pro. A failed payment keeps it while Stripe tries again (BR-PLN-08).
 const LIVE: [SubscriptionStatus; 3] = [
@@ -24,6 +24,31 @@ const LIVE: [SubscriptionStatus; 3] = [
     SubscriptionStatus::PastDue,
     SubscriptionStatus::Trialing,
 ];
+
+/// The events that [`receive`] carries out, by name because Stripe's list takes no pattern, and at most 20.
+const NEWS: [&str; 18] = [
+    "checkout.session.completed",
+    "checkout.session.async_payment_succeeded",
+    "invoice.paid",
+    "invoice.payment_failed",
+    "invoice.payment_action_required",
+    "refund.created",
+    "refund.updated",
+    "refund.failed",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "charge.dispute.funds_withdrawn",
+    "charge.dispute.funds_reinstated",
+    "customer.subscription.created",
+    "customer.subscription.updated",
+    "customer.subscription.deleted",
+    "customer.subscription.paused",
+    "customer.subscription.resumed",
+];
+
+/// How far back lost events are looked for: longer than a day, for a server that was down.
+const NEWS_DAYS: i64 = 7;
 
 /// How many people one tick asks Stripe about.
 const PEOPLE_PER_TICK: i64 = 100;
@@ -68,7 +93,7 @@ struct Truth {
     plan: Option<PlanTruth>,
     /// Paid credits and their payment intent.
     bought: Option<(CreditPack, String)>,
-    /// A refund or dispute of credits, with the payment intent it is about.
+    /// A refund or dispute, with the payment it is about.
     back: Option<Back>,
     /// A Checkout page that can no longer be paid.
     closed_page: Option<String>,
@@ -85,6 +110,8 @@ struct Back {
     why: TakenBack,
     id: String,
     payment_intent: String,
+    /// The bill of a month, unless the payment bought credits.
+    bill: Option<Invoice>,
 }
 
 /// Carries an event out once, from what Stripe says now. The event's id and its effects are one transaction.
@@ -176,6 +203,23 @@ pub async fn tick() -> laravel::Result<()> {
 
         let asked = async { refresh(&User::find(user_id).await?.or_abort(404)?).await };
         if let Err(error) = asked.await {
+            laravel::report(error);
+        }
+    }
+
+    Ok(())
+}
+
+/// Asks Stripe for the events of the last days and carries out those that never came (BR-PLN-19).
+pub async fn catch_up() -> laravel::Result<()> {
+    if laravel::config().section::<Facedive>().payments().is_none() {
+        return Ok(());
+    }
+
+    let since = laravel::now().minus(NEWS_DAYS.days()).timestamp();
+    for event in stripe::events_since(since, &NEWS).await? {
+        // One that cannot be carried out does not hold up the rest.
+        if let Err(error) = receive(&event).await {
             laravel::report(error);
         }
     }
@@ -372,23 +416,35 @@ async fn of_invoice(id: &str) -> laravel::Result<Option<Truth>> {
     Ok(Some(truth))
 }
 
-/// The refund can be heard of before the purchase, so what is not known here is looked up. A payment that did not buy
-/// credits is `None`.
+/// The refund can be heard of before the payment, so what is not known here is looked up. `None` for a payment that
+/// bought neither credits nor a month.
 async fn of_back(why: TakenBack, id: &str) -> laravel::Result<Option<Truth>> {
     let Some(payment_intent) = read_back(why, id).await?.payment_intent else {
         return Ok(None);
     };
-    let Some(session) = stripe::session_of_payment(&payment_intent).await? else {
+    let page = stripe::session_of_payment(&payment_intent).await?;
+    let bought = page.as_ref().and_then(credits_of);
+    let bill = match bought {
+        Some(_) => None,
+        None => stripe::invoice_of_payment(&payment_intent).await?,
+    };
+    let customer_id = match (&bill, page) {
+        (Some(bill), _) => bill.customer_id.clone(),
+        (None, Some(page)) => page.customer_id,
+        (None, None) => return Ok(None),
+    };
+    let Some(mut truth) = Truth::about_customer(&customer_id).await? else {
         return Ok(None);
     };
-    let Some(mut truth) = Truth::about_customer(&session.customer_id).await? else {
-        return Ok(None);
-    };
-    truth.bought = credits_of(&session);
+    if let Some(bill) = &bill {
+        truth.plan = Some(read_plan(&customer_id, Some(bill.clone())).await?);
+    }
+    truth.bought = bought;
     truth.back = Some(Back {
         why,
         id: id.to_owned(),
         payment_intent,
+        bill,
     });
 
     Ok(Some(truth))
@@ -538,24 +594,21 @@ async fn store_plan(owner: Uuid, truth: &PlanTruth) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Reads the refund or dispute once more now that the wallet is locked: of two events handled at the same moment, the
-/// one that is stored last must not bring an older answer.
+/// Reads what became of the payment now that the wallet is locked: of two events handled at the same moment, the one
+/// that is stored last must not bring an older answer.
 async fn store_back(owner: Uuid, back: &Back) -> laravel::Result<()> {
-    let now = read_back(back.why, &back.id).await?;
-    if !now.away {
-        wallet::give_back(owner, back.why, &back.id).await?;
-        return Ok(());
+    let refunded = away(&stripe::refunds_of(&back.payment_intent).await?);
+
+    if let Some(bill) = &back.bill {
+        return wallet::refund_month(owner, &bill.id, refunded >= bill.paid_micros).await;
     }
 
-    let purchase = CreditEntry::query()
-        .filter(CreditEntry::user_id.eq(owner) & CreditEntry::kind.eq(CreditKind::Purchase))
-        .filter(CreditEntry::source.eq(&back.payment_intent))
-        .first()
-        .await?;
-    if let Some(purchase) = purchase {
-        // A bank can dispute a little more than was paid.
-        wallet::take_back(owner, back.why, &back.id, now.micros.min(purchase.micros)).await?;
-    }
+    let disputed = away(&stripe::disputes_of(&back.payment_intent).await?);
+    wallet::match_money_back(owner, &back.payment_intent, back.why, &back.id, refunded + disputed).await?;
 
     Ok(())
+}
+
+fn away(returned: &[stripe::Returned]) -> i64 {
+    returned.iter().filter(|one| one.away).map(|one| one.micros).sum()
 }
