@@ -1,12 +1,13 @@
 //! What connecting, disconnecting and a new time zone do to the rows. Every transaction that writes both takes the
-//! account before the events, as the sync does.
+//! account before the events, as the sync does. Nothing here needs a stored token to be readable: after a lost
+//! `APP_KEY` the person can still disconnect or connect again.
 
-use laravel::db;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::{crypt, db};
 
-use super::oauth::Grant;
+use super::oauth::{self, Grant};
 use crate::models::{GoogleAccount, User};
 use crate::planner::synced;
 
@@ -17,30 +18,59 @@ pub async fn is_connected(user_id: Uuid) -> laravel::Result<bool> {
         .await
 }
 
-async fn lock(user_id: Uuid) -> laravel::Result<Option<GoogleAccount>> {
+/// Locks the person's account until the transaction ends, and answers with whose it is at Google.
+async fn lock(user_id: Uuid) -> laravel::Result<Option<String>> {
     GoogleAccount::query()
         .filter(GoogleAccount::user_id.eq(user_id))
         .lock_for_update()
-        .first()
+        .value(GoogleAccount::google_sub)
         .await
 }
 
+/// `None` when the stored token was sealed with a key this installation no longer has.
+async fn opened(user_id: Uuid, column: &str) -> laravel::Result<Option<String>> {
+    let sealed: Option<String> = db::table("google_accounts")
+        .filter(db::col("user_id").eq(user_id))
+        .value(column)
+        .await?;
+
+    Ok(sealed.and_then(|sealed| crypt::decrypt_string(&sealed).ok()))
+}
+
+pub async fn is_readable(user_id: Uuid) -> laravel::Result<bool> {
+    Ok(opened(user_id, "access").await?.is_some() && opened(user_id, "refresh").await?.is_some())
+}
+
+/// Google takes access back by person and app, so a token is given back only when no stored connection, of this account
+/// or another, is the same Google person's.
+pub async fn give_back(sub: &str, token: &str) -> laravel::Result<()> {
+    let stored = GoogleAccount::query()
+        .filter(GoogleAccount::google_sub.eq(sub))
+        .exists()
+        .await?;
+    if !stored {
+        oauth::revoke(token).await;
+    }
+
+    Ok(())
+}
+
 /// Stores new access. Connecting the same Google account again goes on where it was; another one starts from nothing,
-/// and the answer is then the old access, to be given back.
-pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<Option<String>> {
-    db::transaction(async |_| {
+/// and the old access is given back.
+pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<()> {
+    let replaced = db::transaction(async |_| {
         let now = laravel::now().timestamp();
         let mut replaced = None;
 
-        if let Some(mut account) = lock(user.id).await? {
-            if account.google_sub == grant.sub {
-                update!(account {
+        if let Some(sub) = lock(user.id).await? {
+            if sub == grant.sub {
+                update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user.id)) {
                     email: &grant.email,
                     access_token: &grant.access,
                     refresh_token: &grant.refresh,
                     expires_at: grant.expires_at,
                     trouble: None,
-                    sync_at: now,
+                    next_sync_at: now,
                     lease_until: None::<Timestamp>,
                 })
                 .await?;
@@ -48,8 +78,8 @@ pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<Option<Strin
                 return Ok(None);
             }
 
-            replaced = Some(account.refresh_token.to_string());
-            remove(account).await?;
+            replaced = opened(user.id, "refresh").await?.map(|token| (sub, token));
+            remove(user.id).await?;
         }
 
         create!(GoogleAccount {
@@ -59,41 +89,56 @@ pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<Option<Strin
             access_token: &grant.access,
             refresh_token: &grant.refresh,
             expires_at: grant.expires_at,
-            sync_at: now,
+            next_sync_at: now,
         })
         .await?;
 
         Ok(replaced)
     })
-    .await
-}
+    .await?;
 
-/// Removes the connection and Google's events (BR-GOO-10), and answers with the access to give back.
-pub async fn disconnect(user: &User) -> laravel::Result<Option<String>> {
-    db::transaction(async |_| {
-        let Some(account) = lock(user.id).await? else {
-            return Ok(None);
-        };
-        let refresh = account.refresh_token.to_string();
-        remove(account).await?;
-
-        Ok(Some(refresh))
-    })
-    .await
-}
-
-async fn remove(account: GoogleAccount) -> laravel::Result<()> {
-    synced::forget_google(account.user_id).await?;
-    account.delete().await?;
+    if let Some((sub, token)) = replaced {
+        give_back(&sub, &token).await?;
+    }
 
     Ok(())
 }
 
-/// Makes the next sync come with the next tick.
+/// Removes the connection and Google's events (BR-GOO-10), and gives the access back.
+pub async fn disconnect(user: &User) -> laravel::Result<()> {
+    let removed = db::transaction(async |_| {
+        let Some(sub) = lock(user.id).await? else {
+            return Ok(None);
+        };
+        let token = opened(user.id, "refresh").await?;
+        remove(user.id).await?;
+
+        Ok(token.map(|token| (sub, token)))
+    })
+    .await?;
+
+    if let Some((sub, token)) = removed {
+        give_back(&sub, &token).await?;
+    }
+
+    Ok(())
+}
+
+async fn remove(user_id: Uuid) -> laravel::Result<()> {
+    synced::forget_google(user_id).await?;
+    GoogleAccount::query()
+        .filter(GoogleAccount::user_id.eq(user_id))
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
+/// Pulls the next step forward to now; during a step, `sync::finish` sees it and ends due again.
 pub async fn wake(user_id: Uuid) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
-    update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user_id) & GoogleAccount::sync_at.gt(now)) {
-        sync_at: now,
+    update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user_id) & GoogleAccount::next_sync_at.gt(now)) {
+        next_sync_at: now,
     })
     .await?;
 
@@ -104,14 +149,12 @@ pub async fn wake(user_id: Uuid) -> laravel::Result<()> {
 /// that is under way still works in the old zone: taking its lease away makes it write nothing more.
 pub async fn rezone(user: &User, old_zone: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
-        if let Some(mut account) = lock(user.id).await? {
-            update!(account {
-                sync_token: None::<String>,
-                sync_at: laravel::now().timestamp(),
-                lease_until: None::<Timestamp>,
-            })
-            .await?;
-        }
+        update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user.id)) {
+            sync_token: None::<String>,
+            next_sync_at: laravel::now().timestamp(),
+            lease_until: None::<Timestamp>,
+        })
+        .await?;
 
         synced::rezone_all_day(user, old_zone).await
     })

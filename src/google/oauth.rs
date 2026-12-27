@@ -1,5 +1,7 @@
-//! Connect, refresh and revoke: Google's token for one person.
+//! Google's token for one person.
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use laravel::prelude::*;
 use laravel::str::random;
 use laravel::time::Timestamp;
@@ -7,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{Reply, Trouble, address, call};
+use super::{Reply, Trouble, address, call, link};
 use crate::config::integrations::{GoogleApp, Integrations};
 use crate::connect_flow;
 use crate::models::User;
@@ -18,14 +20,12 @@ const PENDING: &str = "google.connect";
 
 pub use crate::connect_flow::Answer;
 
-/// What a pending connection keeps for the exchange of the code.
 #[derive(Serialize, Deserialize)]
 struct Kept {
     verifier: String,
     callback: String,
 }
 
-/// Lasting access to one person's events.
 pub struct Grant {
     pub sub: String,
     pub email: String,
@@ -61,14 +61,13 @@ impl From<connect_flow::Refusal> for Refusal {
     }
 }
 
-/// Google's address to send the person to.
 pub fn start(session: &Session, app: GoogleApp<'_>, user: &User, callback: String) -> String {
     let kept = Kept {
         verifier: random(64),
         callback,
     };
     let scope = format!("openid email {EVENTS_SCOPE}");
-    let challenge = base64url(&Sha256::digest(kept.verifier.as_bytes()));
+    let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(kept.verifier.as_bytes()));
     // `offline` with `consent` makes Google give a refresh token every time, not only the first.
     let params = [
         ("client_id", app.client_id),
@@ -110,7 +109,11 @@ pub async fn finish(session: &Session, app: GoogleApp<'_>, user: &User, answer: 
 
     let scopes = body["scope"].as_str().unwrap_or_default();
     if !scopes.split(' ').any(|scope| scope == EVENTS_SCOPE) {
-        revoke(access).await;
+        // Without knowing who it is, the token is kept: giving it back could end a connection that works.
+        let claims = claims(body["id_token"].as_str().unwrap_or_default());
+        if let Some(sub) = claims.as_ref().and_then(|claims| claims["sub"].as_str()) {
+            link::give_back(sub, access).await.map_err(|_| Refusal::Failed)?;
+        }
         return Err(Refusal::NoCalendar);
     }
 
@@ -196,42 +199,7 @@ fn expiry(body: &Value) -> Timestamp {
 
 /// The claims of an id token that came straight from Google over TLS, which is what vouches for them.
 fn claims(id_token: &str) -> Option<Value> {
-    serde_json::from_slice(&from_base64url(id_token.split('.').nth(1)?)?).ok()
-}
+    let claims = BASE64_URL_SAFE_NO_PAD.decode(id_token.split('.').nth(1)?).ok()?;
 
-const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-fn base64url(bytes: &[u8]) -> String {
-    bytes
-        .chunks(3)
-        .flat_map(|chunk| {
-            let word = chunk
-                .iter()
-                .enumerate()
-                .fold(0_u32, |word, (at, byte)| word | u32::from(*byte) << (16 - 8 * at));
-
-            (0..=chunk.len()).map(move |at| char::from(ALPHABET[(word >> (18 - 6 * at) & 63) as usize]))
-        })
-        .collect()
-}
-
-fn from_base64url(text: &str) -> Option<Vec<u8>> {
-    let sextets: Vec<u32> = text
-        .bytes()
-        .map(|byte| ALPHABET.iter().position(|known| *known == byte).map(|at| at as u32))
-        .collect::<Option<_>>()?;
-
-    Some(
-        sextets
-            .chunks(4)
-            .flat_map(|chunk| {
-                let word = chunk
-                    .iter()
-                    .enumerate()
-                    .fold(0, |word, (at, sextet)| word | sextet << (18 - 6 * at));
-
-                (1..chunk.len()).map(move |at| (word >> (24 - 8 * at) & 255) as u8)
-            })
-            .collect(),
-    )
+    serde_json::from_slice(&claims).ok()
 }

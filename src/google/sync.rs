@@ -8,13 +8,14 @@ mod push;
 use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::task;
 use laravel::time::Timestamp;
 use tokio::sync::Semaphore;
 
 use super::calendar::Calendar;
 use super::notices::{self, Notice};
-use super::{Trouble, oauth};
+use super::{Trouble, link, oauth};
 use crate::config::integrations::Integrations;
 use crate::models::{ConnectionTrouble, GoogleAccount, User};
 use crate::planner;
@@ -22,10 +23,9 @@ use crate::planner;
 const STEP_SECONDS: i64 = 120;
 const LEASE_SECONDS: i64 = 150;
 /// How often a calendar is read when nobody has Facedive open.
-const EVERY_MINUTES: i64 = 15;
-/// The soonest next step after Google did not answer.
+const IDLE_SYNC_MINUTES: i64 = 15;
+/// No step comes sooner than this after Google did not answer, whoever wakes the account.
 const PAUSE_MINUTES: i64 = 1;
-/// An access token is renewed when it has less than this left, which is longer than a step.
 const RENEW_MINUTES: i64 = 5;
 
 const _: () = assert!(STEP_SECONDS < LEASE_SECONDS && STEP_SECONDS < RENEW_MINUTES * 60);
@@ -33,20 +33,18 @@ const _: () = assert!(STEP_SECONDS < LEASE_SECONDS && STEP_SECONDS < RENEW_MINUT
 /// How many calendars this process syncs at once.
 static WORKERS: Semaphore = Semaphore::const_new(8);
 
-/// How a step ended, which decides when the next one comes.
+/// Decides when the next step comes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum End {
     Synced,
     NoAnswer,
     AccessLost,
-    /// The person is not on Pro at the moment.
-    Rested,
+    Unavailable,
+    NotOnPro,
 }
 
-/// Why a step stopped before its end.
 enum Halt {
     Trouble(Trouble),
-    /// The lease is no longer ours: whatever took it goes on from here.
     LeaseLost,
     Failed(laravel::Error),
 }
@@ -63,7 +61,6 @@ impl From<laravel::Error> for Halt {
     }
 }
 
-/// One tick: every account whose `sync_at` has passed. The steps run in the background.
 pub async fn tick() -> laravel::Result<()> {
     if laravel::config().section::<Integrations>().google().is_none() {
         return Ok(());
@@ -92,41 +89,73 @@ pub async fn tick() -> laravel::Result<()> {
 
 /// Takes the lease of the account that has waited longest, or `None` when nothing is due.
 pub async fn lease_next() -> laravel::Result<Option<GoogleAccount>> {
+    while let Some((user_id, until)) = lease().await? {
+        match GoogleAccount::find(user_id).await {
+            // Without the lease, a new zone or a reconnect has taken it since, and the account is due anew.
+            Ok(account) => {
+                if let Some(account) = account.filter(|account| account.lease_until == Some(until)) {
+                    return Ok(Some(account));
+                }
+            }
+            Err(error) if link::is_readable(user_id).await? => return Err(error),
+            // A token this installation cannot read must not stop everybody else.
+            Err(_) => {
+                update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user_id)) {
+                    trouble: Some(ConnectionTrouble::AccessLost),
+                    lease_until: None::<Timestamp>,
+                })
+                .await?;
+            }
+        }
+    }
+
+    Ok(None)
+}
+
+/// Reads no token column, so it works for every row. `next_sync_at` is set to the lease's end: a wake during the step
+/// moves it back, which `finish` sees.
+async fn lease() -> laravel::Result<Option<(Uuid, Timestamp)>> {
     db::transaction(async |_| {
         let now = now();
-        let Some(mut account) = GoogleAccount::query()
-            .filter(GoogleAccount::sync_at.le(now) & GoogleAccount::trouble.is_null())
+        let retried = GoogleAccount::trouble.is_null() | GoogleAccount::trouble.eq(ConnectionTrouble::Unavailable);
+        let Some(user_id) = GoogleAccount::query()
+            .filter(GoogleAccount::next_sync_at.le(now) & retried)
             .filter(GoogleAccount::lease_until.is_null() | GoogleAccount::lease_until.le(now))
-            .order_by(GoogleAccount::sync_at)
+            .order_by(GoogleAccount::next_sync_at)
             .lock_for_update()
             .skip_locked()
-            .first()
+            .value(GoogleAccount::user_id)
             .await?
         else {
             return Ok(None);
         };
 
-        update!(account {
-            lease_until: Some(now + LEASE_SECONDS.seconds())
+        let until = now + LEASE_SECONDS.seconds();
+        update!(GoogleAccount::query().filter(GoogleAccount::user_id.eq(user_id)) {
+            lease_until: Some(until),
+            next_sync_at: until,
         })
         .await?;
 
-        Ok(Some(account))
+        Ok(Some((user_id, until)))
     })
     .await
 }
 
-/// Syncs one leased account.
 pub async fn step(mut account: GoogleAccount) -> laravel::Result<()> {
     let outcome = match User::find(account.user_id).await? {
         // Google Calendar is part of Pro: a person who left it keeps the connection, which rests.
         Some(user) if !user.limits_on() => sync(&mut account).await,
-        _ => return finish(&account, End::Rested).await,
+        _ => return finish(&account, End::NotOnPro).await,
     };
 
     let end = match outcome {
         Ok(()) => End::Synced,
         Err(Halt::Trouble(Trouble::AccessLost | Trouble::Unauthorized)) => End::AccessLost,
+        Err(Halt::Trouble(Trouble::Unavailable)) => {
+            tracing::error!("the Google Calendar API is not enabled for GOOGLE_CLIENT_ID");
+            End::Unavailable
+        }
         Err(Halt::Trouble(trouble)) => {
             if let Trouble::Refused(status) = trouble {
                 tracing::error!(status, "Google refused to give a calendar");
@@ -204,19 +233,35 @@ async fn finish(account: &GoogleAccount, end: End) -> laravel::Result<()> {
             return Ok(());
         };
         let now = now();
-        let regular = now + EVERY_MINUTES.minutes();
+        let regular = now + IDLE_SYNC_MINUTES.minutes();
         // A change made while this step was at work has waited long enough.
-        let waiting = push::soonest(account.user_id).await?.unwrap_or(regular);
-        let earliest = match end {
-            End::Synced => now,
-            End::NoAnswer | End::AccessLost => now + PAUSE_MINUTES.minutes(),
-            End::Rested => regular,
+        let waiting = push::next_due_at(account.user_id).await?.unwrap_or(regular);
+        let woken = held.next_sync_at <= now;
+        let next_sync_at = match end {
+            End::Synced if woken => now,
+            End::NotOnPro => regular,
+            _ => waiting.min(regular).max(now),
         };
+        // A pause is a lease that nobody holds, so a wake does not cut it.
+        let lease_until = match end {
+            End::NoAnswer => Some(now + PAUSE_MINUTES.minutes()),
+            End::Unavailable => Some(regular),
+            End::Synced | End::AccessLost | End::NotOnPro => None,
+        };
+        let trouble = match end {
+            End::AccessLost => Some(ConnectionTrouble::AccessLost),
+            End::Unavailable => Some(ConnectionTrouble::Unavailable),
+            End::NoAnswer => held.trouble,
+            End::Synced | End::NotOnPro => None,
+        };
+        if end == End::Unavailable && held.trouble != trouble {
+            notices::leave(account.user_id, notices::UNREACHABLE.to_owned()).await?;
+        }
 
         update!(held {
-            sync_at: waiting.min(regular).max(earliest),
-            lease_until: None::<Timestamp>,
-            trouble: (end == End::AccessLost).then_some(ConnectionTrouble::AccessLost),
+            next_sync_at,
+            lease_until,
+            trouble
         })
         .await?;
         if end == End::Synced {

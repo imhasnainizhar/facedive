@@ -1,5 +1,3 @@
-//! Connecting Google Calendar, and asking for a sync.
-
 use laravel::inertia;
 use laravel::prelude::*;
 use serde_json::{Value, json};
@@ -11,7 +9,6 @@ use crate::models::User;
 
 const PART_OF_PRO: &str = "Google Calendar is part of Pro.";
 
-/// Sends the person to Google. 404 on an installation without a Google app.
 pub async fn connect(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
@@ -23,7 +20,7 @@ pub async fn connect(Authenticated(user): Authenticated<User>, session: Session)
     Ok(inertia::location(oauth::start(&session, app, &user, route!(callback)?))?.into_response())
 }
 
-/// Google sends the person back here. Whatever happened, they land in Settings with a sentence about it.
+/// Google sends the person back here. Every answer from Google, a refusal too, lands in Settings with a sentence.
 pub async fn callback(
     Authenticated(user): Authenticated<User>,
     session: Session,
@@ -35,13 +32,11 @@ pub async fn callback(
 
     let sentence = match oauth::finish(&session, app, &user, answer).await {
         Ok(grant) if user.limits_on() => {
-            oauth::revoke(&grant.refresh).await;
+            link::give_back(&grant.sub, &grant.refresh).await?;
             PART_OF_PRO.to_owned()
         }
         Ok(grant) => {
-            if let Some(replaced) = link::connect(&user, &grant).await? {
-                oauth::revoke(&replaced).await;
-            }
+            link::connect(&user, &grant).await?;
             format!("Google Calendar is connected as {}.", grant.email)
         }
         Err(refusal) => match refusal {
@@ -65,9 +60,7 @@ fn back_to_settings(sentence: String) -> Response {
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<StatusCode> {
-    if let Some(access) = link::disconnect(&user).await? {
-        oauth::revoke(&access).await;
-    }
+    link::disconnect(&user).await?;
 
     Ok(StatusCode::NO_CONTENT)
 }

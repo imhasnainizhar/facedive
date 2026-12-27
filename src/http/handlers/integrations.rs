@@ -2,21 +2,42 @@
 
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::{crypt, db};
 
 use crate::config::facedive::Facedive;
 use crate::config::integrations::Integrations;
+use crate::google::link;
 use crate::http::payloads::{DrivePayload, GoogleConnectionPayload, IntegrationsPayload, SlackConnectionPayload};
-use crate::models::{GoogleAccount, SlackLink, SlackWorkspace, User};
+use crate::models::{ConnectionTrouble, GoogleAccount, SlackLink, SlackWorkspace, User};
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let config = laravel::config();
     let apps = config.section::<Integrations>();
-    let google = GoogleAccount::find(user.id).await?;
+    // Column by column: a row whose token cannot be read must still show, as access lost.
+    let google = GoogleAccount::query().filter(GoogleAccount::user_id.eq(user.id));
+    let email = google.value(GoogleAccount::email).await?;
+    let lost = google.value(GoogleAccount::trouble).await?.flatten() == Some(ConnectionTrouble::AccessLost)
+        || (email.is_some() && !link::is_readable(user.id).await?);
     let slack = SlackLink::find(user.id).await?;
     let team = match &slack {
-        Some(link) => SlackWorkspace::find(link.workspace_id).await?,
+        Some(link) => {
+            SlackWorkspace::query()
+                .filter(SlackWorkspace::id.eq(link.workspace_id))
+                .value(SlackWorkspace::team_name)
+                .await?
+        }
         None => None,
     };
+    let token: Option<String> = match &slack {
+        Some(link) => {
+            db::table("slack_workspaces")
+                .filter(db::col("id").eq(link.workspace_id))
+                .value("token")
+                .await?
+        }
+        None => None,
+    };
+    let unreadable = token.is_some_and(|token| crypt::decrypt_string(&token).is_err());
 
     Ok(inertia::render(
         "Settings",
@@ -24,15 +45,15 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             connectionSettings => IntegrationsPayload {
                 google: GoogleConnectionPayload {
                     ready: apps.google().is_some(),
-                    trouble: google.as_ref().is_some_and(|account| account.trouble.is_some()),
-                    synced_at: google.as_ref().and_then(|account| account.synced_at),
-                    email: google.map(|account| account.email),
+                    trouble: lost,
+                    synced_at: google.value(GoogleAccount::synced_at).await?.flatten(),
+                    email,
                 },
                 drive: drive(apps),
                 slack: SlackConnectionPayload {
                     ready: apps.slack().is_some(),
-                    team: team.map(|workspace| workspace.team_name),
-                    trouble: slack.as_ref().is_some_and(|link| link.trouble.is_some()),
+                    team,
+                    trouble: unreadable || slack.as_ref().is_some_and(|link| link.trouble.is_some()),
                     plan_minute: slack.and_then(|link| link.plan_minute),
                 },
             },

@@ -59,6 +59,7 @@ pub(crate) async fn add(user_id: Uuid, google_id: &str, etag: &str, shown: Shown
         google_link: shown.link,
         all_day: shown.all_day,
         editable: shown.editable,
+        read_only_why: shown.read_only_why,
     })
     .await?;
 
@@ -73,6 +74,7 @@ pub(crate) async fn follow(event: &mut Event, shown: &Shown, etag: &str) -> lara
         ends_at: shown.ends_at,
         all_day: shown.all_day,
         editable: shown.editable,
+        read_only_why: shown.read_only_why,
         google_link: shown.link.clone(),
         google_etag: Some(etag.to_owned()),
         push: None,
@@ -124,13 +126,13 @@ pub(crate) async fn note_try(event: &mut Event) -> laravel::Result<()> {
     update!(event {
         google_id: Some(google_id),
         push_tries: event.push_tries.saturating_add(1),
-        copied: event.source == EventSource::Own,
+        tried_at: Some(laravel::now().timestamp()),
     })
     .await
 }
 
-pub(crate) async fn forget_tries(id: Uuid) -> laravel::Result<()> {
-    update!(Event::query().filter(Event::id.eq(id)) { push_tries: 0 }).await?;
+pub(crate) async fn set_tries(id: Uuid, tries: i16) -> laravel::Result<()> {
+    update!(Event::query().filter(Event::id.eq(id)) { push_tries: tries }).await?;
 
     Ok(())
 }
@@ -141,6 +143,7 @@ pub(crate) async fn record_sent(event: &mut Event, etag: &str, shown: &Shown, se
         google_etag: Some(etag.to_owned()),
         google_link: shown.link.clone(),
         editable: shown.editable,
+        read_only_why: shown.read_only_why,
     })
     .await?;
     if settled {
@@ -192,6 +195,7 @@ pub(crate) async fn forget_google(user_id: Uuid) -> laravel::Result<()> {
         google_etag: None::<String>,
         google_link: None::<String>,
         editable: true,
+        read_only_why: None,
         push_tries: 0,
     })
     .await?;

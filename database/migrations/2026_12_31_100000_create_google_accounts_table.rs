@@ -1,7 +1,7 @@
 use laravel::db::Transaction;
 
 // `access` and `refresh` hold ciphertext made with the app key (BR-EXT-02). `synced_at` is the last sync that
-// succeeded; `sync_at` is when the next one is due.
+// succeeded; `next_sync_at` is when the next one is due.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE TABLE google_accounts (
@@ -13,18 +13,18 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             expires_at timestamptz NOT NULL,
             sync_token text,
             full_sync_at timestamptz,
-            sync_at timestamptz NOT NULL DEFAULT now(),
+            next_sync_at timestamptz NOT NULL DEFAULT now(),
             synced_at timestamptz,
             lease_until timestamptz,
             trouble text,
             connected_at timestamptz NOT NULL DEFAULT now(),
-            CONSTRAINT google_accounts_trouble_valid CHECK (trouble IS NULL OR trouble IN ('access_lost'))
+            CONSTRAINT google_accounts_trouble_valid CHECK (trouble IS NULL OR trouble IN ('access_lost', 'unavailable'))
         )",
     )
     .statement()
     .await?;
 
-    tx.query("CREATE INDEX google_accounts_sync_at_index ON google_accounts (sync_at)")
+    tx.query("CREATE INDEX google_accounts_next_sync_at_index ON google_accounts (next_sync_at)")
         .statement()
         .await?;
 
