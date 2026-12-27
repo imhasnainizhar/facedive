@@ -21,7 +21,7 @@ pub struct PlanTime {
     pub plan_minute: Option<i16>,
 }
 
-pub async fn connect(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Response> {
+pub async fn connect(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
     let app = integrations.slack().or_abort(404)?;
@@ -29,20 +29,21 @@ pub async fn connect(Authenticated(user): Authenticated<User>, session: Session)
         return Ok(back_to_settings(PART_OF_PRO));
     }
 
-    Ok(inertia::location(oauth::start(&session, app, &user, route!(callback)?))?.into_response())
+    let address = oauth::start(app, &user, route!(callback)?).await?;
+
+    Ok(inertia::location(address)?.into_response())
 }
 
 /// Slack sends the person back here. Every answer from Slack, a refusal too, lands in Settings with a sentence.
 pub async fn callback(
     Authenticated(user): Authenticated<User>,
-    session: Session,
     Query(answer): Query<Answer>,
 ) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
     let app = integrations.slack().or_abort(404)?;
 
-    let grant = match oauth::finish(&session, app, &user, answer).await {
+    let grant = match oauth::finish(app, &user, answer).await {
         Ok(grant) => grant,
         Err(refusal) => {
             return Ok(back_to_settings(match refusal {

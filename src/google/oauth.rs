@@ -61,7 +61,7 @@ impl From<connect_flow::Refusal> for Refusal {
     }
 }
 
-pub fn start(session: &Session, app: GoogleApp<'_>, user: &User, callback: String) -> String {
+pub async fn start(app: GoogleApp<'_>, user: &User, callback: String) -> laravel::Result<String> {
     let kept = Kept {
         verifier: random(64),
         callback,
@@ -81,18 +81,18 @@ pub fn start(session: &Session, app: GoogleApp<'_>, user: &User, callback: Strin
     ];
 
     connect_flow::start(
-        session,
         PENDING,
         user,
         &address("https://accounts.google.com", "/o/oauth2/v2/auth"),
         &params,
         &kept,
     )
+    .await
 }
 
 /// Turns what Google sent back into access, once: the pending connection is gone afterwards, whatever the outcome.
-pub async fn finish(session: &Session, app: GoogleApp<'_>, user: &User, answer: Answer) -> Result<Grant, Refusal> {
-    let (code, kept): (String, Kept) = connect_flow::take(session, PENDING, user, answer)?;
+pub async fn finish(app: GoogleApp<'_>, user: &User, answer: Answer) -> Result<Grant, Refusal> {
+    let (code, kept): (String, Kept) = connect_flow::take(PENDING, user, answer).await?;
 
     let reply = token(&[
         ("grant_type", "authorization_code"),

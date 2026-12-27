@@ -11,7 +11,7 @@ use crate::models::User;
 
 const PART_OF_PRO: &str = "Google Calendar is part of Pro.";
 
-pub async fn connect(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Response> {
+pub async fn connect(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
     let app = integrations.google().or_abort(404)?;
@@ -19,20 +19,21 @@ pub async fn connect(Authenticated(user): Authenticated<User>, session: Session)
         return Ok(back_to_settings(PART_OF_PRO));
     }
 
-    Ok(inertia::location(oauth::start(&session, app, &user, route!(callback)?))?.into_response())
+    let address = oauth::start(app, &user, route!(callback)?).await?;
+
+    Ok(inertia::location(address)?.into_response())
 }
 
 /// Google sends the person back here. Every answer from Google, a refusal too, lands in Settings with a sentence.
 pub async fn callback(
     Authenticated(user): Authenticated<User>,
-    session: Session,
     Query(answer): Query<Answer>,
 ) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
     let app = integrations.google().or_abort(404)?;
 
-    let sentence = match oauth::finish(&session, app, &user, answer).await {
+    let sentence = match oauth::finish(app, &user, answer).await {
         Ok(grant) if user.limits_on() => {
             link::give_back(&grant.sub, &grant.refresh).await?;
             PART_OF_PRO.to_owned()
