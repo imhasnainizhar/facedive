@@ -151,12 +151,14 @@ function changed<T extends object>(was: T, now: T): Partial<T> {
     return patch;
 }
 
-/** For each field of `patch`, what `event` held: the server refuses to save over a later change in Google. */
+/**
+ * What `event` held for each field of `patch`: the server refuses to save over a later change in Google. A change of
+ * either end carries both, so our length never lands on a start that Google moved.
+ */
 export function seenOf(event: Event, patch: object): Partial<EventFields> {
     return {
         ...('title' in patch ? { title: event.title } : {}),
-        ...('startsAt' in patch ? { startsAt: event.startsAt } : {}),
-        ...('endsAt' in patch ? { endsAt: event.endsAt } : {}),
+        ...('startsAt' in patch || 'endsAt' in patch ? { startsAt: event.startsAt, endsAt: event.endsAt } : {}),
     };
 }
 
