@@ -41,7 +41,7 @@ pub enum Kind {
     Plain,
     /// The call that names the model: a 404 means the model is gone.
     Model,
-    /// The routine's one call, which is never repeated: a 5xx is not a certain "no".
+    /// The call that fires a routine, which cannot be asked about later: a 5xx is not a certain "no".
     Routine,
     /// The call that hands over the work: a 5xx may have been acted on, and a 409 can mean that the first request with
     /// the same key is still at work, so neither is a certain "no".
@@ -90,15 +90,14 @@ impl Reply {
 }
 
 fn trouble_of(status: u16, body: &Value, kind: Kind) -> Trouble {
-    let routine_limited = kind == Kind::Routine && status == 429;
-
     match status {
-        400 | 402 | 429 if !routine_limited && is_out_of_credit(status, body) => Trouble::No(Reason::NoCredit),
+        400 | 402 | 429 if is_out_of_credit(status, body) => Trouble::No(Reason::NoCredit),
+        // Paused or refused for another reason: the answer names no code that tells the two apart.
+        400 if kind == Kind::Routine => Trouble::No(Reason::RoutineRefused),
         401 | 403 => Trouble::No(Reason::KeyRefused),
         402 => Trouble::No(Reason::NoCredit),
         404 if kind == Kind::Model => Trouble::No(Reason::ModelGone),
         404 if kind == Kind::Routine => Trouble::No(Reason::NoRoutine),
-        429 if routine_limited => Trouble::No(Reason::RateLimited),
         429 => Trouble::Later,
         408 | 409 | 500..=599 if matches!(kind, Kind::Routine | Kind::Send) => Trouble::Unknown,
         500..=599 => Trouble::Later,

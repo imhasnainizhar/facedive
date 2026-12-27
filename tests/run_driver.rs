@@ -8,6 +8,7 @@ use app::models::{AiKey, PowerKind, Provider, Repeats, Run, RunPlan, RunState, U
 use app::runs::driver::{claim_due, follow, hand_over, lease_next};
 use app::runs::power::{Seen, Trouble};
 use app::runs::powers::claude::Claude;
+use app::runs::powers::routine::Routine;
 use app::runs::reason::Reason;
 use fake_power::{FakePower, Fate};
 use laravel::config::database::ConnectionConfig;
@@ -559,6 +560,35 @@ async fn a_stop_pressed_just_before_the_work_leaves_keeps_it_from_leaving(app: A
         assert_eq!(provider.now().work.len(), 0, "{power:?}");
         assert_eq!(provider.now().fired, 0, "{power:?}");
         assert_eq!(now_of(&run).await?.state, RunState::Stopped, "{power:?}");
+
+        owner.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_told_to_slow_down_is_fired_again_and_one_in_doubt_is_not(app: Application) -> laravel::Result<()> {
+    let routine = Routine {
+        base_url: "https://api.anthropic.com".to_owned(),
+        routine_id: "trig_01AbC".to_owned(),
+        token: "token".to_owned(),
+    };
+
+    for (first, state, fired) in [(429, RunState::HandedOver, 2), (500, RunState::Failed, 1)] {
+        let (owner, run) = due_run(&app, PowerKind::ClaudeApp).await?;
+        let answers = client::sequence().push(first).when_empty(json!({}));
+        let http = client::fake().with("api.anthropic.com/*", answers);
+
+        for _ in 0..12 {
+            while let Some(run) = lease_next().await? {
+                hand_over(run, async |run| routine.fire(run).await).await?;
+            }
+            app.travel(5.seconds());
+        }
+
+        http.assert_sent_count(fired);
+        assert_eq!(now_of(&run).await?.state, state, "{first}");
 
         owner.delete().await?;
     }

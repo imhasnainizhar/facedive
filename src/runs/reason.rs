@@ -10,10 +10,12 @@ pub enum Reason {
     Overlap,
     NoKey,
     NoRoutine,
+    RoutineRefused,
     KeyRefused,
     NoCredit,
     RateLimited,
     Unavailable,
+    ProviderTrouble,
     Declined,
     ModelGone,
     Budget,
@@ -36,6 +38,9 @@ impl Reason {
             Self::NoRoutine => {
                 "The routine for this run was removed. Choose another one in the plan, or add it again in Settings > Agent runs."
             }
+            Self::RoutineRefused => {
+                "The Claude app refused to start this routine. Check there that it is switched on, then run it again."
+            }
             Self::KeyRefused => {
                 "The provider refused your key or token. Check a key in Settings > AI models and a routine's token in Settings > Agent runs, then run it again."
             }
@@ -43,7 +48,10 @@ impl Reason {
                 "Your provider account is out of credit. Add credit with the provider, then run it again."
             }
             Self::RateLimited => "The provider asked us to slow down. Run it again in a few minutes.",
-            Self::Unavailable => "The provider did not answer for 10 minutes. Run it again later.",
+            Self::Unavailable => {
+                "The provider could not be reached or was too busy for 10 minutes. Run it again later."
+            }
+            Self::ProviderTrouble => "The provider ran into trouble and gave up on this run. Run it again later.",
             Self::Declined => "The model declined to do this work. Change the instructions and run it again.",
             Self::ModelGone => "The provider no longer offers this model. Choose another model in the plan.",
             Self::Budget => {

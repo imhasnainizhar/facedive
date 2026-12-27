@@ -303,7 +303,7 @@ impl Power for Claude {
             Some("requires_action") => failed(Reason::EndedEarly).await,
             Some("budget_reached") => failed(Reason::Budget).await,
             Some("refusal") => failed(Reason::Declined).await,
-            Some("retries_exhausted") => failed(Reason::Unavailable).await,
+            Some("retries_exhausted") => failed(Reason::ProviderTrouble).await,
             Some(_) => Err(Trouble::Unknown),
         }
     }

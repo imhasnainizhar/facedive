@@ -471,14 +471,14 @@ async fn a_busy_provider_is_later_a_lost_answer_is_unknown_and_the_routine_never
     let provider = claude();
 
     for (status, body, claude_says, routine_says) in [
-        (429, json!({}), Trouble::Later, Trouble::No(Reason::RateLimited)),
+        (429, json!({}), Trouble::Later, Trouble::Later),
         (500, json!({}), Trouble::Later, Trouble::Unknown),
         (529, json!({}), Trouble::Later, Trouble::Unknown),
         (
             429,
             json!({ "error": { "code": "insufficient_quota", "message": "You exceeded your current quota" } }),
             Trouble::No(Reason::NoCredit),
-            Trouble::No(Reason::RateLimited),
+            Trouble::No(Reason::NoCredit),
         ),
         (
             400,
@@ -490,7 +490,7 @@ async fn a_busy_provider_is_later_a_lost_answer_is_unknown_and_the_routine_never
             400,
             json!({ "error": { "message": "bad" } }),
             Trouble::No(Reason::Other),
-            Trouble::No(Reason::Other),
+            Trouble::No(Reason::RoutineRefused),
         ),
         (
             401,

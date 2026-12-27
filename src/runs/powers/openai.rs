@@ -141,7 +141,7 @@ fn reason_of(code: &str) -> Reason {
         "resource_not_found" => Reason::ModelGone,
         "cyber_policy" | "misalignment_policy_violation" => Reason::Declined,
         "flex_unavailable" | "server_overloaded" | "connection_failed" | "server_error" | "request_timeout"
-        | "internal_error" => Reason::Unavailable,
+        | "internal_error" => Reason::ProviderTrouble,
         _ => Reason::Other,
     }
 }
