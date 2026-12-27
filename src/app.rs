@@ -7,7 +7,8 @@ use crate::agent;
 use crate::config::facedive::{BRAND, Facedive};
 use crate::config::integrations::Integrations;
 use crate::google;
-use crate::http::middleware::{HandleInertiaRequests, keep_out_of_browser_cache};
+use crate::http::middleware::{HandleInertiaRequests, forbid_framing, keep_out_of_browser_cache};
+use crate::memory;
 use crate::models::User;
 use crate::routes;
 use crate::runs;
@@ -36,6 +37,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .routes(routes::webhooks::routes)
+                .routes(routes::connect::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
         })
@@ -52,6 +54,10 @@ pub fn configure() -> ApplicationBuilder {
                 .every(30.seconds(), slack::plan::tick)
                 .name("slack-plan")
                 .when(|host| host.is_server());
+            ticks
+                .every(30.seconds(), memory::learn::tick)
+                .name("learning")
+                .when(|host| host.is_server());
         })
         .with_errors(|errors, _| agent::refusal::render(errors))
         .with_views(|views, _| {
@@ -60,6 +66,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             config.section::<Facedive>().trusted_proxies.trust_in(middleware);
             middleware.web(|web| {
+                web.append(forbid_framing);
                 web.append(keep_out_of_browser_cache);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });

@@ -3,6 +3,7 @@ use laravel::model::{BelongsTo, model, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{AiChat, Provider, User};
@@ -64,6 +65,7 @@ impl NoticeCode {
 pub enum StoredPart {
     Text { text: String },
     Change { change_id: Uuid },
+    Memory { memory_id: Uuid },
 }
 
 /// One message of the person and the answer to it. The database lets a person have one running turn at a time.
@@ -77,6 +79,12 @@ pub struct AiTurn {
     /// Date, time, zone and what the person did since the last turn. Stored so replays are identical.
     #[default]
     pub context: String,
+    /// The memories and habits sent with the message. Emptied when the person makes Facedive forget (BR-MEM-12).
+    #[default]
+    pub known: String,
+    /// The days it drafts; both are set only for a "Plan my week" turn (BH-MEM-16).
+    pub draft_first: Option<Date>,
+    pub draft_last: Option<Date>,
     #[default]
     pub status: TurnStatus,
     pub activity: Option<String>,

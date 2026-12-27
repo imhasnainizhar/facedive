@@ -1,7 +1,8 @@
 // The agent routes of docs/architecture/agent.md. Every reply is checked before the rest of the page sees it.
 
 import { isEvent, isTask } from '../calendar/api';
-import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, send } from '@/lib/http';
+import { isRemembered } from '../memory/api';
+import { GONE, OFFLINE, UNREADABLE, checked, done, isDate, isRecord, isString, mayBeStored, send } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type { Change, Chat, Model, NoticeCode, Part, Provider, Turn } from '@/types';
 
@@ -41,9 +42,6 @@ export function isModel(value: unknown): value is Model {
     return isRecord(value) && isString(value.id) && isString(value.name) && isProvider(value.provider);
 }
 
-/** A date the browser can read; one it cannot would break whatever formats it. */
-const isDate = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
-
 export function isChat(value: unknown): value is Chat {
     return (
         isRecord(value) &&
@@ -54,7 +52,7 @@ export function isChat(value: unknown): value is Chat {
     );
 }
 
-function isChange(value: unknown): value is Change {
+export function isChange(value: unknown): value is Change {
     if (!isRecord(value)) return false;
     const { item } = value;
     return (
@@ -72,6 +70,7 @@ function isChange(value: unknown): value is Change {
 
 function isPart(value: unknown): value is Part {
     if (!isRecord(value)) return false;
+    if (value.kind === 'memory') return isRemembered(value.memory);
     return value.kind === 'text' ? isString(value.text) : value.kind === 'change' && isChange(value.change);
 }
 
@@ -91,21 +90,9 @@ export function isTurn(value: unknown): value is Turn {
         value.parts.every(isPart) &&
         (notice === null ||
             (isRecord(notice) && NOTICES.includes(notice.code as NoticeCode) && isString(notice.message))) &&
+        (value.draftWeek === null || isDate(value.draftWeek)) &&
         isDate(value.createdAt)
     );
-}
-
-const unexpected: Failure = { ok: false, message: GENERIC, code: UNREADABLE };
-
-/** The reply's body when it is an object that `holds` approves, else a failure. */
-async function checked<T>(
-    sending: Promise<Outcome<unknown>>,
-    holds: (body: Record<string, unknown>) => T | null,
-): Promise<Outcome<T>> {
-    const result = await sending;
-    if (!result.ok) return result;
-    const value = isRecord(result.value) ? holds(result.value) : null;
-    return value === null ? unexpected : { ok: true, value };
 }
 
 export type Sent = { chat: Chat; turn: Turn };
@@ -124,6 +111,15 @@ export type AgentApi = {
     openChat: (id: string) => Promise<Outcome<Opened>>;
     deleteChat: (id: string) => Promise<Outcome>;
 };
+
+/** A delete the person said yes to, refused because the item is no longer the one that was asked about. */
+export function notDeleted(result: Outcome<Change>, { itemKind }: Change, asker: string): Outcome<Change> {
+    if (result.ok || result.code !== 'changed_since') return result;
+    return {
+        ...result,
+        message: `This ${itemKind} has changed since ${asker} asked. Nothing was deleted: keep it, or ask for the deletion again.`,
+    };
+}
 
 const oneChange = (body: Record<string, unknown>) => (isChange(body.change) ? body.change : null);
 
@@ -155,8 +151,5 @@ export const agentApi: AgentApi = {
                 ? { chat: body.chat, turns: body.turns.filter(isTurn), unreadable: unreadableIds(body.turns) }
                 : null,
         ),
-    deleteChat: async (id) => {
-        const result = await send('DELETE', `/agent/chats/${id}`);
-        return result.ok ? { ok: true, value: undefined } : result;
-    },
+    deleteChat: (id) => done(send('DELETE', `/agent/chats/${id}`)),
 };

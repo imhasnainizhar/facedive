@@ -3,10 +3,11 @@
 import { parseDate, FIRST_YEAR, LAST_YEAR } from '../calendar/dates';
 import { newKey } from '../calendar/form';
 import { instantAt } from '../calendar/zone';
-import { storedPlan } from './api';
+import { GONE, storedPlan } from './api';
 import type { Failure, NewPlan, Outcome, PlanChanges, RunsApi } from './api';
 import { sameSession } from './session';
-import type { Power, Provider, Repeats, RunPlan } from '@/types';
+import { isReady } from './state';
+import type { Power, Provider, Repeats, RunPlan, RunsState } from '@/types';
 
 export const TITLE_MAX = 200;
 export const INSTRUCTIONS_MAX = 10_000;
@@ -16,8 +17,13 @@ export const DEFAULT_LIMIT_CENTS = 200;
 export const MIN_LIMIT_CENTS = 10;
 export const MAX_LIMIT_CENTS = 5000;
 
-/** The provider whose models a power can use; the routine of the Claude app has none. */
-export const PROVIDER_OF: Record<Power, Provider | null> = { claude: 'anthropic', openai: 'openai', claude_app: null };
+/** The provider whose models a power can use; a routine and the person's own app have none. */
+export const PROVIDER_OF: Record<Power, Provider | null> = {
+    claude: 'anthropic',
+    openai: 'openai',
+    claude_app: null,
+    own_app: null,
+};
 
 export const REPEAT_LABEL: Record<Repeats, string> = {
     never: 'Does not repeat',
@@ -42,8 +48,13 @@ export type RunValues = {
 };
 
 export type RunErrors = Partial<
-    Record<'title' | 'instructions' | 'model' | 'routineId' | 'spend' | 'date' | 'time', string>
+    Record<'title' | 'instructions' | 'power' | 'model' | 'routineId' | 'spend' | 'date' | 'time', string>
 >;
+
+/** The power that is chosen: one that is ready, or the one the plan being edited already has; else none. */
+export function chosenPower(power: Power, runs: RunsState | null, target: Target): Power | null {
+    return isReady(runs, power) || (target.mode === 'edit' && target.plan.power === power) ? power : null;
+}
 
 export function emptyValues(seed: { date: string; minute: number }, power: Power): RunValues {
     return {
@@ -112,7 +123,7 @@ export function runErrors(values: RunValues, { checkTime, now, timeZone }: TimeC
         errors.instructions = `Keep the instructions under ${INSTRUCTIONS_MAX + 1} characters.`;
     if (values.power === 'claude_app') {
         if (values.routineId === '') errors.routineId = 'Choose a routine.';
-    } else {
+    } else if (values.power !== 'own_app') {
         if (values.model.trim() === '') errors.model = 'Choose a model.';
         const limit = limitError(values.spendDollars);
         if (limit !== null) errors.spend = limit;
@@ -152,6 +163,7 @@ export function newPlanOf(key: string, values: RunValues): NewPlan {
         repeats: values.repeats,
     };
     if (values.power === 'claude_app') return { ...base, power: values.power, routineId: values.routineId };
+    if (values.power === 'own_app') return { ...base, power: values.power };
     return {
         ...base,
         power: values.power,
@@ -168,8 +180,10 @@ export function changesOf(plan: RunPlan, values: RunValues): PlanChanges {
     if (title !== plan.title) changes.title = title;
     if (instructions !== plan.instructions) changes.instructions = instructions;
     if (values.power !== plan.power) changes.power = values.power;
-    if (values.power === 'claude_app') {
-        if (values.routineId !== plan.routineId) changes.routineId = values.routineId;
+    if (PROVIDER_OF[values.power] === null) {
+        if (values.power === 'claude_app') {
+            if (values.routineId !== plan.routineId) changes.routineId = values.routineId;
+        } else if (plan.routineId !== null) changes.routineId = null;
         if (plan.model !== null) changes.model = null;
         if (plan.spendLimitCents !== null) changes.spendLimitCents = null;
     } else {
@@ -226,10 +240,16 @@ export async function savePlan(
     target: Target,
     values: RunValues,
     key: string,
-    { now, timeZone, retry = false }: { now: number; timeZone: string; retry?: boolean },
+    {
+        now,
+        timeZone,
+        retry = false,
+        unchosen = false,
+    }: { now: number; timeZone: string; retry?: boolean; unchosen?: boolean },
 ): Promise<Saved> {
     const checkTime = !retry && (target.mode === 'create' || startChanged(target.plan, values));
     const errors = runErrors(values, { checkTime, now, timeZone });
+    if (unchosen) errors.power = 'Choose who does it.';
     if (Object.keys(errors).length > 0) return { kind: 'invalid', errors };
     if (target.mode === 'create') {
         const created = await api.createPlan(newPlanOf(key, values));
@@ -285,3 +305,17 @@ export function keepForm(target: Target, form: KeptForm, session: number): void 
 export const peekForm = (target: Target): KeptForm | undefined => kept.get(keptKey(target));
 export const forgetForm = (target: Target): void => void kept.delete(keptKey(target));
 export const forgetForms = (): void => kept.clear();
+
+/**
+ * What became of the save a kept new run was left with. When its key made a plan, that plan is the answer and the form is
+ * forgotten: text typed over it would otherwise be saved over the plan. `null` when the form may come back as it was.
+ */
+export async function settleKept(api: Pick<RunsApi, 'planOfKey'>): Promise<Outcome<RunPlan | null>> {
+    const target: Target = { mode: 'create' };
+    const form = peekForm(target);
+    if (form === undefined) return { ok: true, value: null };
+    const made = await api.planOfKey(form.key.current());
+    if (!made.ok) return made.code === GONE ? { ok: true, value: null } : made;
+    if (peekForm(target) === form) forgetForm(target);
+    return made;
+}

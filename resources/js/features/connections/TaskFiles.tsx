@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, useToast } from '@/components/ui';
 import { Spinner } from '@/components/ui/Spinner';
 import type { Outcome } from '@/lib/http';
-import type { Connections, SharedProps, TaskFile } from '@/types';
+import type { Integrations, SharedProps, TaskFile } from '@/types';
 import { googleLink, loadConnections } from './api';
 import type { NewTaskFile } from './api';
 import { PickerProblem, pickDriveFile } from './picker';
@@ -22,10 +22,10 @@ type Props = {
 };
 
 /** Whether this person may attach here, asked when a task is opened. Null while unknown. */
-function useDrive(): { drive: Connections['drive']; failed: boolean; retry: () => void } | null {
+function useDrive(): { drive: Integrations['drive']; failed: boolean; retry: () => void } | null {
     const page = usePage<SharedProps>();
     const paused = page.props.user?.plan === 'basic';
-    const [state, setState] = useState<{ drive: Connections['drive']; failed: boolean } | null>(null);
+    const [state, setState] = useState<{ drive: Integrations['drive']; failed: boolean } | null>(null);
     const [attempt, setAttempt] = useState(0);
     const version = page.version ?? null;
 

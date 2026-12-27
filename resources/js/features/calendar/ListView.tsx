@@ -4,16 +4,18 @@ import { RunMark } from '@/features/runs/RunBlock';
 import { runWord } from '@/features/runs/state';
 import { TaskCheckbox } from './Checkbox';
 import { clock, durationLabel, shortDate } from './dates';
-import type { GroupKey, RunRow, TaskGroup } from './groups';
-import { runKey } from './kinds';
+import type { GroupKey, ReportedRow, RunRow, TaskGroup } from './groups';
+import { REPORTED_KIND, runKey } from './kinds';
 import { TagChip } from './tints';
-import type { Run, Task } from '@/types';
+import type { Reported, Run, Task } from '@/types';
 
 type Props = {
     groups: readonly TaskGroup[];
     /** The runs of the days on screen; null where runs are not offered. */
     runs: readonly RunRow[] | null;
     onOpenRun: (run: Run) => void;
+    reported: readonly ReportedRow[];
+    onOpenReported: (schedule: Reported) => void;
     onOpen: (task: Task) => void;
     onToggle: (id: string) => void;
     onAdd: (group: TaskGroup) => void;
@@ -71,8 +73,36 @@ function Row({ task, onOpen, onToggle }: { task: Task } & Pick<Props, 'onOpen' |
     );
 }
 
+function ReportedListRow({
+    row: { schedule, date, minute },
+    onOpen,
+}: {
+    row: ReportedRow;
+    onOpen: Props['onOpenReported'];
+}) {
+    return (
+        <li className="flex items-center rounded-row pl-1 hover:bg-hover">
+            <button
+                type="button"
+                onClick={() => onOpen(schedule)}
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
+            >
+                <span className="flex min-w-0 items-center gap-2 md:flex-1">
+                    <Icon name={REPORTED_KIND.icon} size={14} className="shrink-0 text-text/80" />
+                    <span className="min-w-0 wrap-anywhere text-text">{REPORTED_KIND.words(schedule)}</span>
+                </span>
+                <span className="flex gap-2.5 text-small tabular-nums text-secondary md:text-ui">
+                    <span className="md:w-24">{shortDate(date)}</span>
+                    <span className="md:w-12">{clock(minute)}</span>
+                </span>
+            </button>
+        </li>
+    );
+}
+
 const RUNS = 'runs';
-type Key = GroupKey | typeof RUNS;
+const REPORTED = 'reported';
+type Key = GroupKey | typeof RUNS | typeof REPORTED;
 
 function GroupHead({
     label,
@@ -136,7 +166,18 @@ function RunListRow({ row: { run, date, minute }, onOpen }: { row: RunRow; onOpe
     );
 }
 
-export function ListView({ groups, runs, onOpenRun, onOpen, onToggle, onAdd, onMoreDone, loadingDone }: Props) {
+export function ListView({
+    groups,
+    runs,
+    onOpenRun,
+    reported,
+    onOpenReported,
+    onOpen,
+    onToggle,
+    onAdd,
+    onMoreDone,
+    loadingDone,
+}: Props) {
     const [closed, setClosed] = useState<ReadonlySet<Key>>(new Set());
 
     function toggle(key: Key) {
@@ -164,6 +205,26 @@ export function ListView({ groups, runs, onOpenRun, onOpen, onToggle, onAdd, onM
             </section>
         );
 
+    const reportedOpen = !closed.has(REPORTED);
+    const reportedGroup =
+        reported.length === 0 ? null : (
+            <section key={REPORTED} aria-label="Reported by your apps">
+                <GroupHead
+                    label="Reported by your apps"
+                    count={reported.length}
+                    open={reportedOpen}
+                    onToggle={() => toggle(REPORTED)}
+                />
+                {reportedOpen ? (
+                    <ul className="flex flex-col">
+                        {reported.map((row) => (
+                            <ReportedListRow key={row.schedule.id} row={row} onOpen={onOpenReported} />
+                        ))}
+                    </ul>
+                ) : null}
+            </section>
+        );
+
     return (
         <div className="mt-3 flex flex-col gap-3.5 pb-8">
             {groups.map((group) => {
@@ -171,6 +232,7 @@ export function ListView({ groups, runs, onOpenRun, onOpen, onToggle, onAdd, onM
                 return (
                     <Fragment key={group.key}>
                         {group.key === 'done' ? runsGroup : null}
+                        {group.key === 'done' ? reportedGroup : null}
                         <section aria-label={group.label}>
                             <GroupHead
                                 label={group.label}
@@ -210,6 +272,7 @@ export function ListView({ groups, runs, onOpenRun, onOpen, onToggle, onAdd, onM
                 );
             })}
             {groups.some(({ key }) => key === 'done') ? null : runsGroup}
+            {groups.some(({ key }) => key === 'done') ? null : reportedGroup}
         </div>
     );
 }

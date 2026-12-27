@@ -36,13 +36,13 @@ Drive:   Google's picker in the browser ─► name, kind and link ─► POST /
 ```ts
 type Event = ... & { allDay: boolean; editable: boolean; link: string | null }
 type TaskFile = { id: string; name: string; mime: string; link: string }      // Task gains files: TaskFile[]
-type Connections = { google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null }
+type Integrations = { google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null }
                      drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null
                      slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null } }
 ```
 | Method and path | Body | Success | Failure |
 |---|---|---|---|
-| GET /settings/connections | | page Settings, section connections, props connectionSettings: Connections | |
+| GET /settings/connections | | page Settings, section connections, props connectionSettings: Integrations | |
 | GET /google/connect, /google/callback | | to Google and back to Settings | back to Settings with a sentence |
 | DELETE /google | | 204 | |
 | POST /google/sync | | 202 `{ told: string[] }`: the calendar asks on opening and every minute while in use, and shows each sentence once | |

@@ -63,7 +63,7 @@ pub struct SlackConnectionPayload {
 
 /// The prop `connectionSettings`.
 #[derive(Debug, Serialize)]
-pub struct ConnectionsPayload {
+pub struct IntegrationsPayload {
     pub google: GoogleConnectionPayload,
     pub drive: Option<DrivePayload>,
     pub slack: SlackConnectionPayload,

@@ -1,8 +1,14 @@
-//! A refusal the browser reads by its `code`, as in `409 { code, message }` (docs/architecture/agent.md, "Routes").
+//! Refusals: a sentence for a model, or a 409 the browser reads by its `code`, as in `409 { code, message }`
+//! (docs/architecture/agent.md, "Routes").
 
 use laravel::errors::Errors;
 use laravel::prelude::*;
 use serde_json::json;
+
+/// A refusal the model reads as a sentence.
+pub fn refuse(message: impl Into<String>) -> laravel::Error {
+    laravel::abort_with(422, message)
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]

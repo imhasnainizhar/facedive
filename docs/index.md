@@ -8,10 +8,10 @@ Rev: 28 | Updated: 2026-12-27
 | ../rules/ | what must be true for people | 12 | building or testing any behaviour |
 | architecture/data-model.md | tables, constraints, why | 4 | touching the database |
 | architecture/interface-contract.md | routes, props, types | 9 | touching a route or a page |
-| architecture/agent.md | the AI agent: routes, types, tables, tools, why | 5 | building or changing the agent |
-| architecture/runs.md | agent runs: routes, types, tables, driver, provider calls, why | 7 | building or changing agent runs |
-| architecture/connector.md | the MCP server, sign-in for apps, tools, activity, why | 1 | building or changing the connector |
-| architecture/memory.md | memories, habits, the drafted week, why | 1 | building or changing memory |
+| architecture/agent.md | the AI agent: routes, types, tables, tools, why | 6 | building or changing the agent |
+| architecture/runs.md | agent runs: routes, types, tables, driver, provider calls, why | 9 | building or changing agent runs |
+| architecture/connector.md | the MCP server, sign-in for apps, tools, activity, why | 7 | building or changing the connector |
+| architecture/memory.md | memories, habits, the drafted week, why | 6 | building or changing memory |
 | architecture/billing.md | plans, Stripe, allowance, credits, prices, why | 1 | building or changing plans |
 | architecture/slack-and-google.md | Slack, Google Calendar, Drive: tables, sync, calls, why | 3 | building or changing these connections |
 | setup/slack-app.yaml | the settings of the Slack app to paste when making one | | switching Slack on |
