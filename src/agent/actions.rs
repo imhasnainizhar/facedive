@@ -23,7 +23,7 @@ use crate::agent::changes;
 use crate::agent::input::{day, minute_of_day};
 use crate::agent::item::{self, Item};
 use crate::agent::refusal::refuse;
-use crate::models::{Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
+use crate::models::{Event, ItemKind, Tag, Task, TaskStatus, User};
 use crate::planner::events::{self, EditEvent, NewEvent};
 use crate::planner::tasks::{self, Creation, EditTask, NewTask};
 use crate::planner::{self, parse_id};
@@ -130,7 +130,7 @@ fn explain_refusal(error: laravel::Error, what: &str, id: &str) -> laravel::Erro
 
 /// A person may change their own events of Google's; the agent and connected apps may not (BR-GOO-04).
 fn only_ours(event: &Event) -> laravel::Result<()> {
-    if event.source == EventSource::Google || !event.editable {
+    if !event.agent_may_change() {
         return Err(laravel::abort_with(403, GOOGLE));
     }
 
@@ -230,13 +230,7 @@ pub async fn get_schedule(user: &User, from: &str, to: &str) -> laravel::Result<
         .limit(MAX_SCHEDULE_ROWS as u64 + 1)
         .get()
         .await?;
-    let mut events = Event::query()
-        .filter(
-            Event::user_id.eq(user.id)
-                & Event::deleted_at.is_null()
-                & Event::starts_at.lt(ends)
-                & Event::ends_at.gt(starts),
-        )
+    let mut events = Event::overlapping(user.id, starts, ends)
         .order_by(Event::starts_at.asc())
         .limit(MAX_SCHEDULE_ROWS as u64 + 1)
         .get()

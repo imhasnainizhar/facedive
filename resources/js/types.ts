@@ -23,6 +23,8 @@ export type Event = {
     source: 'own' | 'google';
     allDay: boolean;
     editable: boolean;
+    /** Why it can only be changed in Google Calendar, when there is a word for it; null for an editable one. */
+    readOnlyWhy: 'repeats' | 'guests' | 'not_yours' | 'birthday' | null;
     link: string | null;
 };
 export type Limit = { used: number; max: number };
@@ -168,15 +170,12 @@ export type Reported = { id: string; app: string; name: string; runsWhen: string
 export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
 export type RunSettingsProps = { routines: Routine[] };
 
-// Slack, Google Calendar and Drive (docs/architecture/slack-and-google.md), word for word. Mirrored by
-// src/http/payloads/integrations.rs.
 export type TaskFile = { id: string; name: string; mime: string; link: string };
 export type Integrations = {
     google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null };
     drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null;
     slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null };
 };
-export type IntegrationsProps = { connectionSettings: Integrations };
 
 // Memory and the drafted week (docs/architecture/memory.md), word for word. Mirrored by src/http/payloads/memory.rs.
 export type MemoryKind = (typeof MEMORY_KINDS)[number];

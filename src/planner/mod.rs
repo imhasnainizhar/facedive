@@ -18,6 +18,9 @@ use crate::models::{TaskCreation, User};
 pub use done::{DoneCursor, DonePage};
 pub use trash::{TRASH_DAYS, purge_trash, trash_cutoff};
 
+/// The longest title of a task or an event.
+pub const TITLE_MAX: usize = 200;
+
 /// New tasks a Basic person may create in one calendar month (BR-TSK-08).
 pub const MONTHLY_LIMIT: u32 = 50;
 

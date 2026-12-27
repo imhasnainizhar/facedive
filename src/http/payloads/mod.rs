@@ -19,7 +19,7 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::config::facedive::Facedive;
-use crate::models::{Accent, Event, EventSource, Plan, Tag, Task, TaskFile, TaskStatus, User};
+use crate::models::{Accent, Event, EventSource, Plan, ReadOnlyWhy, Tag, Task, TaskFile, TaskStatus, User};
 use crate::planner::files;
 
 #[derive(Clone, Debug, Serialize)]
@@ -78,6 +78,7 @@ pub struct EventPayload {
     pub source: EventSource,
     pub all_day: bool,
     pub editable: bool,
+    pub read_only_why: Option<ReadOnlyWhy>,
     pub link: Option<String>,
 }
 
@@ -91,6 +92,7 @@ impl From<&Event> for EventPayload {
             source: event.source,
             all_day: event.all_day,
             editable: event.editable,
+            read_only_why: event.read_only_why,
             link: event.google_link.clone(),
         }
     }

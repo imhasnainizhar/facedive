@@ -12,10 +12,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             ADD COLUMN google_link text,
             ADD COLUMN all_day boolean NOT NULL DEFAULT false,
             ADD COLUMN editable boolean NOT NULL DEFAULT true,
+            ADD COLUMN read_only_why text,
             ADD COLUMN push text,
             ADD COLUMN push_tries smallint NOT NULL DEFAULT 0,
-            ADD COLUMN copied boolean NOT NULL DEFAULT false,
+            ADD COLUMN tried_at timestamptz,
             ADD CONSTRAINT events_user_google_unique UNIQUE (user_id, google_id),
+            ADD CONSTRAINT events_read_only_why_valid CHECK (
+                read_only_why IS NULL
+                OR (NOT editable AND read_only_why IN ('repeats', 'guests', 'not_yours', 'birthday'))
+            ),
             ADD CONSTRAINT events_push_valid CHECK (push IS NULL OR push IN ('create', 'change', 'delete')),
             ADD CONSTRAINT events_push_tries_not_negative CHECK (push_tries >= 0)",
     )

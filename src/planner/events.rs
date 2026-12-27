@@ -137,13 +137,8 @@ pub async fn delete(user: &User, id: &str) -> laravel::Result<Event> {
 /// Also answers with an event that is not deleted, so a double click on Undo is harmless.
 pub async fn restore(user: &User, id: &str) -> laravel::Result<Event> {
     db::transaction(async |_| {
-        // Locked before it is read, or a sync that is storing a deletion could be overwritten.
-        Event::query()
-            .filter(Event::user_id.eq(user.id) & Event::id.eq(planner::parse_id(id)?))
-            .lock_for_update()
-            .first()
-            .await?;
-        let mut event = Event::find_restorable(user, id).await?;
+        // Locked as it is read, or a sync that is storing a deletion could be overwritten.
+        let mut event = Event::lock_restorable(user, id).await?;
         only_editable(&event)?;
 
         if event.deleted_at.is_some() {
@@ -180,7 +175,6 @@ fn check_times(user: &User, starts_at: Timestamp, ends_at: Timestamp) -> laravel
     Ok(())
 }
 
-/// Google's days of a series, and events with guests or made by someone else, are changed there (BR-GOO-04, 08).
 fn only_editable(event: &Event) -> laravel::Result<()> {
     if !event.editable {
         return Err(laravel::abort(403));

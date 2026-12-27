@@ -28,6 +28,7 @@ pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as
 
 const ASKED_BEFORE_CHANGE: &str =
     "This was changed after the question was asked, so it was not deleted. Keep it, or ask for the deletion again";
+const READ_ONLY: &str = "This event can only be changed in Google Calendar now, so it was left as it is";
 const ALREADY_ANSWERED: &str = "This question is closed: you answered it the other way, or were asked again since";
 
 /// Who made a change: a chat turn of the agent or a connected app. Its changes are recorded under it, and the person
@@ -312,8 +313,8 @@ pub async fn for_turn(turn_id: Uuid) -> laravel::Result<Vec<ChangePayload>> {
     Ok(of_turns(&[turn_id]).await?.remove(&turn_id).unwrap_or_default())
 }
 
-/// The changes of these turns in the order they were made, each with its item as it is now: four queries, however
-/// many turns there are.
+/// The changes of these turns in the order they were made, each with its item as it is now: a fixed number of queries,
+/// however many turns there are.
 pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
     let made: Vec<AiChange> = AiChange::query()
         .filter(AiChange::turn_id.is_in(turns.to_vec()))
@@ -335,7 +336,7 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
     Ok(by_turn)
 }
 
-/// The tasks and events that changes are about, as they are now: three queries, however many changes there are.
+/// The tasks and events that changes are about, as they are now.
 pub struct Items {
     tasks: HashMap<Uuid, Task>,
     events: HashMap<Uuid, Event>,
@@ -422,7 +423,16 @@ async fn delete_item(user: &User, kind: ItemKind, id: Uuid) -> laravel::Result<(
 
     match kind {
         ItemKind::Task => tasks::delete(user, &id).await.map(drop),
-        ItemKind::Event => events::delete(user, &id).await.map(drop),
+        ItemKind::Event => events::delete(user, &id).await.map(drop).map_err(read_only),
+    }
+}
+
+/// An event that Google has made read-only since is left, like one that was changed since, so that the others can still
+/// be undone (BH-AGT-14).
+fn read_only(error: laravel::Error) -> laravel::Error {
+    match error.status() {
+        StatusCode::FORBIDDEN => conflict("read_only", READ_ONLY),
+        _ => error,
     }
 }
 
@@ -467,7 +477,7 @@ async fn undo_one(user: &User, mut change: AiChange) -> laravel::Result<AiChange
         ChangeAction::Delete => {
             let restored = match change.item_kind {
                 ItemKind::Task => tasks::restore(user, &id).await.map(drop),
-                ItemKind::Event => events::restore(user, &id).await.map(drop),
+                ItemKind::Event => events::restore(user, &id).await.map(drop).map_err(read_only),
             };
             match restored {
                 Err(error) if error.status() == StatusCode::NOT_FOUND => return Err(too_old()),
@@ -509,7 +519,7 @@ async fn put_back(user: &User, change: &AiChange) -> laravel::Result<()> {
                 ends_at: present(&before, "ends_at")?,
             };
 
-            events::edit(user, &id, &input).await.map(drop)
+            events::edit(user, &id, &input).await.map(drop).map_err(read_only)
         }
     }
 }
