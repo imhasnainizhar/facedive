@@ -2,8 +2,11 @@
 
 use laravel::prelude::*;
 
+use crate::memory::store;
 use crate::models::User;
 
-pub async fn store(Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+pub async fn store(Authenticated(user): Authenticated<User>) -> laravel::Result<StatusCode> {
+    store::note_online(&user).await?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
