@@ -1,4 +1,4 @@
-Rev: 7 | Updated: 2026-12-27
+Rev: 8 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -32,6 +32,7 @@ Money is whole micro-dollars (1 dollar = 1,000,000), bigint.
 | usage_entries | id, user_id, kind, source, model, micros, from_allowance, from_credits, estimated bool, created_at | append-only; kind in turn, learning, run; unique (kind, source); from_allowance + from_credits <= micros | PLN-11 to 13 |
 | run_holds | run_id, user_id, micros, credits_only bool | primary key run_id | PLN-14 |
 | stripe_events | id, type, created_at | primary key is Stripe's event id | PLN-19 |
+| unpaid_requests | id, user_id, turn_id null, step null, model, micros, created_at | unique (turn_id, step); both or neither set | PLN-11, 13: what was sent on Facedive's keys and is not charged yet, so that a crash loses no charge; `turn_id` is no foreign key, so deleting a chat keeps the charge |
 
 `users.plan` stays the stored answer to "Pro or Basic"; only `sync.rs` writes it.
 

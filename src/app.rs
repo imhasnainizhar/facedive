@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::{inertia, model};
 
 use crate::agent;
+use crate::billing;
 use crate::config::facedive::{BRAND, Facedive};
 use crate::http::middleware::{HandleInertiaRequests, forbid_framing, keep_out_of_browser_cache};
 use crate::memory;
@@ -32,6 +33,7 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .routes(routes::connect::routes)
                 .channels(routes::channels::routes)
+                .routes(routes::webhooks::routes)
                 .health("/up");
         })
         .with_ticks(|ticks, _| {
@@ -44,12 +46,19 @@ pub fn configure() -> ApplicationBuilder {
                 .name("learning")
                 .when(|host| host.is_server());
             ticks
+                .every(5.minutes(), billing::sync::tick)
+                .name("billing")
+                .when(|host| host.is_server());
+            ticks
                 .every(24.hours(), billing::sync::catch_up)
                 .name("billing-news")
                 .immediately()
                 .when(|host| host.is_server());
         })
-        .with_errors(|errors, _| agent::refusal::render(errors))
+        .with_errors(|errors, _| {
+            agent::refusal::render(errors);
+            billing::sync::render(errors);
+        })
         .with_views(|views, _| {
             views.share("brand", BRAND);
         })
