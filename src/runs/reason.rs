@@ -82,4 +82,17 @@ impl Reason {
             Self::Other => "Something went wrong. Run it again.",
         }
     }
+
+    /// `message` for a run on Facedive's keys, whose person cannot look at the provider's pages.
+    pub fn message_on_facedives_keys(self) -> &'static str {
+        match self {
+            Self::UnknownStart => {
+                "We could not tell whether this run started, so it was not started again. It may have used some of your AI usage. Run it again if you still need the work."
+            }
+            Self::StopUnconfirmed => {
+                "The provider did not confirm that this run stopped. It may have kept working and used some of your AI usage."
+            }
+            _ => self.message(),
+        }
+    }
 }

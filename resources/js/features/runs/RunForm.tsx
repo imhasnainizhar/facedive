@@ -162,7 +162,7 @@ export function RunForm(props: Props) {
 
 function RunFields({ target, seed, timeZone, onSaved }: Props) {
     const creating = target.mode === 'create';
-    const { runs } = usePage<SharedProps>().props;
+    const { runs, money } = usePage<SharedProps>().props;
     const toast = useToast();
     const keys = useAsksForKeys();
     const models = useModels();
@@ -549,6 +549,12 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                         : keys
                           ? 'Runs work on their own, use your provider account and can cost money.'
                           : 'Runs work on their own and use your AI usage.'}
+                </p>
+            ) : null}
+
+            {provider !== null && money?.state === 'paused' ? (
+                <p className="mt-4 px-2 text-ui text-text">
+                    No AI usage is left. This run will only start if your plan renews or you buy credits first.
                 </p>
             ) : null}
 
