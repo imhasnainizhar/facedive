@@ -39,7 +39,6 @@ const TITLES: Record<SettingsSection, string> = {
     connections: 'Connections',
 };
 
-/** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
     const last = url.split('?')[0]?.split('/').pop();
     return last === 'account' ||
@@ -126,7 +125,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                     {current === 'memory' ? <MemoryPane onPlan={() => onSection('plan')} /> : null}
                     {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
                     {current === 'apps' ? <AppsPane onPlan={() => onSection('plan')} /> : null}
-                    {current === 'connections' ? <ConnectionsPane /> : null}
+                    {current === 'connections' ? <ConnectionsPane onPlan={() => onSection('plan')} /> : null}
                 </section>
             </div>
         </Dialog>

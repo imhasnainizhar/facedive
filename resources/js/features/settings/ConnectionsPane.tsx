@@ -7,12 +7,15 @@ import type { MouseEvent, ReactNode } from 'react';
 import { Button, SelectControl, Switch, buttonClasses } from '@/components/ui';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
+import { useNeedsPro } from '@/features/billing/access';
+import type { Wall } from '@/features/billing/access';
+import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
 import { clock } from '@/features/calendar/dates';
 import { settledFocus, useStatus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
 import { connectionsApi } from '@/features/connections/api';
 import { useConnections } from '@/features/connections/useConnections';
-import type { Outcome } from '@/lib/http';
+import type { Failure, Outcome } from '@/lib/http';
 import type { Integrations, SharedProps } from '@/types';
 import { Confirm, useConfirm } from './Confirm';
 import { PaneLoading } from './PaneLoading';
@@ -121,7 +124,7 @@ function syncedWords(syncedAt: string | null, timeZone: string): string {
 type Gate = { selfHost: boolean; paused: boolean };
 
 /** The words in place of Connect when it cannot be offered; null when it can. */
-function unavailable(ready: boolean, variables: string, { selfHost, paused }: Gate): ReactNode {
+function unavailable(ready: boolean, variables: string, { selfHost }: Gate): ReactNode {
     if (!ready && selfHost) {
         return (
             <p className="text-secondary">
@@ -129,10 +132,10 @@ function unavailable(ready: boolean, variables: string, { selfHost, paused }: Ga
             </p>
         );
     }
-    return paused ? <p className="text-secondary">Included in Pro.</p> : null;
+    return null;
 }
 
-const PAUSED = 'Paused until you are on Pro again.';
+const PAUSED: Wall = { sentence: 'Paused until you are on Pro again.', button: 'See Pro' };
 const UNREACHABLE = "Google Calendar can't be reached right now. Facedive keeps trying.";
 
 function GoogleRow({
@@ -141,6 +144,7 @@ function GoogleRow({
     timeZone,
     drive,
     onGone,
+    onPlan,
     say,
 }: {
     google: Integrations['google'];
@@ -149,6 +153,7 @@ function GoogleRow({
     /** Whether Drive files can be attached here: disconnecting may take that permission with it. */
     drive: boolean;
     onGone: () => void;
+    onPlan: () => void;
     say: Say;
 }) {
     const connected = google.email !== null;
@@ -164,16 +169,16 @@ function GoogleRow({
             {connected ? (
                 <>
                     <p>Connected as {google.email}</p>
-                    {google.trouble ? (
+                    {gate.paused ? (
+                        <PlanNotice wall={PAUSED} onPlan={onPlan} />
+                    ) : google.trouble ? (
                         <Trouble service="Google Calendar" href="/google/connect" />
-                    ) : google.unavailable && !gate.paused ? (
+                    ) : google.unavailable ? (
                         <p role="alert" className="text-danger">
                             {UNREACHABLE}
                         </p>
                     ) : (
-                        <p className="text-small text-secondary">
-                            {gate.paused ? PAUSED : syncedWords(google.syncedAt, timeZone)}
-                        </p>
+                        <p className="text-small text-secondary">{syncedWords(google.syncedAt, timeZone)}</p>
                     )}
                     <Disconnect
                         name="Google Calendar"
@@ -184,6 +189,8 @@ function GoogleRow({
                         say={say}
                     />
                 </>
+            ) : gate.paused ? (
+                <NeedsPro feature="google" onSeePlan={onPlan} />
             ) : (
                 (unavailable(google.ready, 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET', gate) ?? (
                     <ConnectLink href="/google/connect" label="Connect" name="Google Calendar" />
@@ -193,18 +200,20 @@ function GoogleRow({
     );
 }
 
-function PlanTime({ saved, onSaved }: { saved: number | null; onSaved: (minute: number | null) => void }) {
+function PlanTime(props: { saved: number | null; onSaved: (minute: number | null) => void; onPlan: () => void }) {
+    const { saved, onSaved, onPlan } = props;
     const [working, setWorking] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [refused, setRefused] = useState<Failure | null>(null);
+    const error = refused === null ? null : (refused.errors?.planMinute ?? refused.message);
 
     async function save(minute: number | null) {
         if (working) return;
         setWorking(true);
-        setError(null);
+        setRefused(null);
         const result = await connectionsApi.setPlanMinute(minute);
         setWorking(false);
         if (result.ok) onSaved(minute);
-        else setError(result.errors?.planMinute ?? result.message);
+        else setRefused(result);
     }
 
     return (
@@ -230,7 +239,9 @@ function PlanTime({ saved, onSaved }: { saved: number | null; onSaved: (minute: 
                     />
                 </label>
             )}
-            {error === null ? null : (
+            {error === null ? null : refused?.code === 'pro_only' ? (
+                <PlanNotice wall={{ sentence: error, button: 'See Pro' }} onPlan={onPlan} />
+            ) : (
                 <p role="alert" className="text-small text-danger">
                     {error}
                 </p>
@@ -243,11 +254,13 @@ function SlackRow({
     slack,
     gate,
     onChange,
+    onPlan,
     say,
 }: {
     slack: Integrations['slack'];
     gate: Gate;
     onChange: (slack: Integrations['slack']) => void;
+    onPlan: () => void;
     say: Say;
 }) {
     async function disconnect() {
@@ -261,9 +274,11 @@ function SlackRow({
             {slack.team !== null ? (
                 <>
                     <p>Connected to {slack.team}</p>
-                    {slack.trouble ? <Trouble service="Slack" href="/slack/connect" /> : null}
-                    {gate.paused ? <p className="text-small text-secondary">{PAUSED}</p> : null}
-                    {slack.trouble || gate.paused ? null : (
+                    {gate.paused ? (
+                        <PlanNotice wall={PAUSED} onPlan={onPlan} />
+                    ) : slack.trouble ? (
+                        <Trouble service="Slack" href="/slack/connect" />
+                    ) : (
                         <>
                             <p className="text-small text-secondary">
                                 Type <span className="text-text">/facedive buy milk tomorrow 15:00</span>, or choose Add
@@ -272,6 +287,7 @@ function SlackRow({
                             <PlanTime
                                 saved={slack.planMinute}
                                 onSaved={(planMinute) => onChange({ ...slack, planMinute })}
+                                onPlan={onPlan}
                             />
                         </>
                     )}
@@ -282,6 +298,8 @@ function SlackRow({
                         say={say}
                     />
                 </>
+            ) : gate.paused ? (
+                <NeedsPro feature="slack" onSeePlan={onPlan} />
             ) : (
                 (unavailable(slack.ready, 'SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and SLACK_SIGNING_SECRET', gate) ?? (
                     <ConnectLink href="/slack/connect" label="Connect" name="Slack" />
@@ -292,7 +310,8 @@ function SlackRow({
 }
 
 /** Only mounted while the section is open, so what it shows was asked for then. */
-export function ConnectionsPane() {
+export function ConnectionsPane({ onPlan }: { onPlan: () => void }) {
+    const basic = useNeedsPro();
     const page = usePage<SharedProps>();
     const { value: connections, setValue: setConnections, failure, retry } = useConnections(true);
     const [said, say] = useStatus();
@@ -303,7 +322,7 @@ export function ConnectionsPane() {
     if (connections === null) return <PaneLoading failure={failure} onRetry={retry} />;
 
     const { google, drive, slack } = connections;
-    const gate: Gate = { selfHost: mode === 'self-host', paused: user?.plan === 'basic' };
+    const gate: Gate = { selfHost: mode === 'self-host', paused: basic };
     // The platform says nothing about a connection it does not have; self-host says what is missing.
     const showGoogle = google.ready || google.email !== null || gate.selfHost;
     const showSlack = slack.ready || slack.team !== null || gate.selfHost;
@@ -323,6 +342,7 @@ export function ConnectionsPane() {
                         timeZone={user?.timezone ?? 'UTC'}
                         drive={drive?.ready === true}
                         say={say}
+                        onPlan={onPlan}
                         onGone={() =>
                             setConnections((now) =>
                                 now === null
@@ -346,20 +366,25 @@ export function ConnectionsPane() {
                         slack={slack}
                         gate={gate}
                         say={say}
+                        onPlan={onPlan}
                         onChange={(next) => setConnections((now) => (now === null ? now : { ...now, slack: next }))}
                     />
                 ) : null}
                 {drive === null ? null : (
                     <Row name="Google Drive" note="Attach files to tasks. They stay in Drive.">
-                        {unavailable(
-                            drive.ready,
-                            'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_PICKER_KEY and GOOGLE_PROJECT_NUMBER',
-                            gate,
-                        ) ?? (
-                            <p className="text-secondary">
-                                Open a task and choose Attach from Drive. Google asks you then, and Facedive sees only
-                                the files you pick. There is nothing to disconnect here.
-                            </p>
+                        {gate.paused ? (
+                            <NeedsPro feature="drive" onSeePlan={onPlan} />
+                        ) : (
+                            (unavailable(
+                                drive.ready,
+                                'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_PICKER_KEY and GOOGLE_PROJECT_NUMBER',
+                                gate,
+                            ) ?? (
+                                <p className="text-secondary">
+                                    Open a task and choose Attach from Drive. Google asks you then, and Facedive sees
+                                    only the files you pick. There is nothing to disconnect here.
+                                </p>
+                            ))
                         )}
                     </Row>
                 )}
