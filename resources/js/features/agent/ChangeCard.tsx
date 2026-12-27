@@ -14,6 +14,8 @@ type Props = {
     refusal: string | undefined;
     onUndo: (change: Change) => Promise<void>;
     onAnswer: (change: Change, remove: boolean) => Promise<void>;
+    /** Only what happened, with nothing to press. */
+    readOnly?: boolean;
 };
 
 const VERB: Record<Change['action'], string> = { add: 'Added', edit: 'Changed', delete: 'Deleted' };
@@ -26,7 +28,7 @@ export function changeWords({ action, state, itemKind }: Change): string {
     return VERB[action];
 }
 
-export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
+export function ChangeCard({ change, refusal, onUndo, onAnswer, readOnly = false }: Props) {
     const [busy, setBusy] = useState<'undo' | 'delete' | 'keep' | null>(null);
     const say = useSay();
     const card = useRef<HTMLDivElement>(null);
@@ -58,13 +60,15 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
     }
 
     const { state, undoable } = change;
+    // A question nobody can answer here is not put as one.
+    const words = readOnly && state === 'asked' ? 'Asked to delete' : changeWords(change);
 
     return (
         <div
             ref={card}
             tabIndex={-1}
             role="group"
-            aria-label={`${changeWords(change)}: ${change.title}`}
+            aria-label={`${words}: ${change.title}`}
             className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             <Icon
@@ -79,14 +83,14 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
                     {change.title}
                 </p>
                 <p className="break-words text-small text-secondary">
-                    {changeWords(change)}
+                    {words}
                     {change.detail === '' ? '' : ` · ${change.detail}`}
                 </p>
             </div>
             {state === 'asked' && refusal !== undefined ? (
                 <p className="flex-none basis-full text-small text-secondary">{refusal}</p>
             ) : null}
-            {state === 'asked' ? (
+            {readOnly ? null : state === 'asked' ? (
                 <div className="flex flex-none gap-1">
                     <Button
                         size="md"

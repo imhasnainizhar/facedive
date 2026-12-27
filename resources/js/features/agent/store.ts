@@ -33,6 +33,8 @@ export type AgentView = {
     runningId: string | null;
     /** What the panel says above the message box when a send, retry, stop, chat or model action failed. */
     problem: string | null;
+    /** The server's code for `problem`, for one the plan or the money explains. */
+    problemCode: string | null;
     /** Change id to the server's sentence when Undo or an answer to a delete question was refused. */
     refused: Readonly<Record<string, string>>;
 };
@@ -47,6 +49,7 @@ const EMPTY: AgentView = {
     isOpen: false,
     runningId: null,
     problem: null,
+    problemCode: null,
     refused: {},
 };
 
@@ -147,7 +150,10 @@ export function createAgent({
         const wasBusy = isBusy(state);
         state = { ...state, ...next };
         if (about === 'busy' && wasBusy && !isBusy(state)) state = { ...state, problem: null };
-        if (state.problem === null) about = null;
+        if (state.problem === null) {
+            about = null;
+            state = { ...state, problemCode: null };
+        }
         const moved = Object.keys(state.refused).filter((id) => {
             const now = furthest.get(id)?.state;
             return now !== undefined && now !== refusedAt.get(id);
@@ -161,8 +167,8 @@ export function createAgent({
         for (const listener of listeners) listener();
     }
 
-    function report(message: string, subject: About = null) {
-        set({ problem: message });
+    function report(message: string, subject: About = null, code: string | null = null) {
+        set({ problem: message, problemCode: code });
         about = subject;
     }
 
@@ -377,7 +383,7 @@ export function createAgent({
         if (closed) return { ok: true, value: undefined };
         set({ sending: false });
         if (!sent.ok) {
-            report(sent.message, sent.code === 'busy' ? 'busy' : null);
+            report(sent.message, sent.code === 'busy' ? 'busy' : null, sent.code);
             if (sent.code === 'busy') await learnRunning();
             return sent;
         }
@@ -409,7 +415,7 @@ export function createAgent({
         if (closed) return;
         set({ sending: false });
         if (sent.ok) return land(sent.value, view);
-        report(sent.message, sent.code === 'busy' ? 'busy' : null);
+        report(sent.message, sent.code === 'busy' ? 'busy' : null, sent.code);
         if (sent.code === 'busy') await learnRunning();
     }
 
@@ -569,9 +575,11 @@ export function createAgent({
                 set({ isOpen: true });
                 void (starting === 'loaded' ? refresh() : start());
             },
-            /** Opens the panel and asks the server nothing: for a person whose plan has no agent. */
+            /** Opens the panel for a person whose plan has no agent: the old chats are read, to read and delete. */
             show: () => {
-                if (!closed) set({ isOpen: true });
+                if (closed) return;
+                set({ isOpen: true });
+                void start();
             },
             close: () => {
                 if (!closed) set({ isOpen: false });
