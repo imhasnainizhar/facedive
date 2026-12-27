@@ -166,7 +166,7 @@ async fn one_busy_day_is_not_a_habit(app: Application) -> laravel::Result<()> {
     assert_eq!(
         told,
         [
-            "Usually plans work between 09:00 and 12:45",
+            "Usually plans work between 09:00 and 09:45",
             "Usually finishes admin tasks in the afternoon",
             "Admin tasks usually take 45 minutes"
         ]
@@ -221,6 +221,39 @@ async fn one_busy_day_decides_neither_when_nor_how_long(app: Application) -> lar
             ),
             told_as("Admin tasks usually take 60 minutes", "from 11 admin tasks"),
         ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_full_evening_does_not_set_the_working_hours(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-03-26T20:00:00Z".parse::<Timestamp>()?);
+    let ada = person("ada@example.com").await?;
+    let planned = async |day: Date, start: i16| {
+        create!(Task {
+            user: &ada,
+            title: "Invoices",
+            status: TaskStatus::Todo,
+            due_on: Some(day),
+            start_minute: Some(start),
+            duration_minutes: Some(60),
+        })
+        .await
+    };
+    for day in 1..=5 {
+        planned(date(2027, 3, day), 540).await?;
+    }
+    for _ in 0..12 {
+        planned(date(2027, 3, 8), 1200).await?;
+    }
+
+    let told = told(&ada).await?;
+    let hours = told.iter().find(|(text, _)| text.starts_with("Usually plans work"));
+
+    assert_eq!(
+        hours.map(|(text, _)| text.as_str()),
+        Some("Usually plans work between 09:00 and 10:00")
     );
 
     Ok(())
