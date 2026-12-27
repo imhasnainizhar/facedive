@@ -362,9 +362,12 @@ async fn never_read_again(user_id: Uuid) -> laravel::Result<()> {
 /// Marks what the person said up to `moment` as read, in all their chats. `updated_at` stays as it is: it orders the
 /// list of chats.
 pub(super) async fn read_until(user_id: Uuid, moment: Timestamp) -> laravel::Result<()> {
-    db::query!("UPDATE ai_chats SET learned_until = greatest(learned_until, {moment}) WHERE user_id = {user_id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE ai_chats SET learned_until = {moment}, learn_after = NULL, learning_tries = 0
+         WHERE user_id = {user_id} AND (learned_until IS NULL OR learned_until < {moment})"
+    )
+    .update()
+    .await?;
 
     Ok(())
 }

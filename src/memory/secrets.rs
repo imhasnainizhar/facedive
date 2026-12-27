@@ -12,7 +12,7 @@ const NUMBERS: [&str; 4] = ["pin", "passport", "ssn", "iban"];
 const LINKS: [&str; 4] = [":", "=", "is", "ist"];
 const FILLERS: [&str; 6] = ["number", "no", "nr", "nummer", "code", ""];
 const FOR: [&str; 4] = ["for", "of", "für", "to"];
-/// "The password for the office Wi-Fi is ...".
+/// "The password for the office Wi-Fi is ...": so far a comma does not end what it is for, further on it does.
 const LONGEST_FOR: usize = 5;
 
 pub(super) fn holds_a_secret(text: &str) -> bool {
@@ -33,9 +33,10 @@ pub(super) fn holds_a_secret(text: &str) -> bool {
 /// "Password" alone is a word like any other. It names a secret only with a value behind it.
 fn names_a_secret(text: &str) -> bool {
     let spaced = text.to_lowercase().replace(':', " : ").replace('=', " = ");
-    let words: Vec<&str> = spaced
-        .split_whitespace()
-        .map(|word| match word {
+    let written: Vec<&str> = spaced.split_whitespace().collect();
+    let words: Vec<&str> = written
+        .iter()
+        .map(|word| match *word {
             ":" | "=" => word,
             word => word.trim_matches(|c: char| !c.is_alphanumeric()),
         })
@@ -51,7 +52,12 @@ fn names_a_secret(text: &str) -> bool {
 
         let mut rest = after(&words[place + 1..], &FILLERS);
         if rest.first().is_some_and(|word| FOR.contains(word)) {
-            let link = rest.iter().take(LONGEST_FOR + 1).position(|word| LINKS.contains(word));
+            let start = words.len() - rest.len();
+            let clause = written[start..]
+                .iter()
+                .take_while(|word| !word.ends_with(['.', '!', '?', ';', ',']));
+            let reach = clause.count().max(LONGEST_FOR) + 1;
+            let link = rest.iter().take(reach).position(|word| LINKS.contains(word));
             rest = link.map_or(&[], |link| &rest[link..]);
         }
         let value = after(rest, &LINKS);

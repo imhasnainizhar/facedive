@@ -8,7 +8,7 @@ use app::memory::learn::{self, Learned, Learner, Lesson, LessonAction};
 use app::models::{AiChat, AiKey, AiTurn, Memory, MemoryKind, MemorySource, Provider, User};
 use common::{chat_of, person};
 use laravel::ai::Agent;
-use laravel::db::{self, AssertSqlSafe, DatabaseManager};
+use laravel::db::{self, AssertSqlSafe, Connection, DatabaseManager};
 use laravel::model::create;
 use laravel::str::{Uuid, uuid7};
 use laravel::task;
@@ -130,6 +130,24 @@ async fn what_the_person_asks_the_agent_to_forget_is_gone_from_older_messages_to
     Ok(())
 }
 
+async fn until_someone_waits(other_tab: &Connection) -> laravel::Result<()> {
+    for _ in 0..200 {
+        let waiting: Option<i64> = other_tab
+            .query(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .scalar()
+            .await?;
+        if waiting > Some(0) {
+            break;
+        }
+        task::sleep(10.milliseconds()).await;
+    }
+
+    Ok(())
+}
+
 fn overlapping() -> Application {
     common::overlapping("forgetting")
 }
@@ -161,19 +179,7 @@ async fn a_message_sent_while_everything_is_deleted_carries_none_of_it(app: Appl
             deletion.query(AssertSqlSafe(step)).statement().await?;
         }
         let commit_once_the_message_waits = async {
-            for _ in 0..200 {
-                let waiting: Option<i64> = other_tab
-                    .query(
-                        "SELECT count(*) FROM pg_stat_activity
-                         WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    )
-                    .scalar()
-                    .await?;
-                if waiting > Some(0) {
-                    break;
-                }
-                task::sleep(10.milliseconds()).await;
-            }
+            until_someone_waits(&other_tab).await?;
             deletion.commit().await
         };
         let (sent, committed) = task::join!(say(&app, &user, &chat, "Plan my Monday"), commit_once_the_message_waits);
@@ -220,6 +226,54 @@ async fn a_memory_that_made_room_is_gone_from_older_messages_too(app: Applicatio
 
     let after = say(&app, &user, &chat, "And Tuesday").await?;
     assert!(!after.contains("Launched the site"), "{after}");
+
+    Ok(())
+}
+
+fn with_two_servers() -> Application {
+    common::overlapping("two_servers")
+}
+
+/// Reading both at once, "forget that I like mornings" would be answered before that memory is there to remove.
+#[laravel::test(app = with_two_servers)]
+async fn two_servers_do_not_read_two_chats_of_one_person_at_once(app: Application) -> laravel::Result<()> {
+    let requests = common::in_own_database(&app, "two_servers", async || {
+        let database = &laravel::config().database;
+        let other_server = app
+            .resolve::<DatabaseManager>()
+            .await
+            .connect(database.connections[&database.default].clone())?;
+        let (user, first, _) = planner_of("ada@example.com").await?;
+        let second = chat_of(&user).await?;
+        for chat in [&first, &second] {
+            say(&app, &user, chat, "I like mornings").await?;
+        }
+        app.travel(6.minutes());
+
+        let mut lease = other_server.begin().await?;
+        for step in [
+            format!("SELECT id FROM users WHERE id = '{}' FOR NO KEY UPDATE", user.id),
+            format!(
+                "UPDATE ai_chats SET learning_until = now() + interval '1 hour' WHERE id = '{}'",
+                first.id
+            ),
+        ] {
+            lease.query(AssertSqlSafe(step)).statement().await?;
+        }
+        let commit_once_this_server_waits = async {
+            until_someone_waits(&other_server).await?;
+            lease.commit().await
+        };
+        let fake = Learner::fake().reply(Learned { lessons: vec![] });
+        let (read, committed) = task::join!(learn::tick(), commit_once_this_server_waits);
+        read?;
+        committed?;
+
+        Ok(fake.recorded().len())
+    })
+    .await?;
+
+    assert_eq!(requests, 0);
 
     Ok(())
 }

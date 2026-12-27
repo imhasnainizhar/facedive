@@ -83,7 +83,7 @@ async fn habits_are_counted_on_the_persons_clock_after_two_weeks(app: Applicatio
         ("Tuesdays are usually the busiest", "6 of 11 tasks and events"),
         (
             "Usually finishes admin tasks in the afternoon",
-            "5 of 5 finished admin tasks",
+            "on 5 of 5 days with finished admin tasks",
         ),
         ("Admin tasks usually take 45 minutes", "from 5 admin tasks"),
         ("Events usually take 60 minutes", "from 6 events"),
@@ -166,10 +166,94 @@ async fn one_busy_day_is_not_a_habit(app: Application) -> laravel::Result<()> {
     assert_eq!(
         told,
         [
-            "Usually plans work between 09:00 and 12:45",
+            "Usually plans work between 09:00 and 09:45",
             "Usually finishes admin tasks in the afternoon",
             "Admin tasks usually take 45 minutes"
         ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_busy_day_decides_neither_when_nor_how_long(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-03-26T20:00:00Z".parse::<Timestamp>()?);
+    let ada = person("ada@example.com").await?;
+    let finished = async |day: Date, hour: i64, minutes: i16| {
+        create!(Task {
+            user: &ada,
+            title: "Invoices",
+            status: TaskStatus::Done,
+            done_at: Some(day.to_zoned_datetime(laravel::time::tz::TimeZone::UTC)?.timestamp() + hour.hours()),
+            due_on: Some(day),
+            start_minute: Some(540),
+            duration_minutes: Some(minutes),
+            tag: Some(Tag::Admin),
+        })
+        .await
+    };
+    let of_admin = async || -> laravel::Result<Vec<(String, String)>> {
+        let told = told(&ada).await?;
+        Ok(told
+            .into_iter()
+            .filter(|(text, _)| text.to_lowercase().contains("admin"))
+            .collect())
+    };
+    let told_as = |text: &str, basis: &str| (text.to_owned(), basis.to_owned());
+
+    // Six short ones on one morning, and a long one on each of four afternoons.
+    for _ in 0..6 {
+        finished(date(2027, 3, 1), 9, 15).await?;
+    }
+    for day in [2, 3, 4, 5] {
+        finished(date(2027, 3, day), 14, 60).await?;
+    }
+    let length = told_as("Admin tasks usually take 60 minutes", "from 10 admin tasks");
+    assert_eq!(of_admin().await?, [length]);
+
+    finished(date(2027, 3, 8), 14, 60).await?;
+    assert_eq!(
+        of_admin().await?,
+        [
+            told_as(
+                "Usually finishes admin tasks in the afternoon",
+                "on 5 of 6 days with finished admin tasks"
+            ),
+            told_as("Admin tasks usually take 60 minutes", "from 11 admin tasks"),
+        ]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn one_full_evening_does_not_set_the_working_hours(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-03-26T20:00:00Z".parse::<Timestamp>()?);
+    let ada = person("ada@example.com").await?;
+    let planned = async |day: Date, start: i16| {
+        create!(Task {
+            user: &ada,
+            title: "Invoices",
+            status: TaskStatus::Todo,
+            due_on: Some(day),
+            start_minute: Some(start),
+            duration_minutes: Some(60),
+        })
+        .await
+    };
+    for day in 1..=5 {
+        planned(date(2027, 3, day), 540).await?;
+    }
+    for _ in 0..12 {
+        planned(date(2027, 3, 8), 1200).await?;
+    }
+
+    let told = told(&ada).await?;
+    let hours = told.iter().find(|(text, _)| text.starts_with("Usually plans work"));
+
+    assert_eq!(
+        hours.map(|(text, _)| text.as_str()),
+        Some("Usually plans work between 09:00 and 10:00")
     );
 
     Ok(())

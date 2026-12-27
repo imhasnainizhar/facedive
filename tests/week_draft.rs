@@ -525,10 +525,19 @@ async fn a_draft_that_suggests_nothing_takes_the_earlier_suggestions_away_once_i
     assert_eq!(shown(&app, &user).await, ["Old"], "a failed draft replaces nothing");
 
     app.travel_to(at("2027-03-26T10:10:00Z"));
-    drafted_with(&app, &user, vec![]).await?;
+    let empty = drafted_with(&app, &user, vec![]).await?;
 
     assert!(shown(&app, &user).await.is_empty());
     assert_eq!(accept(&app, &user, &old).await, json!({ "changes": [], "left": 0 }));
+
+    app.delete(format!("/agent/chats/{}", empty.chat_id))
+        .acting_as(&user)
+        .await
+        .assert_successful();
+    assert!(
+        shown(&app, &user).await.is_empty(),
+        "they do not return without the draft that replaced them"
+    );
 
     Ok(())
 }
