@@ -1,33 +1,47 @@
-// The open suggestions of the week on screen, and what the person does with them (BH-MEM-19). One store per signed-in
-// person; the calendar says which days it shows.
-
+import { router } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
 import { agentApi } from '../agent/api';
 import type { AgentApi, Undone } from '../agent/api';
-import { agentOf } from '../agent/store';
+import { agentOf, draftMark } from '../agent/store';
 import { suggestionsApi } from './api';
 import type { Outcome, SuggestionsApi } from './api';
+import { mayBeStored } from '@/lib/http';
 import type { Change, Suggestion } from '@/types';
 
 export type Days = { from: string; to: string };
 
-type State = { suggestions: readonly Suggestion[]; busy: ReadonlySet<string> };
+type State = {
+    suggestions: readonly Suggestion[];
+    busy: ReadonlySet<string>;
+    /** Why the last read of the week failed. */
+    failed: string | null;
+};
 
-const EMPTY: State = { suggestions: [], busy: new Set() };
+const EMPTY: State = { suggestions: [], busy: new Set(), failed: null };
+const MAY_BE_ADDED = 'No answer came, so this may have gone through. Check your calendar before adding it again.';
 
 type Options = {
     api?: Pick<SuggestionsApi, 'listSuggestions' | 'accept' | 'dismiss'>;
     undoChange?: AgentApi['undoChange'];
     /** Shows what the server changed on the calendar and in the chat. */
     applied: (changes: readonly Change[]) => void;
+    /** Reads the calendar from the server again. */
+    reload?: () => void;
 };
 
 export type SuggestionsStore = ReturnType<typeof createSuggestions>;
 
-export function createSuggestions({ api = suggestionsApi, undoChange = agentApi.undoChange, applied }: Options) {
+export function createSuggestions({
+    api = suggestionsApi,
+    undoChange = agentApi.undoChange,
+    applied,
+    reload = () => router.reload(),
+}: Options) {
     let state = EMPTY;
     let days: Days | null = null;
     let ended = false;
+    /** An Accept got no reply, so the calendar may lack what it added. */
+    let unseen = false;
     let asked = 0;
     /** Replies to questions asked up to this one are out of date. */
     let shown = 0;
@@ -43,10 +57,14 @@ export function createSuggestions({ api = suggestionsApi, undoChange = agentApi.
         if (ended || wanted === null) return;
         const mine = ++asked;
         const result = await api.listSuggestions(wanted.from, wanted.to);
-        // A failed read keeps what is shown.
-        if (ended || !result.ok || days !== wanted || mine <= shown) return;
+        if (ended || days !== wanted || mine <= shown) return;
+        if (!result.ok) return set({ failed: result.message });
         shown = mine;
-        set({ suggestions: result.value });
+        set({ suggestions: result.value, failed: null });
+        // Only once the server answers again, so that the reload gets through too.
+        if (!unseen) return;
+        unseen = false;
+        reload();
     }
 
     /** Sends one decision; null when there is nobody left to tell, or the same one is already on its way. */
@@ -77,7 +95,7 @@ export function createSuggestions({ api = suggestionsApi, undoChange = agentApi.
         watch(next: Days) {
             if (days?.from !== next.from || days.to !== next.to) {
                 days = next;
-                set({ suggestions: [] });
+                set({ suggestions: [], failed: null });
             }
             void load();
         },
@@ -86,8 +104,14 @@ export function createSuggestions({ api = suggestionsApi, undoChange = agentApi.
         },
         refresh: load,
         async accept(ids: string[]): Promise<Outcome<Undone> | null> {
-            const result = await decide(ids, () => api.accept(ids));
-            if (result?.ok === true) applied(result.value.changes);
+            const result = await decide(ids, async () => {
+                const reply = await api.accept(ids);
+                if (!reply.ok && mayBeStored(reply)) unseen = true;
+                return reply;
+            });
+            if (result === null) return null;
+            if (result.ok) applied(result.value.changes);
+            else if (mayBeStored(result)) return { ...result, message: MAY_BE_ADDED };
             return result;
         },
         dismiss: (ids: string[]) => decide(ids, () => api.dismiss(ids)),
@@ -130,13 +154,6 @@ export function closeSuggestions(): void {
     current = null;
 }
 
-/** What tells that a draft may have written more, or a deleted chat taken some away. */
-function agentMark(owner: string): string {
-    const { runningId, turns, chats } = agentOf(owner).read();
-    const activity = turns.find(({ id }) => id === runningId)?.activity ?? '';
-    return `${runningId ?? ''} ${activity} ${chats.length}`;
-}
-
 /** `days` is null where there are no suggestions: on the platform. */
 export function useSuggestions(owner: string, days: Days | null) {
     const store = storeFor(owner);
@@ -147,9 +164,9 @@ export function useSuggestions(owner: string, days: Days | null) {
     useEffect(() => {
         if (from === undefined || to === undefined) return;
         store.watch({ from, to });
-        let mark = agentMark(owner);
+        let mark = draftMark(agentOf(owner).read());
         const stop = agentOf(owner).subscribe(() => {
-            const now = agentMark(owner);
+            const now = draftMark(agentOf(owner).read());
             if (now === mark) return;
             mark = now;
             void store.refresh();
@@ -165,5 +182,6 @@ export function useSuggestions(owner: string, days: Days | null) {
         accept: (ids: string[]) => store.accept(ids),
         dismiss: (ids: string[]) => store.dismiss(ids),
         undo: (changes: readonly Change[]) => store.undo(changes),
+        retry: () => void store.refresh(),
     };
 }

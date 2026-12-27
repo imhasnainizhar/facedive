@@ -113,7 +113,9 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
                                 item.done ? 'text-secondary' : 'text-text',
                             )}
                         >
-                            {clock(item.startMinute)}–{clock(item.endMinute)}
+                            {item.kind === 'suggestion'
+                                ? 'Suggested'
+                                : `${clock(item.startMinute)}–${clock(item.endMinute)}`}
                         </div>
                     ) : null}
                 </div>
@@ -164,7 +166,8 @@ function menuRows(items: readonly DayItem[], onOpen: ItemActions['onOpen']): Men
     const seen = new Map<string, number>();
     return items.map((item) => {
         const time = item.startMinute > 0 ? `${clock(item.startMinute)} ` : '';
-        const note = item.run === undefined ? (item.done ? ' (done)' : '') : ` (${runWord(item.run)})`;
+        const state = item.kind === 'suggestion' ? ' (suggested)' : item.done ? ' (done)' : '';
+        const note = item.run === undefined ? state : ` (${runWord(item.run)})`;
         const words = `${time}${item.reported ?? item.title}${note}`;
         const count = (seen.get(words) ?? 0) + 1;
         seen.set(words, count);

@@ -14,8 +14,11 @@ export { runKey } from '@/features/runs/state';
 
 export type ItemOf = { task: Task; event: Event };
 export type ItemKind = keyof ItemOf;
-/** What a block on the calendar can be: a run and a reported schedule are shown beside the items but are not ones. */
-export type CalendarKind = ItemKind | 'run' | 'reported';
+/**
+ * What a block on the calendar can be: a run, a reported schedule and a suggestion are shown beside the items but are
+ * not ones (they are not edited or dragged).
+ */
+export type CalendarKind = ItemKind | 'run' | 'reported' | 'suggestion';
 /** For a run `id` is its `runKey`. */
 export type ItemRef = { kind: CalendarKind; id: string };
 
@@ -68,6 +71,13 @@ export const RUN_KIND = {
             ? 'border border-dashed border-white/30 bg-white/[.02]'
             : 'border border-white/20 bg-white/[.04]',
 };
+
+/** A time the agent proposes. Not kept yet: a dotted accent outline, a sign and words say so (BH-MEM-16). */
+export const SUGGESTION_KIND = {
+    spokenName: 'Suggestion, not added yet',
+    icon: 'sparkles',
+    look: 'border-2 border-dotted border-accent-text bg-page',
+} as const;
 
 /** A schedule an app reported. Its name comes first so a narrow block still shows it; the words then say whose it is. */
 export const REPORTED_KIND = {

@@ -15,9 +15,8 @@ export function parseMemorySettings(body: unknown): MemorySettingsProps | null {
     return { memories, habits, learns, uses };
 }
 
-/** `version` is the page's asset version. */
-export async function loadMemorySettings(version: string | null): Promise<Saved<MemorySettingsProps>> {
+export async function loadMemorySettings(assetVersion: string | null): Promise<Saved<MemorySettingsProps>> {
     const headers: Record<string, string> = { 'X-Inertia': 'true' };
-    if (version !== null) headers['X-Inertia-Version'] = version;
+    if (assetVersion !== null) headers['X-Inertia-Version'] = assetVersion;
     return saved(await send('GET', '/settings/memory', undefined, { headers }), parseMemorySettings, 'memory');
 }

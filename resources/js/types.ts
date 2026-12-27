@@ -1,4 +1,5 @@
 import type { PROVIDERS } from '@/features/agent/api';
+import type { MEMORY_KINDS, MEMORY_SOURCES } from '@/features/memory/api';
 import type { POWERS, REASON_CODES, REPEATS, RUN_STATES } from '@/features/runs/api';
 
 // The contract's types (docs/architecture/interface-contract.md), word for word. Mirrored by src/http/payloads.rs.
@@ -29,8 +30,11 @@ export type User = {
     plan: Plan | null; // null in self-host
 };
 export type Flash = { status: string | null };
-/** Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server. */
-export type AgentState = { ready: boolean; model: Model | null };
+/**
+ * Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server;
+ * `learns` that the person lets Facedive learn about them.
+ */
+export type AgentState = { ready: boolean; model: Model | null; learns: boolean };
 /** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved, or an app is connected. */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
 /** Null on the platform: connected apps are not shown there. `waiting` counts the delete questions apps asked. */
@@ -87,7 +91,10 @@ export type Change = {
     /** The item as it is now; null when it is deleted. */
     item: Task | Event | null;
 };
-export type Part = { kind: 'text'; text: string } | { kind: 'change'; change: Change };
+export type Part =
+    | { kind: 'text'; text: string }
+    | { kind: 'change'; change: Change }
+    | { kind: 'memory'; memory: Remembered };
 export type Turn = {
     id: string;
     chatId: string;
@@ -96,6 +103,7 @@ export type Turn = {
     activity: string | null;
     parts: Part[];
     notice: { code: NoticeCode; message: string } | null;
+    draftWeek: string | null;
     createdAt: string;
 };
 export type ProviderState = { id: Provider; connected: boolean; lastFour: string | null };
@@ -149,6 +157,32 @@ export type Reported = { id: string; app: string; name: string; runsWhen: string
 /** As Settings lists every reported schedule, one without a next time included. */
 export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
 export type RunSettingsProps = { routines: Routine[] };
+
+// Memory and the drafted week (docs/architecture/memory.md), word for word. Mirrored by src/http/payloads/memory.rs.
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+export type MemorySource = (typeof MEMORY_SOURCES)[number];
+export type Memory = {
+    id: string;
+    kind: MemoryKind;
+    text: string;
+    happenedOn: string | null;
+    source: MemorySource;
+    updatedAt: string;
+};
+export type Habit = { text: string; basis: string };
+/** The "Remembered" line of a turn. */
+export type Remembered = { id: string; text: string; forgotten: boolean };
+export type MemorySettingsProps = { memories: Memory[]; habits: Habit[]; learns: boolean; uses: boolean };
+export type Suggestion = {
+    id: string;
+    taskId: string | null;
+    title: string;
+    dueOn: string;
+    startMinute: number;
+    durationMinutes: number;
+    tag: Tag | null;
+    why: string;
+};
 
 // Connected apps (docs/architecture/connector.md), word for word. Mirrored by src/http/payloads/connect.rs.
 /** `host` is the site the app's answers go to. */
