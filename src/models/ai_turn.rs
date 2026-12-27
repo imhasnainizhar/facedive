@@ -64,6 +64,7 @@ impl NoticeCode {
 pub enum StoredPart {
     Text { text: String },
     Change { change_id: Uuid },
+    Memory { memory_id: Uuid },
 }
 
 /// One message of the person and the answer to it. The database lets a person have one running turn at a time.
