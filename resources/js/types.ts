@@ -12,8 +12,18 @@ export type Task = {
     durationMinutes: number | null;
     tag: Tag | null;
     doneAt: string | null;
+    files: TaskFile[];
 };
-export type Event = { id: string; title: string; startsAt: string; endsAt: string; source: 'own' | 'google' };
+export type Event = {
+    id: string;
+    title: string;
+    startsAt: string;
+    endsAt: string;
+    source: 'own' | 'google';
+    allDay: boolean;
+    editable: boolean;
+    link: string | null;
+};
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
@@ -139,3 +149,13 @@ export type RunPlan = {
 };
 export type Routine = { id: string; name: string; routineId: string; lastFour: string };
 export type RunSettingsProps = { routines: Routine[] };
+
+// Slack, Google Calendar and Drive (docs/architecture/slack-and-google.md), word for word. Mirrored by
+// src/http/payloads/connections.rs.
+export type TaskFile = { id: string; name: string; mime: string; link: string };
+export type Connections = {
+    google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null };
+    drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null;
+    slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null };
+};
+export type ConnectionsProps = { connectionSettings: Connections };

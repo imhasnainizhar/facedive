@@ -2,7 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
+    agent, ai_settings, auth, connections, done_tasks, events, google, pages, run_plans, run_settings, runs, settings,
+    slack, task_files, tasks,
 };
 use crate::http::middleware::agent_gate;
 
@@ -43,6 +44,18 @@ pub fn routes(route: &mut Router) {
 
         route.patch("/settings/appearance", settings::update_appearance);
         route.patch("/settings/account", settings::update_account);
+
+        route.get("/settings/connections", connections::show);
+        route.get("/google/connect", google::connect);
+        route.get("/google/callback", google::callback);
+        route.delete("/google", google::destroy);
+        route.post("/google/sync", google::sync);
+        route.get("/slack/connect", slack::connect);
+        route.get("/slack/callback", slack::callback);
+        route.delete("/slack", slack::destroy);
+        route.patch("/slack", slack::update);
+        route.post("/tasks/{id}/files", task_files::store);
+        route.delete("/tasks/{id}/files/{file}", task_files::destroy);
     });
 
     // Nothing about the agent or its runs exists on the platform: the gate answers 404 before anything else, signed in or not.
