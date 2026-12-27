@@ -2,6 +2,7 @@
 // the page sees it.
 
 import type { ItemKind, ItemOf } from './kinds';
+import { isTaskFile } from '@/features/connections/api';
 import { GENERIC, GONE, isRecord, isString, send as request } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type { Event, Limit, Tag, Task } from '@/types';
@@ -28,7 +29,9 @@ export function isTask(value: unknown): value is Task {
         isNullable(value.startMinute, isNumber) &&
         isNullable(value.durationMinutes, isNumber) &&
         isNullable(value.tag, isTag) &&
-        isNullable(value.doneAt, isString)
+        isNullable(value.doneAt, isString) &&
+        Array.isArray(value.files) &&
+        value.files.every(isTaskFile)
     );
 }
 
@@ -39,7 +42,10 @@ export function isEvent(value: unknown): value is Event {
         isString(value.title) &&
         isString(value.startsAt) &&
         isString(value.endsAt) &&
-        (value.source === 'own' || value.source === 'google')
+        (value.source === 'own' || value.source === 'google') &&
+        typeof value.allDay === 'boolean' &&
+        typeof value.editable === 'boolean' &&
+        isNullable(value.link, isString)
     );
 }
 

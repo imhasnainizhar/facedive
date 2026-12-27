@@ -11,12 +11,16 @@ const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
     durationMinutes: null,
     tag: null,
     doneAt: null,
+    files: [],
     ...over,
 });
 
 const event = (over: Partial<Event> & Pick<Event, 'id' | 'startsAt' | 'endsAt'>): Event => ({
     title: over.id,
     source: 'own',
+    allDay: false,
+    editable: true,
+    link: null,
     ...over,
 });
 

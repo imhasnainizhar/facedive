@@ -10,6 +10,7 @@ import { PropIcon } from './icons';
 import type { PropertyIcon } from './icons';
 import type { ItemKind } from './kinds';
 import { TAG_LABEL, TAGS } from './tints';
+import { googleLink } from '@/features/connections/api';
 import type { Tag } from '@/types';
 
 type RowsProps = {
@@ -185,19 +186,71 @@ function TaskRows(props: RowsProps) {
     );
 }
 
-function EventRows(props: RowsProps) {
+const OUTPUT_CLASSES = 'block px-2 py-[7px] text-ui text-text pointer-coarse:py-3';
+
+/** An event that fills whole days has days to choose, and no time or length. */
+function AllDayRows({ values, errors, readOnly, change }: RowsProps) {
+    const days = values.days ?? 1;
+
     return (
         <>
-            <WhenRows {...props} optional={false} />
-            {props.readOnly ? (
-                <Property icon="plug" label="Source">
-                    {({ id }) => (
-                        <output id={id} className="block px-2 py-[7px] text-ui text-text pointer-coarse:py-3">
-                            Google Calendar
-                        </output>
-                    )}
-                </Property>
-            ) : null}
+            <Property icon="calendar" label="Date" error={errors.date}>
+                {({ id, describedBy }) => (
+                    <input
+                        id={id}
+                        type="date"
+                        value={values.date}
+                        disabled={readOnly}
+                        aria-describedby={describedBy}
+                        onChange={(event) => change({ date: event.target.value })}
+                        className={cx(VALUE_CLASSES, '[&::-webkit-calendar-picker-indicator]:opacity-60')}
+                    />
+                )}
+            </Property>
+            <Property icon="clock" label="Time">
+                {({ id }) => (
+                    <output id={id} className={OUTPUT_CLASSES}>
+                        {days === 1 ? 'All day' : `All day, ${days} days`}
+                    </output>
+                )}
+            </Property>
+        </>
+    );
+}
+
+function EventRows(props: RowsProps) {
+    return props.values.days === undefined ? <WhenRows {...props} optional={false} /> : <AllDayRows {...props} />;
+}
+
+/** Where an event from Google opens, and why it cannot be changed here when it cannot (BR-GOO-03, 04). */
+export function GoogleSource({ link, editable }: { link: string | null; editable: boolean }) {
+    const safe = googleLink(link);
+
+    return (
+        <>
+            <Property icon="plug" label="Source">
+                {({ id }) => (
+                    <div id={id} className={OUTPUT_CLASSES}>
+                        Google Calendar
+                        {safe === null ? null : (
+                            <a
+                                href={safe}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="ml-3 whitespace-nowrap text-accent-text underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text"
+                            >
+                                Open
+                                <span className="sr-only"> in Google Calendar</span>
+                            </a>
+                        )}
+                    </div>
+                )}
+            </Property>
+            {editable ? null : (
+                <p className="mt-2 px-2 text-small text-secondary">
+                    This event can only be changed in Google Calendar.
+                </p>
+            )}
         </>
     );
 }

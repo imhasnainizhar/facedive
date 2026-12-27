@@ -11,6 +11,7 @@ const task = (id: string, startMinute: number): Task => ({
     durationMinutes: 5,
     tag: null,
     doneAt: null,
+    files: [],
 });
 
 describe('"+N" buttons late in the evening', () => {

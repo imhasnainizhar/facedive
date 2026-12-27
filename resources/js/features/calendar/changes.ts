@@ -2,6 +2,8 @@
 // loaded rows, then what the server has confirmed since, then what is still being saved. So a refusal takes back
 // exactly its own change, a late reply cannot revive anything, and an old page never hides a newer change.
 
+import type { Task, TaskFile } from '@/types';
+
 export type Change<T> = { seq: number; id: string } & (
     | { type: 'put'; row: T }
     | { type: 'patch'; patch: Partial<T> }
@@ -63,6 +65,26 @@ export function rowsWith<T extends { id: string }>(
             const row = shown.get(change.id);
             if (row !== undefined) shown.set(change.id, { ...row, ...change.patch });
         }
+    }
+    return shown;
+}
+
+/** A file attached or removed, as the server has confirmed it. */
+export type FileChange = { taskId: string; at: number } & ({ added: TaskFile } | { removed: string });
+
+/** The tasks with their confirmed file changes, unless a newer row already says how things stand. */
+export function withFiles(
+    rows: ReadonlyMap<string, Task>,
+    changes: readonly FileChange[],
+    { askedAt, known }: { askedAt: number; known: Overlay<Task>['known'] },
+): ReadonlyMap<string, Task> {
+    const shown = new Map(rows);
+    for (const change of changes) {
+        const task = shown.get(change.taskId);
+        if (task === undefined || change.at < askedAt || (known.get(change.taskId)?.at ?? 0) > change.at) continue;
+        const gone = 'added' in change ? change.added.id : change.removed;
+        const files = task.files.filter((file) => file.id !== gone);
+        shown.set(task.id, { ...task, files: 'added' in change ? [...files, change.added] : files });
     }
     return shown;
 }

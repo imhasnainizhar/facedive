@@ -1,7 +1,16 @@
 // What the panel edits, how it is checked, and what it becomes when sent. Pure, so it can be tested without a page.
 
 import type { EventFields, FieldsOf, PatchOf, TaskFields } from './api';
-import { DEFAULT_START_MINUTE, DEFAULT_TASK_MINUTES, FIRST_YEAR, LAST_YEAR, MINUTES_PER_DAY, parseDate } from './dates';
+import {
+    addDays,
+    DEFAULT_START_MINUTE,
+    DEFAULT_TASK_MINUTES,
+    FIRST_YEAR,
+    LAST_YEAR,
+    MINUTES_PER_DAY,
+    parseDate,
+    toDayNumber,
+} from './dates';
 import type { IsoDate } from './dates';
 import type { ItemKind, ItemOf } from './kinds';
 import { instantAt, isoOfInstant, wallAt } from './zone';
@@ -19,6 +28,8 @@ export type FormValues = {
     durationMinutes: number;
     tag: Tag | null;
     status: Task['status'];
+    /** How many days an all-day event covers; absent for everything else. */
+    days?: number;
 };
 
 export type FormErrors = Partial<Record<'title' | 'date' | 'time' | 'duration', string>>;
@@ -47,7 +58,19 @@ function valuesOfEvent(event: Event, timeZone: string): FormValues {
     const starts = Date.parse(event.startsAt);
     const minutes = Math.max(MIN_TASK_MINUTES, Math.round((Date.parse(event.endsAt) - starts) / 60_000));
     const wall = wallAt(starts, timeZone);
+    if (event.allDay) {
+        // By calendar days: a day a clock change falls on is not 24 hours long.
+        const last = wallAt(Date.parse(event.endsAt), timeZone).date;
+        const days = Math.max(1, daysBetween(wall.date, last));
+        return { ...EMPTY_VALUES, title: event.title, date: wall.date, startMinute: 0, days };
+    }
     return { ...EMPTY_VALUES, title: event.title, date: wall.date, startMinute: wall.minute, durationMinutes: minutes };
+}
+
+function daysBetween(first: IsoDate, last: IsoDate): number {
+    const from = parseDate(first);
+    const to = parseDate(last);
+    return from === null || to === null ? 0 : toDayNumber(to) - toDayNumber(from);
 }
 
 function titleError(title: string): string | null {
@@ -106,6 +129,14 @@ function taskFieldsOf(values: FormValues): TaskFields {
 
 /** The moments the event starts and ends: the wall time in the person's zone, then the real length after it. */
 function eventFieldsOf(values: FormValues, timeZone: string): EventFields {
+    if (values.days !== undefined) {
+        const midnight = (date: IsoDate) => isoOfInstant(instantAt({ date, minute: 0 }, timeZone));
+        return {
+            title: values.title.trim(),
+            startsAt: midnight(values.date),
+            endsAt: midnight(addDays(values.date, values.days)),
+        };
+    }
     const start = instantAt({ date: values.date, minute: values.startMinute ?? 0 }, timeZone);
     return {
         title: values.title.trim(),

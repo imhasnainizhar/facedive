@@ -4,7 +4,7 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { fetchDone } from './api';
 import type { Outcome } from './api';
-import { rowsWith } from './changes';
+import { rowsWith, withFiles } from './changes';
 import { listable } from './groups';
 import type { ItemKind, ItemOf } from './kinds';
 import { EMPTY, storeOf } from './store';
@@ -34,7 +34,17 @@ export function sameLoad(a: CalendarProps, b: CalendarProps): boolean {
 
 export type CalendarData = Pick<
     Store,
-    'create' | 'update' | 'remove' | 'restore' | 'isGone' | 'keepDraft' | 'dropDraft'
+    | 'create'
+    | 'update'
+    | 'remove'
+    | 'restore'
+    | 'isGone'
+    | 'keepDraft'
+    | 'dropDraft'
+    | 'attach'
+    | 'detach'
+    | 'refreshEvents'
+    | 'isClosed'
 > & {
     tasks: readonly Task[];
     events: readonly ItemOf['event'][];
@@ -61,11 +71,15 @@ export function useCalendarData(props: CalendarProps, owner: string): CalendarDa
     const rows = useMemo(() => {
         const { props: given, askedAt, olderDone } = loaded;
         const items: { [K in ItemKind]: ReadonlyMap<string, ItemOf[K]> } = {
-            task: rowsWith({ rows: [...olderDone, ...given.listTasks, ...given.tasks], askedAt }, state.changes.task),
+            task: withFiles(
+                rowsWith({ rows: [...olderDone, ...given.listTasks, ...given.tasks], askedAt }, state.changes.task),
+                state.files,
+                { askedAt, known: state.changes.task.known },
+            ),
             event: rowsWith({ rows: given.events, askedAt }, state.changes.event),
         };
         return items;
-    }, [loaded, state.changes]);
+    }, [loaded, state.changes, state.files]);
     const tasks = useMemo(() => [...rows.task.values()], [rows.task]);
     const events = useMemo(() => [...rows.event.values()], [rows.event]);
     const listTasks = useMemo(

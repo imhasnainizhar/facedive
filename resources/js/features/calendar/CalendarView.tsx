@@ -2,6 +2,8 @@ import { router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import { TaskFiles } from '@/features/connections/TaskFiles';
+import { useGoogleSync } from '@/features/connections/useGoogleSync';
 import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
 import type { Outcome } from './api';
@@ -142,6 +144,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const [opened, setOpened] = useState<Draft | null>(null);
     const [loadingDone, setLoadingDone] = useState(false);
     const draft = opened ?? data.unsaved[0] ?? null;
+    useGoogleSync({
+        weekStart,
+        timeZone,
+        events: data.events,
+        refreshEvents: data.refreshEvents,
+        isClosed: data.isClosed,
+    });
 
     const columns = useMemo(
         () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, timeZone }),
@@ -437,6 +446,17 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onDelete={() => live !== null && remove(live.kind, live.item)}
                     onClose={close}
                     onRefusedLate={refusedLate}
+                    below={
+                        live?.kind === 'task' ? (
+                            <TaskFiles
+                                key={live.item.id}
+                                files={live.item.files}
+                                title={live.item.title}
+                                onAttach={(file) => data.attach(live.item.id, file)}
+                                onDetach={(fileId) => data.detach(live.item.id, fileId)}
+                            />
+                        ) : null
+                    }
                 />
             )}
         </div>

@@ -51,7 +51,7 @@ export const KINDS: { [K in ItemKind]: Kind<K> } = {
         spokenName: (event) => (event.source === 'google' ? 'Google Calendar event' : 'Event'),
         icon: (event) => (event.source === 'google' ? 'refresh' : 'calendar'),
         look: () => 'bg-white/[.09]',
-        readOnly: (event) => event.source === 'google',
+        readOnly: (event) => !event.editable,
         form: eventForm,
     },
 };

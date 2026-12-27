@@ -8,7 +8,7 @@ import { EMPTY_VALUES, newKey } from './form';
 import type { Draft, FormErrors, FormValues } from './form';
 import { KINDS } from './kinds';
 import type { ItemKind, ItemOf } from './kinds';
-import { KIND_ROWS } from './rows';
+import { GoogleSource, KIND_ROWS } from './rows';
 import type { Limit } from '@/types';
 
 type Props = {
@@ -22,6 +22,8 @@ type Props = {
     onClose: () => void;
     /** A save was refused after this panel had gone. */
     onRefusedLate: (draft: Draft, title: string) => void;
+    /** What stands under the form and saves on its own: a task's files. */
+    below?: ReactNode;
 };
 
 const LIMIT_NOTICE_FROM = 40;
@@ -117,7 +119,7 @@ export function PanelShell({ label, onClose, header, children }: ShellProps) {
     );
 }
 
-export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate }: Props) {
+export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, below }: Props) {
     const { target } = draft;
     const creating = target.mode === 'create';
     const [kind, setKind] = useState<ItemKind>(draft.kind);
@@ -265,6 +267,9 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                 ) : null}
 
                 <Rows values={values} errors={errors} creating={creating} readOnly={readOnly} change={change} />
+                {target.mode === 'edit' && target.kind === 'event' && target.item.source === 'google' ? (
+                    <GoogleSource link={target.item.link} editable={target.item.editable} />
+                ) : null}
 
                 {refusal !== null ? (
                     <p role="alert" className="mt-4 px-2 text-ui text-danger">
@@ -285,6 +290,7 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                     </div>
                 )}
             </form>
+            {below}
         </PanelShell>
     );
 }

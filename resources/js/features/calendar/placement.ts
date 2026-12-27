@@ -230,7 +230,7 @@ export function buildWeek({
 
     for (const event of events) {
         for (const [date, item] of eventItems(event, days, timeZone)) {
-            const long = item.endMinute - item.startMinute >= LONG_EVENT_MINUTES;
+            const long = event.allDay || item.endMinute - item.startMinute >= LONG_EVENT_MINUTES;
             (long ? allDay : timed).get(date)?.push(item);
         }
     }
