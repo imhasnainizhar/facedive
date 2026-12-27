@@ -24,6 +24,9 @@ const DOCUMENT_BYTES: usize = 64 * 1024;
 const DOCUMENT_SECONDS: i64 = 5;
 const DOCUMENT_HOURS: i64 = 24;
 
+/// How long an app that never led to a connection is kept.
+const UNUSED_DAYS: i64 = 7;
+
 const NAME_CHARS: usize = 80;
 const ADDRESS_BYTES: usize = 2000;
 const MOST_ADDRESSES: usize = 10;
@@ -37,15 +40,33 @@ pub struct Registration {
     pub redirect_uris: Vec<String>,
 }
 
-#[derive(Debug)]
-pub enum RegistrationError {
-    BadAddress(&'static str),
-    Failed(laravel::Error),
+/// A registration that `Registration::check` let through.
+pub struct ValidRegistration {
+    name: String,
+    redirect_uris: Vec<String>,
 }
 
-impl From<laravel::Error> for RegistrationError {
-    fn from(error: laravel::Error) -> Self {
-        RegistrationError::Failed(error)
+impl Registration {
+    /// What is wrong with the return addresses, or the registration to store: each must be https, or http on
+    /// localhost, 127.0.0.1 or [::1].
+    pub fn check(self) -> Result<ValidRegistration, &'static str> {
+        let Some(first) = self.redirect_uris.first() else {
+            return Err("Give at least one redirect_uri.");
+        };
+        if self.redirect_uris.len() > MOST_ADDRESSES {
+            return Err("Give at most 10 redirect_uris.");
+        }
+        if self.redirect_uris.iter().map(String::len).sum::<usize>() > ALL_ADDRESSES_BYTES {
+            return Err("Give at most 4 KB of redirect_uris.");
+        }
+        if !self.redirect_uris.iter().all(|uri| return_address(uri).is_some()) {
+            return Err("A redirect_uri must be https, or http on localhost, 127.0.0.1 or [::1], without a fragment.");
+        }
+
+        Ok(ValidRegistration {
+            name: name_or_host(self.client_name.as_deref().unwrap_or_default(), first),
+            redirect_uris: self.redirect_uris,
+        })
     }
 }
 
@@ -56,33 +77,15 @@ struct Document {
     redirect_uris: Vec<String>,
 }
 
-/// Stores a client that registers itself. It is refused when a return address is not https and not on localhost,
-/// 127.0.0.1 or [::1].
-pub async fn register(input: &Registration) -> Result<ConnectClient, RegistrationError> {
-    let Some(first) = input.redirect_uris.first() else {
-        return Err(RegistrationError::BadAddress("Give at least one redirect_uri."));
-    };
-    if input.redirect_uris.len() > MOST_ADDRESSES {
-        return Err(RegistrationError::BadAddress("Give at most 10 redirect_uris."));
-    }
-    if input.redirect_uris.iter().map(String::len).sum::<usize>() > ALL_ADDRESSES_BYTES {
-        return Err(RegistrationError::BadAddress("Give at most 4 KB of redirect_uris."));
-    }
-    if !input.redirect_uris.iter().all(|uri| return_address(uri).is_some()) {
-        return Err(RegistrationError::BadAddress(
-            "A redirect_uri must be https, or http on localhost, 127.0.0.1 or [::1], without a fragment.",
-        ));
-    }
-
-    let name = input.client_name.as_deref().unwrap_or_default();
-
-    Ok(create!(ConnectClient {
+/// Stores a client that registers itself.
+pub async fn register(input: ValidRegistration) -> laravel::Result<ConnectClient> {
+    create!(ConnectClient {
         client_id: str::random(32),
-        name: name_or_host(name, first),
+        name: input.name,
         redirect_uris: json!(input.redirect_uris),
         kind: ClientKind::Registered,
     })
-    .await?)
+    .await
 }
 
 /// The client behind a `client_id`: one we stored, or the document at that address when it is on a `DOCUMENT_HOSTS`
@@ -141,18 +144,26 @@ pub async fn stored(client_id: &str) -> laravel::Result<Option<ConnectClient>> {
         .await
 }
 
-/// Drops the apps that lead to nothing, because anyone can register one: after a day when it never led to a connection,
-/// and otherwise once its last connection was made before `idle_since` and none is live.
+/// Drops the apps that lead to nothing, because anyone can register one: after `UNUSED_DAYS` when it never led to a
+/// connection, and otherwise once its last connection was made or ended before `idle_since` and none is live. One that
+/// holds a code is kept, because it is about to exchange it.
 pub async fn forget_unused(idle_since: Timestamp) -> laravel::Result<()> {
-    let a_day_ago = laravel::now().minus(1.day()).timestamp();
+    let now = laravel::now();
+    let unused_since = now.minus(UNUSED_DAYS.days()).timestamp();
+    let now = now.timestamp();
 
     db::query!(
         "DELETE FROM connect_clients
-         WHERE (last_used_at IS NULL AND coalesce(fetched_at, created_at) < {a_day_ago})
-            OR (last_used_at < {idle_since} AND NOT EXISTS (
-                SELECT 1 FROM connections
-                WHERE connections.client_id = connect_clients.client_id AND connections.ended_at IS NULL
-            ))"
+         WHERE NOT EXISTS (
+                SELECT 1 FROM connect_codes
+                WHERE connect_codes.client_id = connect_clients.client_id AND used_at IS NULL AND expires_at >= {now}
+            ) AND (
+                (last_used_at IS NULL AND coalesce(fetched_at, created_at) < {unused_since})
+                OR (last_used_at < {idle_since} AND NOT EXISTS (
+                    SELECT 1 FROM connections
+                    WHERE connections.client_id = connect_clients.client_id AND connections.ended_at IS NULL
+                ))
+            )"
     )
     .delete()
     .await?;

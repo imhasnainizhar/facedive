@@ -1,5 +1,6 @@
 // An open run: what it is, how it went, and the buttons its state allows.
 
+import { usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx, useToast } from '@/components/ui';
@@ -8,11 +9,12 @@ import { clock, shortDate } from '../calendar/dates';
 import { wallAt } from '../calendar/zone';
 import { runsApi } from './api';
 import type { Failure, Outcome } from './api';
+import { SetUpLink, useRunsOnReturn } from './notReady';
 import { REPEAT_LABEL, actionKey, dollars } from './runForm';
 import { sameSession, sessionNow } from './session';
-import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, runWord } from './state';
-import { closeRun, openRun, refreshRuns } from './store';
-import type { Run, RunDetail, RunPlan } from '@/types';
+import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, isReady, runWord } from './state';
+import { closeRun, openRun, refreshRuns, useRunRevision } from './store';
+import type { Run, RunDetail, RunPlan, SharedProps } from '@/types';
 
 const UNDO_MS = 10_000;
 
@@ -27,8 +29,9 @@ function useLoaded(run: Run): { loaded: Loaded | null; failure: Failure | null; 
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [failure, setFailure] = useState<Failure | null>(null);
     const [again, setAgain] = useState(0);
+    const revision = useRunRevision();
     // Refetch when the store hears that the run moved on, not when its object is merely a new copy.
-    const change = `${run.state}|${run.stopping}|${run.reason?.code ?? ''}|${again}`;
+    const change = `${run.state}|${run.stopping}|${run.reason?.code ?? ''}|${revision}|${again}`;
 
     useEffect(() => {
         let current = true;
@@ -104,11 +107,23 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const working = useRef(false);
     const startKey = useRef(actionKey());
     const againKey = useRef(actionKey());
+    const view = useRef<HTMLDivElement>(null);
+    const pressed = useRef<Element | null>(null);
 
     const detail = loaded?.detail ?? null;
     const plan = loaded?.plan ?? null;
     const live = isLive(run.state);
     const own = run.power === 'own_app';
+    const { runs } = usePage<SharedProps>().props;
+    // Nobody could take another run for the person's own app (BR-CON-24).
+    const noApp = own && !isReady(runs, 'own_app');
+    const startable = run.state === 'planned';
+    const rerunnable =
+        run.state === 'done' ||
+        run.state === 'failed' ||
+        run.state === 'stopped' ||
+        (own && run.state === 'handed_over');
+    useRunsOnReturn();
     const link = webAddress(detail?.url ?? null);
     const repeats = plan !== null && plan.repeats !== 'never';
     const model = detail?.model ?? plan?.model ?? null;
@@ -116,9 +131,17 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const word = runWord(run);
     const stopLate = useStopLate(run.stopping ? (detail?.stopRequestedAt ?? null) : null);
 
+    // A button can leave the page with the focus on it, once its work has changed the run: the open run takes over.
+    useEffect(() => {
+        if (pressed.current === null || pressed.current.isConnected) return;
+        pressed.current = null;
+        if (document.activeElement === document.body) view.current?.focus();
+    });
+
     async function act<T>(name: string, work: () => Promise<Outcome<T>>, then?: (value: T) => void) {
         if (working.current) return;
         working.current = true;
+        pressed.current = document.activeElement;
         setBusy(name);
         setProblem(null);
         const session = sessionNow();
@@ -177,6 +200,12 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         );
     }
 
+    /** The panel closes and the run's block goes with it, so the focus goes to the calendar itself. */
+    function closeCancelled() {
+        closeRun();
+        setTimeout(() => document.getElementById('calendar-view')?.focus(), 0);
+    }
+
     const cancelDay = () => {
         if (run.slotOn === null) return;
         const day = run.slotOn;
@@ -184,7 +213,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
             'day',
             () => runsApi.cancelDay(run.planId, day),
             () => {
-                closeRun();
+                closeCancelled();
                 undoable(`Run cancelled for ${shortDate(day)}`, () => runsApi.restoreDay(run.planId, day));
             },
         );
@@ -195,7 +224,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
             'all',
             () => runsApi.cancelPlan(run.planId),
             () => {
-                closeRun();
+                closeCancelled();
                 undoable(repeats ? 'All coming runs cancelled' : 'Run cancelled', () =>
                     runsApi.restorePlan(run.planId),
                 );
@@ -203,7 +232,13 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         );
 
     return (
-        <div className="flex flex-col gap-4 px-4 pb-8 pt-5 sm:px-8">
+        <div
+            ref={view}
+            tabIndex={-1}
+            role="group"
+            aria-label={`${run.title}, ${word}`}
+            className="flex flex-col gap-4 px-4 pb-8 pt-5 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text sm:px-8"
+        >
             <div>
                 <h2 className="break-words px-2 text-panel-title text-text max-sm:text-heading">{run.title}</h2>
                 <p className="mt-2 flex items-center gap-2 px-2 text-ui text-text">
@@ -216,11 +251,16 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 </p>
             </div>
 
-            {run.state === 'handed_over' ? (
+            {run.state === 'handed_over' && !own ? (
                 <p className="px-2 text-ui text-secondary">
-                    {own
-                        ? 'Your app took this and has not sent a result back. It can still send one, and the run then shows as done.'
-                        : 'Handed over to your Claude app. Facedive cannot see whether it finished.'}
+                    Handed over to your Claude app. Facedive cannot see whether it finished.
+                </p>
+            ) : null}
+            {own && run.state === 'handed_over' && detail !== null ? (
+                <p className="px-2 text-ui text-secondary">
+                    {detail.appGone
+                        ? 'Your app took this and is no longer connected, so no result will come.'
+                        : 'Your app took this and has not sent a result back. It can still send one, and the run then shows as done.'}
                 </p>
             ) : null}
             {own && run.state === 'offered' ? (
@@ -343,23 +383,31 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 </p>
             ) : null}
 
+            {noApp && (startable || rerunnable) ? (
+                <p className="px-2 text-ui text-secondary">
+                    Connect an app first. <SetUpLink href="/settings/apps" label="Settings > Connected apps" />
+                </p>
+            ) : null}
+
             <div className="flex flex-wrap gap-2">
                 {live && run.id !== null ? (
-                    <Button variant="primary" loading={busy === 'stop'} disabled={run.stopping} onClick={stop}>
+                    <Button variant="primary" loading={busy === 'stop' || run.stopping} onClick={stop}>
                         {run.stopping ? 'Stopping' : 'Stop'}
                     </Button>
                 ) : null}
-                {run.state === 'planned' ? (
+                {startable ? (
                     <>
-                        <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
-                            Run now
-                        </Button>
+                        {noApp ? null : (
+                            <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
+                                Run now
+                            </Button>
+                        )}
                         <Button disabled={plan === null} onClick={() => plan !== null && onEdit(plan)}>
                             Edit
                         </Button>
                     </>
                 ) : null}
-                {run.state === 'done' || run.state === 'failed' || run.state === 'stopped' ? (
+                {rerunnable && !noApp ? (
                     <Button
                         variant={run.state === 'failed' ? 'primary' : 'quiet'}
                         loading={busy === 'again'}

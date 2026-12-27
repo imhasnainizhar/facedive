@@ -1,6 +1,6 @@
 // Plan a run, or change a planned one: the form inside the run panel.
 
-import { router, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, SelectControl, cx, useToast } from '@/components/ui';
@@ -10,6 +10,7 @@ import { PROVIDER_NAMES } from '../agent/api';
 import { ModelPicker } from '../agent/ModelPicker';
 import { useModels } from '../agent/models';
 import { POWERS, REPEATS, mayBeStored, runsApi } from './api';
+import { SetUpLink, useRunsOnReturn } from './notReady';
 import { sameSession, sessionNow } from './session';
 import { isReady } from './state';
 import { refreshRuns } from './store';
@@ -19,6 +20,7 @@ import {
     PROVIDER_OF,
     REPEAT_LABEL,
     actionKey,
+    chosenPower,
     emptyValues,
     forgetForm,
     keepForm,
@@ -73,9 +75,6 @@ const START_MINUTES = Array.from({ length: 96 }, (_, index) => index * 15);
 
 const VALUE_CLASSES =
     'h-[34px] w-full min-w-0 rounded-row border-0 bg-transparent px-2 text-ui text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:h-11 [color-scheme:dark] tabular-nums aria-invalid:outline-2 aria-invalid:outline-danger-line';
-
-const LINK_CLASSES =
-    'text-accent-text underline underline-offset-2 hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text';
 
 function Row({
     label,
@@ -171,8 +170,8 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
 
     const titleError = errors.title;
     const instructionsError = errors.instructions;
-    const power = values.power;
-    const provider = PROVIDER_OF[power];
+    const power = chosenPower(values.power, runs, target);
+    const provider = power === null ? null : PROVIDER_OF[power];
     const ready = (id: Power) => isReady(runs, id);
     const routines = runs?.routines ?? [];
     const words = lengthOf(values.instructions);
@@ -190,14 +189,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
         };
     }, [opened]);
 
-    // A key or routine is added in the settings tab this form sent the person to: ask for `runs` again when they return.
-    useEffect(() => {
-        function refresh() {
-            if (document.visibilityState === 'visible') router.reload({ only: ['runs'] });
-        }
-        document.addEventListener('visibilitychange', refresh);
-        return () => document.removeEventListener('visibilitychange', refresh);
-    }, []);
+    useRunsOnReturn();
 
     function change(patch: Partial<RunValues>) {
         setValues((now) => ({ ...now, ...patch }));
@@ -205,8 +197,8 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
 
     function choosePower(next: Power) {
         if (next === power) return;
-        change({ power: next, model: PROVIDER_OF[next] === provider ? values.model : '' });
-        setErrors((now) => ({ ...now, model: undefined, routineId: undefined, spend: undefined }));
+        change({ power: next, model: PROVIDER_OF[next] === PROVIDER_OF[values.power] ? values.model : '' });
+        setErrors((now) => ({ ...now, power: undefined, model: undefined, routineId: undefined, spend: undefined }));
     }
 
     function pickModel(model: Model) {
@@ -235,6 +227,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
             now: Date.now(),
             timeZone,
             retry: key.current.unsure(),
+            unchosen: power === null,
         });
         // Someone else is signed in now: this reply changes nothing and shows nothing.
         if (!sameSession(session)) return;
@@ -352,7 +345,6 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                 <div className="flex flex-col gap-1">
                     {POWERS.map((each) => {
                         const copy = POWER_COPY[each];
-                        const usable = ready(each) || each === power;
                         const inputId = `${powerLegend}-${each}`;
                         return (
                             <div
@@ -367,7 +359,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                                     type="radio"
                                     name={powerLegend}
                                     checked={power === each}
-                                    disabled={!usable}
+                                    disabled={!ready(each)}
                                     onChange={() => choosePower(each)}
                                     className="mt-1 size-4 shrink-0 accent-accent-fill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-5"
                                 />
@@ -375,19 +367,23 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                                     <label htmlFor={inputId} className="block text-ui font-medium text-text">
                                         {copy.name}
                                     </label>
-                                    <p className="text-small text-secondary">{copy.line}</p>
+                                    {/* The secondary grey is under 4.5:1 on the chosen row's fill (NF-CAL-07). */}
+                                    <p className={cx('text-small', power === each ? 'text-text' : 'text-secondary')}>
+                                        {copy.line}
+                                    </p>
                                     {ready(each) ? null : (
-                                        <p className="mt-1 text-small text-secondary">
+                                        <p
+                                            className={cx(
+                                                'mt-1 text-small',
+                                                power === each ? 'text-text' : 'text-secondary',
+                                            )}
+                                        >
                                             {copy.needs}{' '}
-                                            <a
-                                                href={copy.where.href}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className={LINK_CLASSES}
-                                            >
-                                                {copy.where.label}
-                                                <span className="sr-only"> (opens in a new tab)</span>
-                                            </a>
+                                            <SetUpLink
+                                                {...copy.where}
+                                                // The accent is under 4.5:1 on the chosen row's fill too.
+                                                className={power === each ? 'text-text!' : undefined}
+                                            />
                                         </p>
                                     )}
                                 </div>
@@ -395,6 +391,11 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                         );
                     })}
                 </div>
+                {errors.power !== undefined && power === null ? (
+                    <p role="alert" className="px-2 pt-1 text-small text-danger">
+                        {errors.power}
+                    </p>
+                ) : null}
             </fieldset>
 
             <div className="mt-3 flex flex-col gap-0.5">

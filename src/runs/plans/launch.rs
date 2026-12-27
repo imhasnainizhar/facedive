@@ -7,8 +7,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
-use super::{Snapshot, has_live_run, still_running};
-use crate::models::{Repeats, Run, RunPlan, User};
+use super::{Snapshot, has_live_run, no_app, still_running};
+use crate::models::{Connection, PowerKind, Repeats, Run, RunPlan, User};
 use crate::runs::driver;
 use crate::runs::now;
 
@@ -28,7 +28,8 @@ impl Started {
     }
 }
 
-/// Run now. 409 `still_running` while an earlier run of the plan is going. For a plan that does not repeat and has not
+/// Run now. 409 `still_running` while an earlier run of the plan is going, `no_app` for a run in the person's own app
+/// while none is connected (BR-CON-24). For a plan that does not repeat and has not
 /// started, this is the planned run itself: its slot is used up and it does not run again at its time (BR-RUN-12).
 pub async fn start_now(user: &User, id: &str, key: Uuid) -> laravel::Result<Started> {
     let plan = RunPlan::find_live(user, id).await?;
@@ -36,7 +37,7 @@ pub async fn start_now(user: &User, id: &str, key: Uuid) -> laravel::Result<Star
     launch(user, plan.id, key, None).await
 }
 
-/// Starts a new run from a run that has ended. 409 `still_running` while an earlier run of the plan is going.
+/// Starts a new run from a run that has ended. Refused as Run now is.
 pub async fn again(user: &User, run_id: &str, key: Uuid) -> laravel::Result<Started> {
     let run = Run::find_own(user, run_id).await?;
 
@@ -81,6 +82,10 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             (Some(run), Some(_)) => Snapshot::from(run),
             _ => Snapshot::from(&plan),
         };
+        // Nobody could take it.
+        if snapshot.power == PowerKind::OwnApp && Connection::live_of(user).await?.is_empty() {
+            return Err(no_app());
+        }
         // The run takes the plan's own slot, which has no row yet. It keeps the key too, so a retry finds it.
         let slot = match (&earlier, plan.repeats) {
             (None, Repeats::Never) => plan.next_on,

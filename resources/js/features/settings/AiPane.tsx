@@ -150,7 +150,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
             tabIndex={-1}
             className={cx(
                 ROW,
-                'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
             )}
         >
             <RowLabel id={labelId} name={name} note={note} />
@@ -234,7 +234,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
                         tabIndex={-1}
                         role="group"
                         aria-label={`Remove ${name} key?`}
-                        className="flex flex-col gap-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
+                        className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
                     >
                         <p className="flex-1 text-ui">
                             {`Remove this key? The agent stops using ${name} from your next message.`}
