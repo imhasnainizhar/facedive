@@ -17,7 +17,7 @@ Facedive learns how a person works, so the agent can plan for them. (U-09, U-10,
 ## The person decides
 - BR-MEM-02 A person can see, edit and delete every memory, and can turn learning off. Turning it off keeps existing memories.
 - BH-MEM-11 Settings > Memory lists preferences, episodes and habits, each with where it came from and when, and lets the person add one, edit, delete, or delete all.
-- BR-MEM-12 A deleted memory is gone at once and is not learned again from what happened before it was deleted. It is no longer sent to the AI, not even as part of an older message. The same holds when a memory is edited or their use is turned off.
+- BR-MEM-12 A deleted memory is gone at once and is not learned again from what happened before it was deleted. It is no longer sent to the AI, not even as part of an older message. The same holds when a memory is edited or their use is turned off. Two limits: an answer already being written finishes with what it knew, and what the person or the agent said in the chat itself stays there until the chat is deleted. `ASSUMED 2026-12-27`
 - BH-MEM-13 When a chat led to a memory, the chat shows one quiet line, "Remembered: ...", with Forget beside it.
 - BR-MEM-14 With learning off, nothing new is noted: no memories, no hours online. Existing memories are still used until the person deletes them or turns off their use. `ASSUMED 2026-12-27`
 - BH-MEM-15 Settings says that memories are sent to the chosen AI provider with each message, and that learning from a chat makes one more small request.
