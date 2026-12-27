@@ -1,4 +1,4 @@
-Rev: 4 | Updated: 2026-12-27
+Rev: 5 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -70,3 +70,21 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 - **No card, address or tax number is stored**, only Stripe's ids.
 - **Refunds and disputes are matched to a total, not added up.** Each event reads all refunds and disputes of its payment from Stripe again, so order and repeats do not matter. The ledger source is `{payment}:{refund or dispute}:{number}` (PLN-18, 19).
 - **Missed news:** the tick `billing-news` asks Stripe once a day, and at start, for the last 7 days of the events the webhook handles, and puts each through the same code. After a failed call it tries again within the hour.
+
+## Where the plan is asked
+`Feature` is one of agent, runs, memory, apps. On the platform:
+
+| Place | Basic | Pro |
+|---|---|---|
+| shared prop `agent` | null | as in self-host; `ready` means Facedive has a key |
+| shared props `runs`, `connections` | sent as they are, so that old runs, routines and connections stay visible | as in self-host |
+| starting, changing or repeating work of the AI, a run, a draft or learning | 403 `pro_only` | allowed; 402 `no_money` when nothing is left |
+| reading old chats, memories, runs; deleting them; stopping a run; removing a routine or connection | allowed | allowed |
+| undoing or keeping a change to one's own tasks | allowed, except bringing back a run | allowed |
+| connecting an app, a new routine | 403 `pro_only` | allowed |
+| `/mcp` | an error that says Pro is needed; the connection stays | allowed |
+| a run planned for a day without Pro | failed, notice `needs_pro` | runs |
+| entering an AI key | 404 for everyone | 404 for everyone |
+
+- **Facedive's own keys** come from `FACEDIVE_ANTHROPIC_KEY`, `FACEDIVE_OPENAI_KEY` and `FACEDIVE_GOOGLE_KEY`, read on the platform only and never written to a log or a page. A provider without a key, and a model without a known price, are not offered (PLN-11, 15).
+- **The plan is asked again when work starts**, not only when it is planned: at the claim of a run, at the start of a turn and before each learning request.
