@@ -1,4 +1,5 @@
-//! `ai_changes`: what the agent did to which item, how to take it back, and the question before a delete.
+//! `ai_changes`: what the agent or a connected app did to which item, how to take it back, and the question before a
+//! delete. A change belongs to a `Source`; undo and answer look only at the person who owns it, so they serve both.
 //!
 //! Ids that come from a URL are `&str`, so a malformed one answers the same 404 as an unknown one; ids the server
 //! holds are `Uuid`. Every function that changes an item goes through `planner::{tasks, events}` and joins the caller's
@@ -14,10 +15,11 @@ use laravel::validation::Sometimes;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::agent::actions::Source;
 use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
 use crate::http::payloads::{ChangePayload, ItemPayload, UndoAllPayload};
-use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Event, ItemKind, Task, User};
+use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, User};
 use crate::planner::events::{self, EditEvent};
 use crate::planner::tasks::{self, EditTask};
 use crate::planner::{self, TRASH_DAYS};
@@ -34,8 +36,8 @@ fn too_old() -> laravel::Error {
     )
 }
 
-/// The agent added `item`. `before` is empty, `after` holds every field.
-pub async fn record_add(user: &User, turn_id: Uuid, item: &Item) -> laravel::Result<AiChange> {
+/// `source` added `item`. `before` is empty, `after` holds every field.
+pub async fn record_add(user: &User, source: Source, item: &Item) -> laravel::Result<AiChange> {
     let change = NewChange {
         action: ChangeAction::Add,
         detail: item.when(user),
@@ -43,12 +45,17 @@ pub async fn record_add(user: &User, turn_id: Uuid, item: &Item) -> laravel::Res
         after: Some(item.fields()),
     };
 
-    record(user, turn_id, item, change).await
+    record(user, source, item, change).await
 }
 
-/// The agent changed `before` into `after`; both hold only the fields it touched. `None`, with nothing recorded, when
+/// `source` changed `before` into `after`; both hold only the fields it touched. `None`, with nothing recorded, when
 /// the edit changed nothing.
-pub async fn record_edit(user: &User, turn_id: Uuid, before: &Item, after: &Item) -> laravel::Result<Option<AiChange>> {
+pub async fn record_edit(
+    user: &User,
+    source: Source,
+    before: &Item,
+    after: &Item,
+) -> laravel::Result<Option<AiChange>> {
     let (was, now) = item::difference(before, after);
     if now.is_empty() {
         return Ok(None);
@@ -61,11 +68,11 @@ pub async fn record_edit(user: &User, turn_id: Uuid, before: &Item, after: &Item
         after: Some(now),
     };
 
-    record(user, turn_id, after, change).await.map(Some)
+    record(user, source, after, change).await.map(Some)
 }
 
-/// The agent asks to delete `item`: state `asked`, nothing is deleted (BR-AGT-02, 08).
-pub async fn record_ask(user: &User, turn_id: Uuid, item: &Item) -> laravel::Result<AiChange> {
+/// `source` asks to delete `item`: state `asked`, nothing is deleted (BR-AGT-02, 08, BR-CON-13).
+pub async fn record_ask(user: &User, source: Source, item: &Item) -> laravel::Result<AiChange> {
     let change = NewChange {
         action: ChangeAction::Delete,
         detail: item.when(user),
@@ -73,7 +80,7 @@ pub async fn record_ask(user: &User, turn_id: Uuid, item: &Item) -> laravel::Res
         after: None,
     };
 
-    record(user, turn_id, item, change).await
+    record(user, source, item, change).await
 }
 
 struct NewChange {
@@ -83,27 +90,45 @@ struct NewChange {
     after: Option<Fields>,
 }
 
-async fn record(user: &User, turn_id: Uuid, item: &Item, change: NewChange) -> laravel::Result<AiChange> {
+async fn record(user: &User, source: Source, item: &Item, change: NewChange) -> laravel::Result<AiChange> {
     let state = match change.action {
         ChangeAction::Delete => ChangeState::Asked,
         ChangeAction::Add | ChangeAction::Edit => ChangeState::Applied,
     };
 
     db::transaction(async |_| {
-        // Whoever holds the turn takes the next place.
-        AiTurn::query()
-            .filter(AiTurn::id.eq(turn_id))
-            .lock_for_update()
-            .value(AiTurn::id)
-            .await?;
-        let last: Option<i32> = AiChange::query()
-            .filter(AiChange::turn_id.eq(turn_id))
-            .max(AiChange::position)
-            .await?;
+        // Whoever holds the turn or the connection takes the next place.
+        let last: Option<i32> = match source {
+            Source::Turn(turn_id) => {
+                AiTurn::query()
+                    .filter(AiTurn::id.eq(turn_id))
+                    .lock_for_update()
+                    .value(AiTurn::id)
+                    .await?;
+
+                AiChange::query()
+                    .filter(AiChange::turn_id.eq(turn_id))
+                    .max(AiChange::position)
+                    .await?
+            }
+            Source::Connection(connection_id) => {
+                Connection::query()
+                    .filter(Connection::id.eq(connection_id) & Connection::user_id.eq(user.id))
+                    .lock_for_update()
+                    .value(Connection::id)
+                    .await?;
+
+                AiChange::query()
+                    .filter(AiChange::connection_id.eq(connection_id))
+                    .max(AiChange::position)
+                    .await?
+            }
+        };
 
         create!(AiChange {
             user_id: user.id,
-            turn_id,
+            turn_id: source.turn_id(),
+            connection_id: source.connection_id(),
             position: last.unwrap_or(0) + 1,
             action: change.action,
             item_kind: item.kind(),
@@ -257,12 +282,13 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
 
     let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
     for change in &made {
+        let Some(turn_id) = change.turn_id else { continue };
         let item = match change.item_kind {
             ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
             ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
         };
         by_turn
-            .entry(change.turn_id)
+            .entry(turn_id)
             .or_default()
             .push(ChangePayload::new(change, item));
     }
