@@ -4,7 +4,8 @@ import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
 import { agentOf } from '@/features/agent/store';
 import RunPanel from '@/features/runs/RunPanel';
-import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
+import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from '@/features/runs/store';
+import { ReportedPanel } from '@/features/runs/ReportedPanel';
 import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
 import { useSuggestions } from '@/features/suggestions/store';
@@ -16,7 +17,7 @@ import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
 import { editTarget, newDraft } from './form';
 import type { Draft, FormValues, PanelTarget } from './form';
-import { groupTasks, runRows, suggestedRunMinute } from './groups';
+import { groupTasks, reportedRows, runRows, suggestedRunMinute } from './groups';
 import { ItemPanel } from './ItemPanel';
 import { KINDS, runKey } from './kinds';
 import type { ItemKind, ItemOf, ItemRef } from './kinds';
@@ -25,7 +26,7 @@ import { buildWeek } from './placement';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { CalendarProps, Run, SharedProps } from '@/types';
+import type { CalendarProps, Reported, Run, SharedProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
@@ -139,6 +140,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
+    const reported = useReported(owner);
     const openedRun = useOpenRun();
     const agent = usePage<SharedProps>().props.agent;
     const agentOn = agent !== null;
@@ -152,6 +154,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const [openedSuggestion, setOpenedSuggestion] = useState<string | null>(null);
     const suggestion = suggestions.find(({ id }) => id === openedSuggestion) ?? null;
     const calendar = useRef<HTMLDivElement>(null);
+    const [openedReport, setOpenedReport] = useState<Reported | null>(null);
+    // As the latest poll has it; the copy stands in once it is no longer among the days shown.
+    const shownReport = reported.find(({ id }) => id === openedReport?.id) ?? openedReport;
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
     const [weekday, setWeekday] = useState<number | null>(null);
     const chosen =
@@ -161,12 +166,16 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const draft = opened ?? data.unsaved[0] ?? null;
 
     const columns = useMemo(
-        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, suggestions, timeZone }),
-        [weekStart, data.tasks, data.events, runs, suggestions, timeZone],
+        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, reported, suggestions, timeZone }),
+        [weekStart, data.tasks, data.events, runs, reported, suggestions, timeZone],
     );
     const listRuns = useMemo(
         () => (runsOn ? runRows(runs, weekDays(weekStart), timeZone) : null),
         [runsOn, runs, weekStart, timeZone],
+    );
+    const listReported = useMemo(
+        () => reportedRows(reported, weekDays(weekStart), timeZone),
+        [reported, weekStart, timeZone],
     );
     const groups = useMemo(() => groupTasks(data.listTasks, today), [data.listTasks, today]);
 
@@ -187,6 +196,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function close() {
+        setOpenedReport(null);
         if (opened !== null) setOpened(null);
         else if (draft !== null) data.dropDraft(draft.key);
     }
@@ -202,6 +212,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         close();
         setOpenedSuggestion(null);
         openRun(run);
+    }
+
+    function showReported(schedule: Reported) {
+        close();
+        closeRun();
+        setOpenedSuggestion(null);
+        setOpenedReport(schedule);
     }
 
     function newRun(date: IsoDate) {
@@ -220,6 +237,11 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         if (kind === 'run') {
             const run = runs.find((each) => runKey(each) === id);
             if (run !== undefined) showRun(run);
+            return;
+        }
+        if (kind === 'reported') {
+            const schedule = reported.find((each) => each.id === id);
+            if (schedule !== undefined) showReported(schedule);
             return;
         }
         const item = data.find(kind, id);
@@ -336,11 +358,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const selected: ItemRef | null =
         suggestion !== null
             ? { kind: 'suggestion', id: suggestion.id }
-            : openedRun !== null
-              ? { kind: 'run', id: runKey(openedRun) }
-              : live === null
-                ? null
-                : { kind: live.kind, id: live.item.id };
+            : openedReport !== null
+              ? { kind: 'reported', id: openedReport.id }
+              : openedRun !== null
+                ? { kind: 'run', id: runKey(openedRun) }
+                : live === null
+                  ? null
+                  : { kind: live.kind, id: live.item.id };
     const newDate = view === 'calendar' && phone ? chosen : today;
 
     const weekButtons = (
@@ -445,7 +469,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                 tabIndex={-1}
                 role="tabpanel"
                 aria-labelledby={`tab-${view}`}
-                className={cx('flex min-h-0 flex-1 flex-col', view === 'calendar' && 'md:-mx-8')}
+                className={cx(
+                    'flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                    view === 'calendar' && 'md:-mx-8',
+                )}
             >
                 {view === 'calendar' ? (
                     <>
@@ -493,6 +520,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             groups={groups}
                             runs={listRuns}
                             onOpenRun={showRun}
+                            reported={listReported}
+                            onOpenReported={showReported}
                             onOpen={(task) => openItem({ kind: 'task', id: task.id })}
                             onToggle={toggle}
                             onAdd={(group) =>
@@ -519,6 +548,15 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onAccept={() => accept([suggestion.id])}
                     onDismiss={() => dismiss([suggestion.id])}
                     onClose={() => setOpenedSuggestion(null)}
+                />
+            )}
+
+            {shownReport === null ? null : (
+                <ReportedPanel
+                    key={shownReport.id}
+                    schedule={shownReport}
+                    timeZone={timeZone}
+                    onClose={() => setOpenedReport(null)}
                 />
             )}
 

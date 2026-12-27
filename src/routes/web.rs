@@ -2,10 +2,10 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, done_tasks, events, memories, online, pages, run_plans, run_settings, runs, settings,
-    suggestions, tasks, week_draft,
+    agent, ai_settings, auth, connections, done_tasks, events, memories, oauth, online, pages, run_plans, run_settings,
+    runs, settings, suggestions, tasks, week_draft,
 };
-use crate::http::middleware::agent_gate;
+use crate::http::middleware::{agent_gate, connect_gate};
 
 /// Every route of docs/architecture/interface-contract.md. Handlers that answer 501 are not built yet.
 pub fn routes(route: &mut Router) {
@@ -95,6 +95,18 @@ pub fn routes(route: &mut Router) {
             route.get("/suggestions", suggestions::index);
             route.post("/suggestions/accept", suggestions::accept);
             route.post("/suggestions/dismiss", suggestions::dismiss);
+        });
+    });
+
+    // The pages of the connector that need a person: consent and the list of connected apps. What apps call is in
+    // `routes/connect.rs`.
+    route.middleware(connect_gate).group(|route| {
+        route.middleware(Authenticate).group(|route| {
+            route.get("/oauth/authorize", oauth::show_authorize);
+            route.post("/oauth/authorize", oauth::decide);
+
+            route.get("/settings/apps", connections::show);
+            route.delete("/settings/apps/{id}", connections::destroy);
         });
     });
 

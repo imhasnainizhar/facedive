@@ -3,9 +3,12 @@
 pub mod agent;
 pub mod ai_settings;
 pub mod auth;
+pub mod connections;
 pub mod done_tasks;
 pub mod events;
+pub mod mcp;
 pub mod memories;
+pub mod oauth;
 pub mod online;
 pub mod pages;
 pub mod run_plans;

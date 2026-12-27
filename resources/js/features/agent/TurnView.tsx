@@ -88,7 +88,7 @@ export function TurnView({ turn, latest, agent }: Props) {
             ref={section}
             tabIndex={-1}
             aria-label="Message and answer"
-            className="flex flex-col gap-3 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+            className="flex flex-col gap-3 focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             <div className="flex justify-end">
                 <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-panel bg-tint-grey px-2.5 py-1.5 text-ui">

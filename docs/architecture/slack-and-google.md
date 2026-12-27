@@ -1,0 +1,68 @@
+Rev: 1 | Updated: 2026-12-27
+
+# Slack, Google Calendar and Google Drive: contract, data and design
+
+Serves rules/slack-and-google.md. Facts were read on 2026-12-27 from Google's discovery documents and both companies' SDKs; nothing was tried on real accounts.
+
+## Shape
+```
+Google:  tick ─► account whose sync_at has passed, leased ─► push our waiting changes ─► pull what changed since the last token
+Slack:   POST /slack/command, /slack/interact ─ signature ─► the linked person ─► planner ─► answer within 3 s
+         tick ─► people whose plan is due ─► one message to that person
+Drive:   Google's picker in the browser ─► name, kind and link ─► POST /tasks/{id}/files
+```
+| Module | Owns |
+|---|---|
+| `src/google/oauth.rs` | connect, refresh, revoke: Google's token for one person |
+| `src/google/calendar.rs` | the calls to Calendar and their shapes |
+| `src/google/sync.rs` | push, pull, what wins |
+| `src/slack/{oauth,signature,command,plan}.rs` | connect, trust, adding tasks, the daily plan |
+| `src/planner/files.rs` | files attached to a task |
+
+## Configuration
+`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`; for Drive also `GOOGLE_PICKER_KEY`, `GOOGLE_PROJECT_NUMBER`; `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET`. A group is complete or empty; half a group refuses to start. Without a group its connection says what is missing (self-host) or is not shown (platform). `FACEDIVE_GOOGLE_STAND_IN_URL` and `FACEDIVE_SLACK_STAND_IN_URL` only with `APP_ENV=local`.
+
+## Data
+| Table | Fields | Constraints | Serves |
+|---|---|---|---|
+| google_accounts | user_id, google_sub, email, access (encrypted), refresh (encrypted), expires_at, sync_token, full_sync_at, sync_at, lease_until, trouble, connected_at | primary key user_id; trouble in access_lost or null | EXT-02, 03 |
+| events (added) | google_id, google_etag, google_link, all_day bool, editable bool, push null, push_tries, copied bool | unique (user_id, google_id); push in create, change, delete; an all-day event starts and ends at midnight in the person's zone | GOO-02 to 07 |
+| slack_workspaces | id, team_id, team_name, bot_user_id, token (encrypted), created_at | unique team_id | SLK |
+| slack_links | user_id, workspace_id, slack_user_id, plan_minute null, plan_next_at null, trouble | primary key user_id; unique (workspace_id, slack_user_id); plan_minute and plan_next_at both or neither | SLK-03, 04 |
+| slack_receipts | key text, task_id, created_at | primary key; kept a day | SLK-06 |
+| task_files | id, task_id, drive_id, name, mime, link, created_at | unique (task_id, drive_id); name 1 to 300; link starts with https:// and is on google.com; cascades | DRV-01 |
+
+## Types and routes
+```ts
+type Event = ... & { allDay: boolean; editable: boolean; link: string | null }
+type TaskFile = { id: string; name: string; mime: string; link: string }      // Task gains files: TaskFile[]
+type Connections = { google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null }
+                     drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null
+                     slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null } }
+```
+| Method and path | Body | Success | Failure |
+|---|---|---|---|
+| GET /settings/connections | | page Settings, section connections, props connectionSettings: Connections | |
+| GET /google/connect, /google/callback | | to Google and back to Settings | back to Settings with a sentence |
+| DELETE /google | | 204 | |
+| POST /google/sync | | 202: the calendar asks on opening and every minute while in use | |
+| GET /slack/connect, /slack/callback; DELETE /slack | | the same | |
+| PATCH /slack | { planMinute: number or null } | 200 | 422 |
+| POST /slack/command, /slack/interact | Slack's form | 200 with a private answer | 401 on a bad signature |
+| POST /tasks/{id}/files, DELETE /tasks/{id}/files/{file} | { driveId, name, mime, link } | 201 { file }; 204 | 404, 422, 409 too_many |
+
+## Decisions
+- **We ask Google for `calendar.events` only**, with offline access, and use the calendar called `primary`, so no list of calendars is needed. The email comes from the id token (`openid email`).
+- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `sync_at` is a minute ahead while the calendar is open, 15 minutes otherwise.
+- **Push before pull, in one leased step.** A planner change to an event sets `push` in the same transaction, so nothing is lost when Google is down. Pushing tries again after 1, 5, 15 and then 60 minutes.
+- **Our event's Google id is its own UUID without hyphens**, which Google allows. A create whose answer was lost gives 409 and becomes a change, so there are never two (GOO-07).
+- **Changes carry `If-Match` with the last etag.** 412 means that Google's copy moved: we read it, keep it and tell the person (GOO-06). Every write sends `sendUpdates=none` (GOO-08).
+- **Repeating events are read as single days** (`singleEvents=true`), and are not editable here.
+- **410 on the sync token means reading everything again**; what is no longer there is removed in the same transaction. A full read also runs once a week, because the window of a year moves.
+- **Titles longer than 200 characters are cut; an empty one becomes "(No title)".** Neither is ever pushed back.
+- **Slack's own support in the framework covers only buttons**, so signature, command and shortcut are ours: `v0=` HMAC-SHA256 over `v0:{timestamp}:{raw body}`, 5 minutes, constant time.
+- **Slack scopes: `commands`, `chat:write`.** The plan goes to the person's id with `chat.postMessage`. Tokens are taken as lasting; a Slack app with token rotation on is refused at connecting, with a sentence.
+- **The Slack person is the one Slack itself names in the answer to connecting**, never a name typed in. The last link of a workspace to go also revokes its token.
+- **A command's receipt is Slack's trigger id**, written with the task in one transaction.
+- **Drive needs no token on our server.** The picker runs in the browser with the scope `drive.file`, and we store only what was picked. Rejected: reading files on the server, which nobody asked for yet.
+- **Names of files, events and Slack messages are data**, shown as text and given to the agent like titles.

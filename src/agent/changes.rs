@@ -1,4 +1,5 @@
-//! `ai_changes`: what the agent did to which item, how to take it back, and the question before a delete.
+//! `ai_changes`: what the agent or a connected app did to which item, how to take it back, and the question before a
+//! delete. A change belongs to a `Source`; undo and answer look only at the person who owns it, so they serve both.
 //!
 //! Ids that come from a URL are `&str`, so a malformed one answers the same 404 as an unknown one; ids the server
 //! holds are `Uuid`. Every function that changes an item goes through `planner::{tasks, events}` and joins the caller's
@@ -6,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use laravel::db;
+use laravel::db::{self, Builder};
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -17,7 +18,7 @@ use serde_json::Value;
 use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
 use crate::http::payloads::{ChangePayload, ItemPayload, UndoAllPayload};
-use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Event, ItemKind, Task, User};
+use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, User};
 use crate::planner::events::{self, EditEvent};
 use crate::planner::tasks::{self, EditTask};
 use crate::planner::{self, TRASH_DAYS};
@@ -25,7 +26,32 @@ use crate::planner::{self, TRASH_DAYS};
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
 
+const ASKED_BEFORE_CHANGE: &str = "This was changed after the question was asked, so it was not deleted";
 const ALREADY_ANSWERED: &str = "You already answered this question the other way";
+
+/// Who made a change: a chat turn of the agent or a connected app. Its changes are recorded under it, and the person
+/// undoes them from the chat or from Settings > Connected apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Turn(Uuid),
+    Connection(Uuid),
+}
+
+impl Source {
+    pub fn turn_id(self) -> Option<Uuid> {
+        match self {
+            Source::Turn(id) => Some(id),
+            Source::Connection(_) => None,
+        }
+    }
+
+    pub fn connection_id(self) -> Option<Uuid> {
+        match self {
+            Source::Turn(_) => None,
+            Source::Connection(id) => Some(id),
+        }
+    }
+}
 
 fn too_old() -> laravel::Error {
     conflict(
@@ -34,8 +60,8 @@ fn too_old() -> laravel::Error {
     )
 }
 
-/// The agent added `item`. `before` is empty, `after` holds every field.
-pub async fn record_add(user: &User, turn_id: Uuid, item: &Item) -> laravel::Result<AiChange> {
+/// `source` added `item`. `before` is empty, `after` holds every field.
+pub async fn record_add(user: &User, source: Source, item: &Item) -> laravel::Result<AiChange> {
     let change = NewChange {
         action: ChangeAction::Add,
         detail: item.when(user),
@@ -43,12 +69,17 @@ pub async fn record_add(user: &User, turn_id: Uuid, item: &Item) -> laravel::Res
         after: Some(item.fields()),
     };
 
-    record(user, turn_id, item, change).await
+    record(user, source, item, change).await
 }
 
-/// The agent changed `before` into `after`; both hold only the fields it touched. `None`, with nothing recorded, when
+/// `source` changed `before` into `after`; both hold only the fields it touched. `None`, with nothing recorded, when
 /// the edit changed nothing.
-pub async fn record_edit(user: &User, turn_id: Uuid, before: &Item, after: &Item) -> laravel::Result<Option<AiChange>> {
+pub async fn record_edit(
+    user: &User,
+    source: Source,
+    before: &Item,
+    after: &Item,
+) -> laravel::Result<Option<AiChange>> {
     let (was, now) = item::difference(before, after);
     if now.is_empty() {
         return Ok(None);
@@ -61,11 +92,11 @@ pub async fn record_edit(user: &User, turn_id: Uuid, before: &Item, after: &Item
         after: Some(now),
     };
 
-    record(user, turn_id, after, change).await.map(Some)
+    record(user, source, after, change).await.map(Some)
 }
 
-/// The agent asks to delete `item`: state `asked`, nothing is deleted (BR-AGT-02, 08).
-pub async fn record_ask(user: &User, turn_id: Uuid, item: &Item) -> laravel::Result<AiChange> {
+/// `source` asks to delete `item`: state `asked`, nothing is deleted (BR-AGT-02, 08, BR-CON-13).
+pub async fn record_ask(user: &User, source: Source, item: &Item) -> laravel::Result<AiChange> {
     let change = NewChange {
         action: ChangeAction::Delete,
         detail: item.when(user),
@@ -73,7 +104,7 @@ pub async fn record_ask(user: &User, turn_id: Uuid, item: &Item) -> laravel::Res
         after: None,
     };
 
-    record(user, turn_id, item, change).await
+    record(user, source, item, change).await
 }
 
 struct NewChange {
@@ -83,27 +114,45 @@ struct NewChange {
     after: Option<Fields>,
 }
 
-async fn record(user: &User, turn_id: Uuid, item: &Item, change: NewChange) -> laravel::Result<AiChange> {
+async fn record(user: &User, source: Source, item: &Item, change: NewChange) -> laravel::Result<AiChange> {
     let state = match change.action {
         ChangeAction::Delete => ChangeState::Asked,
         ChangeAction::Add | ChangeAction::Edit => ChangeState::Applied,
     };
 
     db::transaction(async |_| {
-        // Whoever holds the turn takes the next place.
-        AiTurn::query()
-            .filter(AiTurn::id.eq(turn_id))
-            .lock_for_update()
-            .value(AiTurn::id)
-            .await?;
-        let last: Option<i32> = AiChange::query()
-            .filter(AiChange::turn_id.eq(turn_id))
-            .max(AiChange::position)
-            .await?;
+        // Whoever holds the turn or the connection takes the next place.
+        let last: Option<i32> = match source {
+            Source::Turn(turn_id) => {
+                AiTurn::query()
+                    .filter(AiTurn::id.eq(turn_id))
+                    .lock_for_update()
+                    .value(AiTurn::id)
+                    .await?;
+
+                AiChange::query()
+                    .filter(AiChange::turn_id.eq(turn_id))
+                    .max(AiChange::position)
+                    .await?
+            }
+            Source::Connection(connection_id) => {
+                Connection::query()
+                    .filter(Connection::id.eq(connection_id) & Connection::user_id.eq(user.id))
+                    .lock_for_update()
+                    .value(Connection::id)
+                    .await?;
+
+                AiChange::query()
+                    .filter(AiChange::connection_id.eq(connection_id))
+                    .max(AiChange::position)
+                    .await?
+            }
+        };
 
         create!(AiChange {
             user_id: user.id,
-            turn_id,
+            turn_id: source.turn_id(),
+            connection_id: source.connection_id(),
             position: last.unwrap_or(0) + 1,
             action: change.action,
             item_kind: item.kind(),
@@ -181,7 +230,8 @@ pub async fn undo_all(user: &User, turn_id: &str) -> laravel::Result<UndoAllPayl
 }
 
 /// The person's answer to a delete question: `true` deletes through the planner, `false` keeps. The same answer again
-/// changes nothing; the opposite answer is 409 `answered` (BH-AGT-15).
+/// changes nothing; the opposite answer is 409 `answered` (BH-AGT-15). Yes is 409 `changed_since` when the item is no
+/// longer as the question describes it, and the question still waits.
 pub async fn answer(user: &User, change_id: &str, delete: bool) -> laravel::Result<ChangePayload> {
     let change = db::transaction(async |_| {
         let mut change = locked(user, change_id).await?;
@@ -192,9 +242,11 @@ pub async fn answer(user: &User, change_id: &str, delete: bool) -> laravel::Resu
         match (change.state, delete) {
             (ChangeState::Asked, true) => {
                 // An item that is already gone counts as deleted.
-                match delete_item(user, change.item_kind, change.item_id).await {
-                    Err(error) if error.status() == StatusCode::NOT_FOUND => {}
-                    other => other?,
+                if let Some(item) = Item::lock_live(user, change.item_kind, change.item_id).await? {
+                    if !item.equals(&object(change.before.clone().unwrap_or_default())) {
+                        return Err(conflict("changed_since", ASKED_BEFORE_CHANGE));
+                    }
+                    delete_item(user, change.item_kind, change.item_id).await?;
                 }
                 update!(change {
                     state: ChangeState::Applied,
@@ -234,40 +286,71 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
         .get()
         .await?;
 
-    let ids = |kind| {
-        made.iter()
-            .filter(move |change| change.item_kind == kind)
-            .map(|change| change.item_id)
-            .collect::<Vec<_>>()
-    };
-    let tasks: HashMap<Uuid, Task> = Task::query()
-        .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
-        .get()
-        .await?
-        .into_iter()
-        .map(|task| (task.id, task))
-        .collect();
-    let events: HashMap<Uuid, Event> = Event::query()
-        .filter(Event::id.is_in(ids(ItemKind::Event)) & Event::deleted_at.is_null())
-        .get()
-        .await?
-        .into_iter()
-        .map(|event| (event.id, event))
-        .collect();
+    let items = Items::load(&made.iter().collect::<Vec<_>>()).await?;
 
     let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
     for change in &made {
-        let item = match change.item_kind {
-            ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
-            ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
-        };
+        let Some(turn_id) = change.turn_id else { continue };
         by_turn
-            .entry(change.turn_id)
+            .entry(turn_id)
             .or_default()
-            .push(ChangePayload::new(change, item));
+            .push(ChangePayload::new(change, items.for_change(change)));
     }
 
     Ok(by_turn)
+}
+
+/// The tasks and events that changes are about, as they are now: two queries, however many changes there are.
+pub struct Items {
+    tasks: HashMap<Uuid, Task>,
+    events: HashMap<Uuid, Event>,
+}
+
+impl Items {
+    pub async fn load(changes: &[&AiChange]) -> laravel::Result<Self> {
+        let ids = |kind| {
+            changes
+                .iter()
+                .filter(move |change| change.item_kind == kind)
+                .map(|change| change.item_id)
+                .collect::<Vec<_>>()
+        };
+
+        Ok(Self {
+            tasks: Task::query()
+                .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
+                .get()
+                .await?
+                .into_iter()
+                .map(|task| (task.id, task))
+                .collect(),
+            events: Event::query()
+                .filter(Event::id.is_in(ids(ItemKind::Event)) & Event::deleted_at.is_null())
+                .get()
+                .await?
+                .into_iter()
+                .map(|event| (event.id, event))
+                .collect(),
+        })
+    }
+
+    /// `None` when the item is deleted.
+    pub fn for_change(&self, change: &AiChange) -> Option<ItemPayload> {
+        match change.item_kind {
+            ItemKind::Task => self.tasks.get(&change.item_id).map(ItemPayload::from),
+            ItemKind::Event => self.events.get(&change.item_id).map(ItemPayload::from),
+        }
+    }
+}
+
+/// What connected apps did or asked, whichever of them it was, ended ones included.
+pub fn by_apps(user: &User) -> Builder<AiChange> {
+    AiChange::query().filter(AiChange::user_id.eq(user.id) & AiChange::connection_id.is_not_null())
+}
+
+/// The delete questions of connected apps that the person has not answered.
+pub fn asked_by_apps(user: &User) -> Builder<AiChange> {
+    by_apps(user).filter(AiChange::state.eq(ChangeState::Asked))
 }
 
 /// The person's own change, held against other answers and undos until the transaction ends.

@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { newKey } from '../calendar/form';
 import type { ItemKind, ItemOf } from '../calendar/kinds';
 import { storeOf } from '../calendar/store';
-import { agentApi, GONE, mayBeStored, UNREADABLE } from './api';
+import { agentApi, GONE, mayBeStored, notDeleted, UNREADABLE } from './api';
 import type { AgentApi, Failure, Outcome, Sent } from './api';
 import { followTurn } from './live';
 import type { Follow } from './live';
@@ -536,7 +536,8 @@ export function createAgent({
             retry,
             undo: (change: Change) => decide(change, () => api.undoChange(change.id)),
             undoAll,
-            answer: (change: Change, remove: boolean) => decide(change, () => api.answerChange(change.id, remove)),
+            answer: (change: Change, remove: boolean) =>
+                decide(change, async () => notDeleted(await api.answerChange(change.id, remove), change, 'the agent')),
             newChat,
             openChat,
             deleteChat,
