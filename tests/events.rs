@@ -60,7 +60,7 @@ async fn patch_keeps_absent_fields_and_checks_the_merged_end(app: Application) -
         .await
         .assert_ok()
         .assert_exact_json(json!({ "event": {
-            "id": id, "title": "Review, moved", "startsAt": "2026-12-29T09:00:00Z", "endsAt": "2026-12-29T09:30:00Z", "source": "own",
+            "id": id, "title": "Review, moved", "startsAt": "2026-12-29T09:00:00Z", "endsAt": "2026-12-29T09:30:00Z", "source": "own", "allDay": false, "editable": true, "link": null,
         } }));
 
     // The start alone is fine; with the unchanged end it is not.
@@ -149,6 +149,7 @@ async fn delete_and_restore_bring_an_event_back_unchanged_and_google_events_are_
         starts_at: "2026-12-30T10:00:00Z".parse::<Timestamp>()?,
         ends_at: "2026-12-30T11:00:00Z".parse::<Timestamp>()?,
         source: EventSource::Google,
+        editable: false,
     })
     .await?;
     let google_path = format!("/events/{}", google.id);
