@@ -38,7 +38,10 @@ pub struct GoogleConnectionPayload {
     /// The installation has a Google app.
     pub ready: bool,
     pub email: Option<String>,
+    /// Access is lost: the person has to connect again.
     pub trouble: bool,
+    /// Google cannot be reached for this account, and connecting again would not help.
+    pub unavailable: bool,
     pub synced_at: Option<Timestamp>,
 }
 

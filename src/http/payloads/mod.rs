@@ -54,7 +54,7 @@ impl TaskPayload {
     pub async fn of(task: &Task) -> laravel::Result<Self> {
         let attached = files::of(&[task.id]).await?;
 
-        Ok(Self::new(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+        Ok(Self::new(task, attached.for_task(task.id)))
     }
 
     pub async fn list(tasks: &[Task]) -> laravel::Result<Vec<Self>> {
@@ -63,7 +63,7 @@ impl TaskPayload {
 
         Ok(tasks
             .iter()
-            .map(|task| Self::new(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+            .map(|task| Self::new(task, attached.for_task(task.id)))
             .collect())
     }
 }
