@@ -52,3 +52,6 @@ the project uses them), constraint (scope, limits).
 | U-43 | "use sonnet for working" (all agent work runs on sonnet, complex work too; widens U-42) | working | active | |
 | U-44 | "make multiple commits and keep each pr small." (finished work reaches main through small pull requests, each with several focused commits; merging each still waits for the user's yes) | working | active, with U-33 and U-36 | |
 | U-45 | "them merge each pr." (go-ahead to open the small pull requests for the finished steps 3, 4 and 5 and merge each into main) | working | active, answers the open merge question | |
+| U-46 | "Build calendar dragging" (dragging and resizing on the calendar, picked as the next step) | business | promoted | rules/tasks-and-calendar.md BH-CAL-11 to 15 |
+| U-47 | "reduce totoal commits count and contributions to approximately to 100 and keep small prs" | working | active, narrows U-33, U-36, U-44 | docs/session/state.md |
+| U-48 | "Replace main history" (yes to replacing the history of main on GitHub with the shorter one of about 100 commits) | working | active, answers the question under U-47 | docs/session/state.md |
