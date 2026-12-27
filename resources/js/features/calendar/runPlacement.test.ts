@@ -21,6 +21,9 @@ const meeting: Event = {
     startsAt: '2026-12-29T09:00:00Z',
     endsAt: '2026-12-29T10:00:00Z',
     source: 'own',
+    allDay: false,
+    editable: true,
+    link: null,
 };
 
 describe('a run on the week', () => {

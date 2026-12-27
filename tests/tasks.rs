@@ -239,7 +239,7 @@ async fn patch_tells_an_absent_field_from_a_null(app: Application) -> laravel::R
         .assert_ok()
         .assert_exact_json(json!({ "task": {
             "id": response.json()["task"]["id"], "title": "Final report", "status": "todo",
-            "dueOn": "2026-12-29", "startMinute": 540, "durationMinutes": 30, "tag": "work", "doneAt": null,
+            "dueOn": "2026-12-29", "startMinute": 540, "durationMinutes": 30, "tag": "work", "doneAt": null, "files": [],
         } }));
 
     patch(json!({ "tag": null }))

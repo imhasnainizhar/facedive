@@ -11,6 +11,7 @@ const done = (id: string, doneAt: string): Task => ({
     durationMinutes: null,
     tag: null,
     doneAt,
+    files: [],
 });
 
 const doneIds = (tasks: readonly Task[]) =>

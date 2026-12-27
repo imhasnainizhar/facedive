@@ -7,8 +7,8 @@ use serde::Serialize;
 
 use super::{EventPayload, RememberedPayload, TaskPayload};
 use crate::models::{
-    AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, ItemKind, NoticeCode, Provider, StoredPart, Task,
-    TurnStatus, User,
+    AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, ItemKind, NoticeCode, Provider, StoredPart, TurnStatus,
+    User,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -64,12 +64,6 @@ impl From<&AiChat> for ChatPayload {
 pub enum ItemPayload {
     Task(TaskPayload),
     Event(EventPayload),
-}
-
-impl From<&Task> for ItemPayload {
-    fn from(task: &Task) -> Self {
-        Self::Task(TaskPayload::from(task))
-    }
 }
 
 impl From<&Event> for ItemPayload {

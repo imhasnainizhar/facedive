@@ -22,7 +22,7 @@ pub async fn index(
     let page = DonePage::load(&user, Some(before)).await?;
 
     Ok(Json(DoneTasksPayload {
-        tasks: page.tasks.iter().map(TaskPayload::from).collect(),
+        tasks: TaskPayload::list(&page.tasks).await?,
         more_done: page.more.map(|more| more.to_string()),
     }))
 }
