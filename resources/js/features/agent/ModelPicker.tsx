@@ -5,6 +5,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
+import { useAsksForKeys } from '@/features/billing/access';
 import type { Model, Provider } from '@/types';
 import { PROVIDERS, PROVIDER_NAMES } from './api';
 import { ROW_CLASSES, TypedModelForm } from './TypedModelForm';
@@ -40,10 +41,11 @@ function providersOf(models: readonly Model[], failed: Props['failed']): Provide
     return present.length > 0 ? present : PROVIDERS.filter((provider) => provider !== 'local');
 }
 
-function emptyText(loading: boolean, unreachable: boolean, words: string): string {
+function emptyText(loading: boolean, unreachable: boolean, words: string, keys: boolean): string {
     if (loading) return 'Loading models';
     if (unreachable) return 'The list of models could not be loaded.';
-    return words === '' ? 'No models yet. Add a key in Settings, AI models.' : 'No model matches.';
+    if (words !== '') return 'No model matches.';
+    return keys ? 'No models yet. Add a key in Settings, AI models.' : 'No models are available right now.';
 }
 
 /** Choose a model: grouped by provider, searchable when long, and a way to type a name the provider did not list. */
@@ -59,6 +61,7 @@ export function ModelPicker({
     unreachable = false,
     onRetry,
 }: Props) {
+    const keys = useAsksForKeys();
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const root = useRef<HTMLDivElement>(null);
@@ -240,7 +243,7 @@ export function ModelPicker({
                         <div role="status" className="flex flex-col items-start gap-2 px-2 py-2 text-ui text-secondary">
                             <p className="flex items-center gap-2">
                                 {loading ? <Spinner /> : null}
-                                {emptyText(loading, unreachable, words)}
+                                {emptyText(loading, unreachable, words, keys)}
                             </p>
                             {unreachable && onRetry !== undefined ? (
                                 <Button
@@ -256,9 +259,11 @@ export function ModelPicker({
                             ) : null}
                         </div>
                     ) : null}
-                    <div className="mt-1 border-t border-hairline pt-1">
-                        <TypedModelForm providers={providers} onUse={pick} />
-                    </div>
+                    {keys ? (
+                        <div className="mt-1 border-t border-hairline pt-1">
+                            <TypedModelForm providers={providers} onUse={pick} />
+                        </div>
+                    ) : null}
                 </div>
             ) : null}
         </div>

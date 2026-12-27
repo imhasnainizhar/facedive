@@ -2,11 +2,15 @@
 //! `resources/js/types.ts`. Models never go to the browser directly: they carry columns the contract leaves out.
 
 mod agent;
-mod connections;
+mod billing;
+mod connect;
+mod memory;
 mod runs;
 
 pub use agent::*;
-pub use connections::*;
+pub use billing::*;
+pub use connect::*;
+pub use memory::*;
 pub use runs::*;
 
 use laravel::str::Uuid;
@@ -28,7 +32,6 @@ pub struct TaskPayload {
     pub duration_minutes: Option<i16>,
     pub tag: Option<Tag>,
     pub done_at: Option<Timestamp>,
-    pub files: Vec<TaskFilePayload>,
 }
 
 impl From<&Task> for TaskPayload {
@@ -42,7 +45,6 @@ impl From<&Task> for TaskPayload {
             duration_minutes: task.duration_minutes,
             tag: task.tag,
             done_at: task.done_at,
-            files: Vec::new(),
         }
     }
 }
@@ -55,9 +57,6 @@ pub struct EventPayload {
     pub starts_at: Timestamp,
     pub ends_at: Timestamp,
     pub source: EventSource,
-    pub all_day: bool,
-    pub editable: bool,
-    pub link: Option<String>,
 }
 
 impl From<&Event> for EventPayload {
@@ -68,9 +67,6 @@ impl From<&Event> for EventPayload {
             starts_at: event.starts_at,
             ends_at: event.ends_at,
             source: event.source,
-            all_day: event.all_day,
-            editable: event.editable,
-            link: event.google_link.clone(),
         }
     }
 }

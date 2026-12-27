@@ -16,7 +16,7 @@ function isNullable<T>(value: unknown, test: (item: unknown) => item is T): valu
 }
 
 const isNumber = (value: unknown): value is number => typeof value === 'number';
-const isTag = (value: unknown): value is Tag => isString(value) && TAGS.includes(value);
+export const isTag = (value: unknown): value is Tag => isString(value) && TAGS.includes(value);
 
 export function isTask(value: unknown): value is Task {
     return (

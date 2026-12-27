@@ -13,7 +13,8 @@ type Props = {
     openId: string | null;
     onOpen: (id: string) => void;
     onDelete: (id: string) => Promise<void>;
-    onNew: () => void;
+    /** Absent where no chat can be started. */
+    onNew?: (() => void) | undefined;
 };
 
 const DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -70,16 +71,18 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
 
     return (
         <div className="flex flex-col gap-1">
-            <button type="button" onClick={onNew} className={cx(ROW, 'w-full font-medium')}>
-                <Icon name="compose" size={16} className="flex-none text-secondary" />
-                New chat
-            </button>
+            {onNew === undefined ? null : (
+                <button type="button" onClick={onNew} className={cx(ROW, 'w-full font-medium')}>
+                    <Icon name="compose" size={16} className="flex-none text-secondary" />
+                    New chat
+                </button>
+            )}
             {chats.length === 0 ? <p className="px-2 py-1 text-ui text-secondary">No earlier chats.</p> : null}
             <ul
                 ref={list}
                 tabIndex={-1}
                 aria-label="Earlier chats"
-                className="flex flex-col gap-0.5 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                className="flex flex-col gap-0.5 focus-visible:outline-2 focus-visible:outline-accent-text"
             >
                 {chats.map((chat) =>
                     asking === chat.id ? (
@@ -87,7 +90,7 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                             key={chat.id}
                             ref={question}
                             tabIndex={-1}
-                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1 focus-visible:outline-2 focus-visible:outline-accent-text"
                         >
                             <p className="min-w-0 flex-1 basis-40 break-words text-ui">
                                 Delete &ldquo;{chat.title}&rdquo;? Its tasks and events stay.

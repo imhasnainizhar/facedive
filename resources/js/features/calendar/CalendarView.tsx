@@ -1,9 +1,19 @@
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import { agentOf } from '@/features/agent/store';
 import RunPanel from '@/features/runs/RunPanel';
-import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
+import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from '@/features/runs/store';
+import { ReportedPanel } from '@/features/runs/ReportedPanel';
+import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
+import { SuggestionList } from '@/features/suggestions/SuggestionList';
+import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
+import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
+import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
+import { NeedsPro, goToPlan } from '@/features/billing/NeedsPro';
+import { useNeedsPro } from '@/features/billing/access';
+import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
@@ -11,7 +21,7 @@ import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
 import { editTarget, newDraft } from './form';
 import type { Draft, FormValues, PanelTarget } from './form';
-import { groupTasks, runRows, suggestedRunMinute } from './groups';
+import { groupTasks, reportedRows, runRows, suggestedRunMinute } from './groups';
 import { ItemPanel } from './ItemPanel';
 import { KINDS, runKey } from './kinds';
 import type { ItemKind, ItemOf, ItemRef } from './kinds';
@@ -20,7 +30,7 @@ import { buildWeek } from './placement';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { CalendarProps, Run, SharedProps } from '@/types';
+import type { CalendarProps, Reported, Run, SharedProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
@@ -133,8 +143,33 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
+    const needsPro = useNeedsPro();
+    /** The Pro feature a Basic person asked for here. */
+    const [wall, setWall] = useState<'agent' | 'runs' | null>(null);
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
+    const reported = useReported(owner);
     const openedRun = useOpenRun();
+    const agent = usePage<SharedProps>().props.agent;
+    const agentOn = agent !== null;
+    const weekEnd = addDays(weekStart, 6);
+    const calendar = useRef<HTMLDivElement>(null);
+    const drafted = useWeekSuggestions({
+        owner,
+        days: agentOn ? { from: weekStart, to: weekEnd } : null,
+        weekStart,
+        weekEnd,
+        today,
+        calendar,
+        undoMs: UNDO_MS,
+    });
+    const { suggestions, opened: suggestion } = drafted;
+    const [listing, setListing] = useState(false);
+    if (listing && (!phone || suggestions.length === 0)) setListing(false);
+    /** The toast that says the server was not reached, so that there is only one. */
+    const unreached = useRef<number | null>(null);
+    const [openedReport, setOpenedReport] = useState<Reported | null>(null);
+    // As the latest poll has it; the copy stands in once it is no longer among the days shown.
+    const shownReport = reported.find(({ id }) => id === openedReport?.id) ?? openedReport;
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
     const [weekday, setWeekday] = useState<number | null>(null);
     const chosen =
@@ -144,12 +179,16 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const draft = opened ?? data.unsaved[0] ?? null;
 
     const columns = useMemo(
-        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, timeZone }),
-        [weekStart, data.tasks, data.events, runs, timeZone],
+        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, reported, suggestions, timeZone }),
+        [weekStart, data.tasks, data.events, runs, reported, suggestions, timeZone],
     );
     const listRuns = useMemo(
         () => (runsOn ? runRows(runs, weekDays(weekStart), timeZone) : null),
         [runsOn, runs, weekStart, timeZone],
+    );
+    const listReported = useMemo(
+        () => reportedRows(reported, weekDays(weekStart), timeZone),
+        [reported, weekStart, timeZone],
     );
     const groups = useMemo(() => groupTasks(data.listTasks, today), [data.listTasks, today]);
 
@@ -160,8 +199,33 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         router.get(
             '/calendar',
             { week, view: target },
-            { preserveState: true, preserveScroll: true, ...(next.week === undefined ? { only: ['weekStart'] } : {}) },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                ...(next.week === undefined ? { only: ['weekStart'] } : {}),
+                // Handled here, or Inertia throws it to nobody.
+                onNetworkError: () => {
+                    offline(next);
+                    return false;
+                },
+            },
         );
+    }
+
+    function offline(wanted: { week?: IsoDate; view?: CalendarMode }) {
+        if (unreached.current !== null) toast.dismiss(unreached.current);
+        unreached.current = toast.show({
+            message: 'Could not reach the server, so nothing changed.',
+            durationMs: UNDO_MS,
+            action: {
+                label: 'Try again',
+                onPress: () => {
+                    // The button goes with its message.
+                    calendar.current?.focus();
+                    visit(wanted);
+                },
+            },
+        });
     }
 
     function showWeek(week: IsoDate, day: IsoDate) {
@@ -170,6 +234,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function close() {
+        setOpenedReport(null);
         if (opened !== null) setOpened(null);
         else if (draft !== null) data.dropDraft(draft.key);
     }
@@ -177,23 +242,55 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     function open(target: PanelTarget) {
         close();
         closeRun();
+        drafted.close();
         setOpened(newDraft(target));
     }
 
     function showRun(run: Run) {
         close();
+        drafted.close();
         openRun(run);
     }
 
-    function newRun(date: IsoDate) {
+    function showReported(schedule: Reported) {
         close();
+        closeRun();
+        drafted.close();
+        setOpenedReport(schedule);
+    }
+
+    function openList() {
+        close();
+        closeRun();
+        drafted.close();
+        setListing(true);
+    }
+
+    function newRun(date: IsoDate) {
+        if (needsPro) {
+            setWall('runs');
+            return;
+        }
+        close();
+        drafted.close();
         newRunAt(date, suggestedRunMinute(date, now));
     }
 
     function openItem({ kind, id }: ItemRef) {
+        if (kind === 'suggestion') {
+            close();
+            closeRun();
+            drafted.open(id);
+            return;
+        }
         if (kind === 'run') {
             const run = runs.find((each) => runKey(each) === id);
             if (run !== undefined) showRun(run);
+            return;
+        }
+        if (kind === 'reported') {
+            const schedule = reported.find((each) => each.id === id);
+            if (schedule !== undefined) showReported(schedule);
             return;
         }
         const item = data.find(kind, id);
@@ -202,6 +299,17 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
     function report(outcome: Outcome) {
         if (!outcome.ok) toast.show({ message: outcome.message });
+    }
+
+    function planWeek() {
+        if (needsPro) {
+            setWall('agent');
+            return;
+        }
+        const { actions } = agentOf(owner);
+        // Without a model the panel says what is missing.
+        if (agent?.ready === true) void actions.planWeek(weekStart);
+        else actions.open();
     }
 
     function toggle(id: string) {
@@ -262,11 +370,15 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const editing = draft?.target.mode === 'edit' ? draft.target : null;
     const live = editing && editTarget(editing.kind, data.find(editing.kind, editing.item.id) ?? editing.item);
     const selected: ItemRef | null =
-        openedRun === null
-            ? live === null
-                ? null
-                : { kind: live.kind, id: live.item.id }
-            : { kind: 'run', id: runKey(openedRun) };
+        suggestion !== null
+            ? { kind: 'suggestion', id: suggestion.id }
+            : openedReport !== null
+              ? { kind: 'reported', id: openedReport.id }
+              : openedRun !== null
+                ? { kind: 'run', id: runKey(openedRun) }
+                : live === null
+                  ? null
+                  : { kind: live.kind, id: live.item.id };
     const newDate = view === 'calendar' && phone ? chosen : today;
 
     const weekButtons = (
@@ -310,7 +422,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                         onKey={onTabKey}
                     />
                 </div>
-                <div className="flex grow items-center justify-end gap-1 pb-0.5">
+                <div className="flex grow flex-wrap items-center justify-end gap-1 pb-0.5">
                     {view === 'calendar' && !phone ? (
                         <>
                             <span className="whitespace-nowrap px-1.5 text-ui tabular-nums text-secondary">
@@ -319,7 +431,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    {runsOn ? (
+                    {view === 'calendar' && (agentOn || needsPro) && weekEnd >= today ? (
+                        <PlanWeekButton owner={owner} onPlan={planWeek} />
+                    ) : null}
+                    {runsOn || needsPro ? (
                         <div className="ml-1.5">
                             <Menu
                                 label="New"
@@ -364,9 +479,14 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             <div
                 id="calendar-view"
+                ref={calendar}
+                tabIndex={-1}
                 role="tabpanel"
                 aria-labelledby={`tab-${view}`}
-                className={cx('flex min-h-0 flex-1 flex-col', view === 'calendar' && 'md:-mx-8')}
+                className={cx(
+                    'flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                    view === 'calendar' && 'md:-mx-8',
+                )}
             >
                 {view === 'calendar' ? (
                     <>
@@ -389,6 +509,15 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                                 />
                             </>
                         ) : null}
+                        <SuggestionBar
+                            ids={suggestions.map(({ id }) => id)}
+                            busy={drafted.busy.size > 0}
+                            failed={drafted.failed}
+                            onAccept={drafted.accept}
+                            onDismiss={drafted.dismiss}
+                            onRetry={drafted.retry}
+                            onReview={phone ? openList : null}
+                        />
                         <WeekGrid
                             columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
                             maxLanes={phone ? 3 : 2}
@@ -408,6 +537,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             groups={groups}
                             runs={listRuns}
                             onOpenRun={showRun}
+                            reported={listReported}
+                            onOpenReported={showReported}
                             onOpen={(task) => openItem({ kind: 'task', id: task.id })}
                             onToggle={toggle}
                             onAdd={(group) =>
@@ -426,6 +557,44 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             {runsOn ? <RunPanel /> : null}
 
+            <Dialog
+                open={wall !== null}
+                onClose={() => setWall(null)}
+                title={wall === 'agent' ? 'Plan my week' : 'Agent run'}
+            >
+                <NeedsPro feature={wall ?? 'runs'} onSeePlan={goToPlan} className="px-5 pb-5" />
+            </Dialog>
+
+            {listing ? (
+                <SuggestionList
+                    suggestions={suggestions}
+                    busy={drafted.busy}
+                    onAccept={drafted.accept}
+                    onDismiss={drafted.dismiss}
+                    onClose={() => setListing(false)}
+                />
+            ) : null}
+
+            {suggestion === null ? null : (
+                <SuggestionPanel
+                    key={suggestion.id}
+                    suggestion={suggestion}
+                    busy={drafted.busy.has(suggestion.id)}
+                    onAccept={() => drafted.accept([suggestion.id])}
+                    onDismiss={() => drafted.dismiss([suggestion.id])}
+                    onClose={drafted.close}
+                />
+            )}
+
+            {shownReport === null ? null : (
+                <ReportedPanel
+                    key={shownReport.id}
+                    schedule={shownReport}
+                    timeZone={timeZone}
+                    onClose={() => setOpenedReport(null)}
+                />
+            )}
+
             {draft === null ? null : (
                 <ItemPanel
                     key={draft.key}
@@ -437,6 +606,11 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onDelete={() => live !== null && remove(live.kind, live.item)}
                     onClose={close}
                     onRefusedLate={refusedLate}
+                    onSeePlan={(kept) => {
+                        // Kept above the page, so what was typed is there again on the way back.
+                        data.keepDraft(kept);
+                        goToPlan();
+                    }}
                 />
             )}
         </div>

@@ -6,13 +6,13 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{LATE_MINUTES, time_limit_of};
-use crate::models::{Run, RunPlan, RunState, User};
+use super::{LATE_MINUTES, opening, step, time_limit_of};
+use crate::models::{Feature, Run, RunPlan, RunState, User};
 use crate::planner;
 use crate::runs::clock::{self, Schedule, Slot};
-use crate::runs::now;
 use crate::runs::plans::Snapshot;
 use crate::runs::reason::Reason;
+use crate::runs::{money, now, power};
 
 /// Claims every slot that has come. A plan that cannot be claimed is reported and does not hold up the others.
 pub async fn claim_due() -> laravel::Result<()> {
@@ -24,7 +24,8 @@ pub async fn claim_due() -> laravel::Result<()> {
         .await?;
 
     for plan in due {
-        if let Err(error) = claim(plan.id).await {
+        // Boxed, as the hold below: a claim nests transactions, and a debug build builds the whole of it on the stack.
+        if let Err(error) = Box::pin(claim(plan.id)).await {
             laravel::report(error);
         }
     }
@@ -52,10 +53,14 @@ async fn claim(plan_id: Uuid) -> laravel::Result<()> {
 
         let mut next = plan.next_on.zip(plan.next_at).map(|(on, at)| Slot { on, at });
         while let Some(slot) = next.filter(|slot| slot.at <= now) {
-            if !take(&plan, slot, now).await? {
+            if !take(&plan, &owner, slot, now).await? {
                 break;
             }
             next = clock::next_slot_after(&schedule, &zone, slot.at)?;
+            // After a move to a zone further west, the day just claimed has a second, later moment.
+            while let Some(same_day) = next.filter(|next| next.on <= slot.on) {
+                next = clock::next_slot_after(&schedule, &zone, same_day.at)?;
+            }
         }
 
         update!(plan {
@@ -68,35 +73,54 @@ async fn claim(plan_id: Uuid) -> laravel::Result<()> {
 }
 
 /// Stores the run of a slot, or nothing when the slot is taken, as a cancelled day is. `false` when the slot must wait.
-async fn take(plan: &RunPlan, slot: Slot, now: Timestamp) -> laravel::Result<bool> {
-    let refused = if slot.at + LATE_MINUTES.minutes() < now {
+async fn take(plan: &RunPlan, owner: &User, slot: Slot, now: Timestamp) -> laravel::Result<bool> {
+    let refused = if !owner.can(Feature::Runs) {
+        Some(Reason::NeedsPro)
+    } else if slot.at + LATE_MINUTES.minutes() < now {
         Some(Reason::Missed)
     } else {
         match newest_live_run(plan).await? {
-            // Left over from before the server was off. The next steps end it, which is not worth failing this slot for.
-            Some(run) if time_limit_of(&run) <= now => return Ok(false),
+            // Left over from before the server was off. The next steps end it, which is not worth failing this slot for,
+            // unless the provider does not confirm the stop: then it may be going for a long time yet.
+            Some(run) if time_limit_of(&run) <= now && !step::stop_drags_on(&run, now) => return Ok(false),
             Some(_) => Some(Reason::Overlap),
+            None if !power::offers(plan.power, plan.model.as_deref().unwrap_or_default()) => Some(Reason::ModelGone),
             None => None,
         }
     };
 
+    let (state, check_at) = match refused {
+        Some(_) => (RunState::Failed, None),
+        None => {
+            let (state, check_at) = opening(plan.power, slot.at);
+            (state, Some(check_at))
+        }
+    };
+
     let stored = db::transaction(async |_| {
-        create!(Run {
+        let mut run = create!(Run {
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: Some(slot.on),
             starts_at: slot.at,
-            state: if refused.is_some() {
-                RunState::Failed
-            } else {
-                RunState::Starting
-            },
+            state,
             reason: refused,
             finished_at: refused.map(|_| now),
-            check_at: refused.is_none().then_some(now),
+            check_at,
             ..Snapshot::from(plan)
         })
-        .await
+        .await?;
+        if refused.is_none() && !Box::pin(money::hold(&run)).await? {
+            update!(run {
+                state: RunState::Failed,
+                reason: Some(Reason::NoMoney),
+                finished_at: Some(now),
+                check_at: None::<Timestamp>,
+            })
+            .await?;
+        }
+
+        laravel::Result::Ok(())
     })
     .await;
 
