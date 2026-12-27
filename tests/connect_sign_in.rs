@@ -208,6 +208,46 @@ async fn an_app_connects_after_the_person_signs_in_and_presses_allow(app: Applic
     Ok(())
 }
 
+fn open_to_sign_up() -> Application {
+    app::testing::configure()
+        .with_env("FACEDIVE_OPEN_SIGNUP", "true")
+        .create()
+}
+
+#[laravel::test(app = open_to_sign_up)]
+async fn signing_up_on_the_way_returns_to_the_apps_question(app: Application) {
+    let _http = claude();
+    let address = authorize(&[]);
+    let sign_up = |email| {
+        [
+            ("name", "Ada"),
+            ("email", email),
+            ("password", "a-long-password"),
+            ("timezone", "UTC"),
+        ]
+    };
+
+    let guest = app.get(&address).await;
+    let signed_up = app
+        .post("/register")
+        .with_cookies_from(&guest)
+        .form(sign_up("owner@example.com"))
+        .await;
+    signed_up.assert_redirect_to(&address);
+    app.get(&address)
+        .with_cookies_from(&signed_up)
+        .header("x-inertia", "true")
+        .await
+        .assert_status(409)
+        .assert_header("x-inertia-location", &address);
+
+    app.post("/register")
+        .with_session(json!({ "url": { "intended": "https://evil.example/oauth/authorize" } }))
+        .form(sign_up("guest@example.com"))
+        .await
+        .assert_redirect_to("/calendar");
+}
+
 /// Over plain http no browser says which site a form came from, so the form's own token is all that tells.
 #[laravel::test]
 async fn only_the_consent_pages_own_form_is_an_answer(app: Application) -> laravel::Result<()> {
