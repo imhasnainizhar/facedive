@@ -48,3 +48,4 @@ the project uses them), constraint (scope, limits).
 | U-39 | "start making next phases." (the go for step 3 and the phases after it, without waiting for a key; merges into main still each wait for their own yes) | working | active | |
 | U-40 | "i want as much possible as much things done before afternoon. i m going to sleep" (work on through the phases unattended; decide open points, mark them ASSUMED and list them at the end) | working | active | |
 | U-41 | "now draft roadmap for me here" (a roadmap in the chat) | working | done 2026-12-27 | |
+| U-42 | "next time use smaller models for smaller tasks and simpler tasks like sonnet for straight coding and non complex tasks" (applies from the next agent on; those already running finish as they are) | working | active | |
