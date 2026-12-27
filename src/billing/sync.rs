@@ -63,7 +63,7 @@ const NEWS: [(&str, Subject); 18] = [
 /// How far back lost events are looked for: longer than a day, for a server that was down.
 const NEWS_DAYS: i64 = 7;
 
-/// Set while the last [`catch_up`] did not get Stripe's list, so that the next [`tick`] tries it again.
+/// Set when the news could not be had from Stripe, so that the next [`tick`] asks for it again.
 const NEWS_MISSED: &str = "billing-news-missed";
 
 const PEOPLE_PER_TICK: i64 = 100;
@@ -95,6 +95,8 @@ struct Truth {
 
 struct PlanTruth {
     asked_at: Timestamp,
+    /// Stripe has a subscription of theirs that is not over, at whatever price.
+    can_still_charge: bool,
     subscriptions: Vec<stripe::Subscription>,
     paid_month: Option<Invoice>,
 }
@@ -184,7 +186,7 @@ pub async fn tick() -> laravel::Result<()> {
         return Ok(());
     }
     if cache::has(NEWS_MISSED).await?
-        && let Err(error) = catch_up().await
+        && let Err(error) = ask_for_news().await
     {
         laravel::report(error);
     }
@@ -231,6 +233,10 @@ pub async fn catch_up() -> laravel::Result<()> {
 
     refund_what_is_owed().await?;
 
+    ask_for_news().await
+}
+
+async fn ask_for_news() -> laravel::Result<()> {
     let since = laravel::now().minus(NEWS_DAYS.days()).timestamp();
     let events = match stripe::events_since(since, &NEWS.map(|(kind, _)| kind)).await {
         Ok(events) => events,
@@ -244,6 +250,9 @@ pub async fn catch_up() -> laravel::Result<()> {
     for event in events {
         // One that cannot be carried out does not hold up the rest.
         if let Err(error) = receive(&event).await {
+            if stripe::unreachable(&error) {
+                cache::put(NEWS_MISSED, true, 1.day()).await?;
+            }
             laravel::report(error);
         }
     }
@@ -283,12 +292,16 @@ pub(super) async fn wallet_of(user_id: Uuid) -> laravel::Result<Option<Wallet>> 
     Wallet::query().filter(Wallet::user_id.eq(user_id)).first().await
 }
 
-/// Reads the person's plan from Stripe and stores it.
-pub(super) async fn sync_plan(user_id: Uuid, customer_id: &str) -> laravel::Result<()> {
+/// Reads the person's plan from Stripe and stores it. `true` while Stripe has a subscription of theirs that can still
+/// charge, also one that gives no Pro.
+pub(super) async fn sync_plan(user_id: Uuid, customer_id: &str) -> laravel::Result<bool> {
+    let plan = read_plan(customer_id, None).await?;
+    let can_still_charge = plan.can_still_charge;
     let mut truth = Truth::about(user_id);
-    truth.plan = Some(read_plan(customer_id, None).await?);
+    truth.plan = Some(plan);
+    store(truth, None).await?;
 
-    store(truth, None).await
+    Ok(can_still_charge)
 }
 
 /// Stores what became of a closed page. It leaves the wallet that opened it, also when someone else's customer paid.
@@ -392,6 +405,10 @@ async fn of_reversal(why: TakenBack, id: &str) -> laravel::Result<Option<Truth>>
         }
         _ => return Ok(None),
     };
+    // Owed all the same when the person is gone.
+    if reversal.our_refund_failed {
+        owe_refund(&payment_intent, &customer_id).await?;
+    }
     let Some(mut truth) = Truth::about_customer(&customer_id).await? else {
         return Ok(None);
     };
@@ -435,10 +452,14 @@ fn credits_of(session: &stripe::Session) -> Option<Bought> {
 /// `invoice` is the one to look at for a paid month; without it, the latest one of the subscription.
 async fn read_plan(customer_id: &str, invoice: Option<Invoice>) -> laravel::Result<PlanTruth> {
     let asked_at = laravel::now().timestamp();
-    let (mut subscriptions, others): (Vec<_>, Vec<_>) = stripe::subscriptions_of(customer_id)
-        .await?
-        .into_iter()
-        .partition(|one| one.is_pro);
+    let listed = stripe::subscriptions_of(customer_id).await?;
+    let can_still_charge = listed.iter().any(|one| {
+        !matches!(
+            one.status,
+            SubscriptionStatus::Canceled | SubscriptionStatus::IncompleteExpired
+        )
+    });
+    let (mut subscriptions, others): (Vec<_>, Vec<_>) = listed.into_iter().partition(|one| one.is_pro);
     for other in others.into_iter().filter(|one| LIVE.contains(&one.status)) {
         laravel::report(OtherPrice {
             customer_id: customer_id.to_owned(),
@@ -458,6 +479,7 @@ async fn read_plan(customer_id: &str, invoice: Option<Invoice>) -> laravel::Resu
 
     Ok(PlanTruth {
         asked_at,
+        can_still_charge,
         subscriptions,
         paid_month,
     })
@@ -482,12 +504,7 @@ async fn end_second_ones(customer_id: &str, subscriptions: &mut [stripe::Subscri
             None => "nothing was paid for it",
             Some(payment_intent) if stripe::refund_payment(&payment_intent).await? => "its payment was refunded",
             Some(payment_intent) => {
-                db::query!(
-                    "INSERT INTO owed_refunds (payment_intent, customer_id) VALUES ({payment_intent}, {customer_id})
-                     ON CONFLICT DO NOTHING"
-                )
-                .insert()
-                .await?;
+                owe_refund(&payment_intent, customer_id).await?;
                 "its refund was refused and is tried again once a day"
             }
         };
@@ -501,6 +518,18 @@ async fn end_second_ones(customer_id: &str, subscriptions: &mut [stripe::Subscri
             payment,
         });
     }
+
+    Ok(())
+}
+
+/// [`refund_what_is_owed`] tries it once a day until Stripe takes it.
+async fn owe_refund(payment_intent: &str, customer_id: &str) -> laravel::Result<()> {
+    db::query!(
+        "INSERT INTO owed_refunds (payment_intent, customer_id) VALUES ({payment_intent}, {customer_id})
+         ON CONFLICT DO NOTHING"
+    )
+    .insert()
+    .await?;
 
     Ok(())
 }
@@ -552,6 +581,8 @@ async fn store_plan(owner: Uuid, truth: &PlanTruth) -> laravel::Result<()> {
         // First, because only one may be live at a time, also while the rows are being written.
         update!(Subscription::query().filter(Subscription::user_id.eq(owner) & Subscription::status.is_in(LIVE)) {
             status: SubscriptionStatus::Canceled,
+            // Also of a row that is not written below, one at another price now: an older answer must not revive it.
+            synced_at: asked_at,
         })
         .await?;
         for one in &truth.subscriptions {
