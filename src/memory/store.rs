@@ -1,5 +1,3 @@
-//! A person's memories, their two switches, and the hours they were online.
-//!
 //! Whoever writes a person's memories holds that person first (`hold`), then the chats, the turns and the memories. One
 //! order for all keeps the limit true and two writers from waiting for each other.
 
@@ -8,30 +6,40 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::schedule::{self, Schedule};
 use laravel::str::Uuid;
+use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::{InvalidInput, invalid};
 
 use super::habits;
+use super::secrets::holds_a_secret;
 use crate::http::payloads::{MemoryPayload, MemorySettingsPayload, RememberedPayload};
 use crate::models::{Memory, MemoryKind, MemorySource, User};
 use crate::planner::{self, OUTSIDE_CALENDAR};
 
-/// How many memories a person can have (BR-MEM-10).
 const MOST_MEMORIES: u64 = 200;
-/// How long the hours online are kept (BR-MEM-03).
 const HOURS_KEPT_DAYS: i64 = 60;
+const MAX_TEXT: usize = 300;
 
-/// The digits of a phone or identity number; a card has more. A date has 8.
-const LONG_NUMBER: usize = 9;
-const LONG_KEY: usize = 20;
+/// The body of POST /memories.
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(rename_all = "camelCase")]
+pub struct NewMemory {
+    #[validate(required)]
+    pub key: Uuid,
+    pub kind: MemoryKind,
+    #[validate(required)]
+    pub text: String,
+    pub happened_on: Option<Date>,
+}
 
-/// The body of POST /memories and PATCH /memories/{id}.
+/// The body of PATCH /memories/{id}.
 #[laravel::input]
 #[validate(authenticated)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryInput {
     pub kind: MemoryKind,
-    #[validate(required, max_length(300))]
+    #[validate(required)]
     pub text: String,
     pub happened_on: Option<Date>,
 }
@@ -53,37 +61,55 @@ pub async fn settings(user: &User) -> laravel::Result<MemorySettingsPayload> {
 
     Ok(MemorySettingsPayload {
         memories: memories.iter().map(MemoryPayload::from).collect(),
-        habits: habits::of(user).await?,
+        habits: habits::or_none(user).await,
         learns: user.learns,
         uses: user.uses_memory,
     })
 }
 
-pub async fn add(user: &User, input: &MemoryInput) -> laravel::Result<Memory> {
-    let (text, happened_on) = checked(input)?;
+pub struct Added {
+    pub memory: Memory,
+    /// The key was used before: the memory it added, as it is now.
+    pub repeated: bool,
+}
+
+pub async fn add(user: &User, input: &NewMemory) -> laravel::Result<Added> {
+    let (text, happened_on) = checked(input.kind, &input.text, input.happened_on)?;
 
     db::transaction(async |_| {
         hold(user.id).await?;
+        let prior = Memory::query()
+            .filter(Memory::user_id.eq(user.id) & Memory::key.eq(input.key))
+            .first()
+            .await?;
+        if let Some(memory) = prior {
+            return Ok(Added { memory, repeated: true });
+        }
         if !make_room(user.id, Writer::Person).await? {
             invalid!(text => format!("You have {MOST_MEMORIES} memories, the most there can be. Delete one first."));
         }
 
-        create!(Memory {
+        let memory = create!(Memory {
             user: user,
+            key: Some(input.key),
             kind: input.kind,
             text: &text,
             happened_on,
             source: MemorySource::Person,
-            own: true,
         })
-        .await
+        .await?;
+
+        Ok(Added {
+            memory,
+            repeated: false,
+        })
     })
     .await
 }
 
 /// 404 for another person's memory, a deleted one and a malformed id.
 pub async fn edit(user: &User, id: &str, input: &MemoryInput) -> laravel::Result<Memory> {
-    let (text, happened_on) = checked(input)?;
+    let (text, happened_on) = checked(input.kind, &input.text, input.happened_on)?;
 
     db::transaction(async |_| {
         hold(user.id).await?;
@@ -94,7 +120,7 @@ pub async fn edit(user: &User, id: &str, input: &MemoryInput) -> laravel::Result
             kind: input.kind,
             text: text.clone(),
             happened_on,
-            own: true,
+            source: MemorySource::Person,
         })
         .await?;
 
@@ -182,7 +208,6 @@ pub async fn remembered(user_id: Uuid, ids: &[Uuid]) -> laravel::Result<Vec<Reme
         .collect())
 }
 
-/// Marks the person's current hour, unless learning is off (BR-MEM-14).
 pub async fn note_online(user: &User) -> laravel::Result<()> {
     let now = planner::local_now(user);
     let (user_id, day, hour) = (user.id, now.date(), 1_i32 << now.hour());
@@ -238,59 +263,62 @@ pub(super) async fn make_room(user_id: Uuid, writer: Writer) -> laravel::Result<
 
     let mut episodes = own().filter(Memory::kind.eq(MemoryKind::Episode));
     if writer == Writer::Learning {
-        episodes = episodes.filter(Memory::own.eq(false));
+        episodes = episodes.filter(Memory::source.eq(MemorySource::Chat));
     }
     let Some(longest_ago) = episodes.order_by(Memory::happened_on.asc()).first().await? else {
         return Ok(false);
     };
+    // It is on no list any more, so it must not travel in an older message either (BR-MEM-12).
+    forget_in_turns(user_id).await?;
     longest_ago.delete().await?;
 
     Ok(true)
 }
 
-/// On one line and without NUL, which PostgreSQL does not store.
-pub(super) fn one_line(text: &str) -> String {
+/// The learning request does not always see what is kept, and does not always heed it.
+pub(super) async fn is_kept(user_id: Uuid, text: &str) -> laravel::Result<bool> {
+    Ok(
+        db::query!("SELECT EXISTS (SELECT 1 FROM memories WHERE user_id = {user_id} AND lower(text) = lower({text}))")
+            .scalar()
+            .await?
+            .unwrap_or(false),
+    )
+}
+
+/// Why a text cannot be a memory.
+pub(super) enum Unfit {
+    Empty,
+    TooLong,
+    Secret,
+}
+
+/// One line that may be kept, whoever wrote it (BR-MEM-05, 06). Without NUL, which PostgreSQL does not store.
+pub(super) fn sentence(text: &str) -> Result<String, Unfit> {
     let text = text.replace('\0', "");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
 
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A password that is named as one, a long number (card, identity, phone), or a long run of letters and digits (a key).
-pub(super) fn holds_a_secret(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    if ["password", "passcode", "passphrase"]
-        .iter()
-        .any(|word| lower.contains(word))
-    {
-        return true;
-    }
-
-    // People write long numbers in groups.
-    let long_number = text
-        .split(|c: char| !(c.is_numeric() || c.is_whitespace() || matches!(c, '-' | '.')))
-        .any(|group| group.chars().filter(|c| c.is_numeric()).count() >= LONG_NUMBER);
-
-    let long_key = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '=')))
-        .any(|word| {
-            word.len() >= LONG_KEY
-                && word.contains(|c: char| c.is_ascii_digit())
-                && word.contains(|c: char| c.is_ascii_alphabetic())
-        });
-
-    long_number || long_key
-}
-
-fn checked(input: &MemoryInput) -> laravel::Result<(String, Option<Date>)> {
-    let text = one_line(&input.text);
     if text.is_empty() {
-        invalid!(text => "Write what Facedive should remember.");
+        Err(Unfit::Empty)
+    } else if text.chars().count() > MAX_TEXT {
+        Err(Unfit::TooLong)
+    } else if holds_a_secret(&text) {
+        Err(Unfit::Secret)
+    } else {
+        Ok(text)
     }
-    if holds_a_secret(&text) {
-        invalid!(text => "Facedive does not keep passwords, keys or long numbers, such as card numbers.");
-    }
+}
 
-    let happened_on = match (input.kind, input.happened_on) {
+fn checked(kind: MemoryKind, text: &str, happened_on: Option<Date>) -> laravel::Result<(String, Option<Date>)> {
+    let text = match sentence(text) {
+        Ok(text) => text,
+        Err(Unfit::Empty) => invalid!(text => "Write what Facedive should remember."),
+        Err(Unfit::TooLong) => invalid!(text => format!("Use at most {MAX_TEXT} characters.")),
+        Err(Unfit::Secret) => {
+            invalid!(text => "Facedive does not keep passwords, keys or long numbers, such as card numbers.")
+        }
+    };
+
+    let happened_on = match (kind, happened_on) {
         (MemoryKind::Preference, _) => None,
         (MemoryKind::Episode, Some(day)) if planner::in_calendar(day) => Some(day),
         (MemoryKind::Episode, day) => {
@@ -328,12 +356,15 @@ pub(super) async fn forget_in_turns(user_id: Uuid) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Marks everything the person has said so far as read, so nothing deleted is learned again from it (BR-MEM-12).
-/// `updated_at` stays as it is: it orders the list of chats.
+/// Nothing deleted may be learned again from what the person said before (BR-MEM-12).
 async fn never_read_again(user_id: Uuid) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
+    read_until(user_id, laravel::now().timestamp()).await
+}
 
-    db::query!("UPDATE ai_chats SET learned_until = greatest(learned_until, {now}) WHERE user_id = {user_id}")
+/// Marks what the person said up to `moment` as read, in all their chats. `updated_at` stays as it is: it orders the
+/// list of chats.
+pub(super) async fn read_until(user_id: Uuid, moment: Timestamp) -> laravel::Result<()> {
+    db::query!("UPDATE ai_chats SET learned_until = greatest(learned_until, {moment}) WHERE user_id = {user_id}")
         .update()
         .await?;
 

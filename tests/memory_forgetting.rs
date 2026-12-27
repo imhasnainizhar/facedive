@@ -8,8 +8,7 @@ use app::memory::learn::{self, Learned, Learner, Lesson, LessonAction};
 use app::models::{AiChat, AiKey, AiTurn, Memory, MemoryKind, MemorySource, Provider, User};
 use common::{chat_of, person};
 use laravel::ai::Agent;
-use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager};
+use laravel::db::{self, AssertSqlSafe, DatabaseManager};
 use laravel::model::create;
 use laravel::str::{Uuid, uuid7};
 use laravel::task;
@@ -26,7 +25,6 @@ async fn remembered(user: &User) -> laravel::Result<Memory> {
     .await
 }
 
-/// Someone with a key, a chat and a memory.
 async fn planner_of(email: &str) -> laravel::Result<(User, AiChat, Memory)> {
     let user = person(email).await?;
     create!(AiKey {
@@ -41,7 +39,7 @@ async fn planner_of(email: &str) -> laravel::Result<(User, AiChat, Memory)> {
     Ok((user, chat, memory))
 }
 
-/// Sends a message, waits for the answer, and gives everything the provider got for it.
+/// Gives back what the provider got, not what it answered.
 async fn say(app: &Application, user: &User, chat: &AiChat, message: &str) -> laravel::Result<String> {
     let fake = PlannerAgent::fake().reply("Fine.");
     let sent = app
@@ -132,53 +130,33 @@ async fn what_the_person_asks_the_agent_to_forget_is_gone_from_older_messages_to
     Ok(())
 }
 
-/// The shared test database runs a whole test on one connection, where nothing can overlap. This test gets a database
-/// of its own.
-fn own_database() -> String {
-    format!("facedive_forgetting_{}", std::process::id())
-}
-
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
-
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
-}
-
 fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "self-host"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+    common::overlapping("forgetting")
 }
 
 #[laravel::test(app = overlapping)]
-async fn a_message_sent_while_a_memory_is_deleted_does_not_carry_it(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
-        let other_tab = databases.connect(ConnectionConfig::new(database_url(&own_database())))?;
+async fn a_message_sent_while_everything_is_deleted_carries_none_of_it(app: Application) -> laravel::Result<()> {
+    let sent = common::in_own_database(&app, "forgetting", async || {
+        let database = &laravel::config().database;
+        let other_tab = app
+            .resolve::<DatabaseManager>()
+            .await
+            .connect(database.connections[&database.default].clone())?;
         let (user, chat, memory) = planner_of("ada@example.com").await?;
+        let user_id = user.id;
+        db::query!(
+            "INSERT INTO online_hours (user_id, day, hours)
+             SELECT {user_id}, current_date - ago, 256 FROM generate_series(14, 20) AS ago"
+        )
+        .insert()
+        .await?;
 
         // The other tab's deletion is under way when the message arrives, and is committed once the message waits.
         let mut deletion = other_tab.begin().await?;
         for step in [
             format!("SELECT id FROM users WHERE id = '{}' FOR NO KEY UPDATE", user.id),
             format!("DELETE FROM memories WHERE id = '{}'", memory.id),
+            format!("DELETE FROM online_hours WHERE user_id = '{}'", user.id),
         ] {
             deletion.query(AssertSqlSafe(step)).statement().await?;
         }
@@ -202,19 +180,46 @@ async fn a_message_sent_while_a_memory_is_deleted_does_not_carry_it(app: Applica
         committed?;
 
         sent
-    }
-    .await;
-
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
-        .statement()
-        .await?;
-
-    let sent = outcome?;
+    })
+    .await?;
     assert!(
-        sent.contains("Plan my Monday") && !sent.contains("Likes mornings"),
+        sent.contains("Plan my Monday") && !sent.contains("Likes mornings") && !sent.contains("Usually here"),
         "{sent}"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_memory_that_made_room_is_gone_from_older_messages_too(app: Application) -> laravel::Result<()> {
+    let (user, chat, _) = planner_of("ada@example.com").await?;
+    create!(Memory {
+        user: &user,
+        kind: MemoryKind::Episode,
+        text: "Launched the site",
+        happened_on: Some(laravel::now().date()),
+        source: MemorySource::Chat,
+    })
+    .await?;
+    let user_id = user.id;
+    db::query!(
+        "INSERT INTO memories (id, user_id, kind, text, source)
+         SELECT gen_random_uuid(), {user_id}, 'preference', 'P' || place, 'chat'
+         FROM generate_series(1, 198) AS place"
+    )
+    .insert()
+    .await?;
+    let before = say(&app, &user, &chat, "Plan my Monday").await?;
+    assert!(before.contains("Launched the site"), "{before}");
+
+    app.post("/memories")
+        .acting_as(&user)
+        .json(json!({ "key": uuid7(), "kind": "preference", "text": "Likes tea" }))
+        .await
+        .assert_created();
+
+    let after = say(&app, &user, &chat, "And Tuesday").await?;
+    assert!(!after.contains("Launched the site"), "{after}");
 
     Ok(())
 }

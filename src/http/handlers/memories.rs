@@ -4,7 +4,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::http::payloads::{MemoryEnvelope, MemoryPayload};
-use crate::memory::store::{self, MemoryInput, MemorySwitches};
+use crate::memory::store::{self, MemoryInput, MemorySwitches, NewMemory};
 use crate::models::{Memory, User};
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -24,11 +24,16 @@ pub async fn update_settings(
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<MemoryInput>,
+    Valid(input): Valid<NewMemory>,
 ) -> laravel::Result<Response> {
-    let memory = store::add(&user, &input).await?;
+    let added = store::add(&user, &input).await?;
+    let status = if added.repeated {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
 
-    Ok((StatusCode::CREATED, shown(&memory)).into_response())
+    Ok((status, shown(&added.memory)).into_response())
 }
 
 pub async fn update(

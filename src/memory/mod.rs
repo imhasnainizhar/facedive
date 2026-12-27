@@ -1,37 +1,23 @@
-//! What Facedive learns about a person, and the week it drafts from that (docs/architecture/memory.md). `store` holds
-//! the memories and the hours online, `learn` reads chats, `habits` counts tasks and events, `suggest` drafts.
+//! What Facedive learns about a person, and the week it drafts from that (docs/architecture/memory.md).
 
 pub mod habits;
 pub mod learn;
+mod secrets;
 pub mod store;
 pub mod suggest;
 
 use laravel::prelude::*;
 
-use crate::http::payloads::HabitPayload;
 use crate::models::{Memory, MemoryKind, User};
 use crate::planner;
 
 /// How long an episode travels with the person's messages.
 const EPISODE_DAYS: i64 = 90;
-const MOST_CHARACTERS: usize = 6_000;
+const MAX_KNOWN: usize = 6_000;
 
-/// The habits to send with a message. The database may not know the person's time zone. That must not keep them from
-/// sending it, and it would end a transaction, so they are counted before one begins.
-pub async fn habits_of(user: &User) -> Vec<HabitPayload> {
-    if !user.uses_memory {
-        return Vec::new();
-    }
-
-    habits::of(user).await.unwrap_or_else(|error| {
-        laravel::report(error);
-        Vec::new()
-    })
-}
-
-/// What travels with a message as `known`: the preferences, the episodes of the last 90 days and the habits, at most
-/// 6,000 characters; empty when the person turned their use off (BR-MEM-14).
-pub async fn known(user: &User, habits: &[HabitPayload]) -> laravel::Result<String> {
+/// What travels with a message as `known`; empty when there is nothing to tell or the person turned the use of their
+/// memories off (BR-MEM-14).
+pub async fn known(user: &User) -> laravel::Result<String> {
     if !user.uses_memory {
         return Ok(String::new());
     }
@@ -45,6 +31,7 @@ pub async fn known(user: &User, habits: &[HabitPayload]) -> laravel::Result<Stri
         .get()
         .await?;
 
+    let habits = habits::or_none(user).await;
     if habits.is_empty() && memories.is_empty() {
         return Ok(String::new());
     }
@@ -57,7 +44,7 @@ pub async fn known(user: &User, habits: &[HabitPayload]) -> laravel::Result<Stri
     let mut length = known.chars().count();
     for line in habits.chain(memories.iter().map(line)) {
         length += line.chars().count() + 1;
-        if length > MOST_CHARACTERS {
+        if length > MAX_KNOWN {
             break;
         }
         known.push('\n');
