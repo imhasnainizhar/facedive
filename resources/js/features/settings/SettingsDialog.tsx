@@ -3,6 +3,8 @@ import { CloseButton, Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import type { IconName } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
+import { PlanPane } from '@/features/billing/PlanPane';
+import { sectionShown } from '@/features/billing/access';
 import type { SharedProps } from '@/types';
 import { WaitingMark } from '@/features/connect/WaitingMark';
 import { AiPane } from './AiPane';
@@ -12,11 +14,12 @@ import { AccountPane } from './AccountPane';
 import { MemoryPane } from './MemoryPane';
 import { AppearancePane } from './AppearancePane';
 
-export type SettingsSection = 'appearance' | 'account' | 'ai' | 'memory' | 'runs' | 'apps';
+export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'memory' | 'runs' | 'apps';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
+    { id: 'plan', label: 'Plan', icon: 'card' },
     { id: 'ai', label: 'AI models', icon: 'cpu' },
     { id: 'memory', label: 'Memory', icon: 'book' },
     { id: 'runs', label: 'Agent runs', icon: 'refresh' },
@@ -26,6 +29,7 @@ const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[
 const TITLES: Record<SettingsSection, string> = {
     appearance: 'Appearance',
     account: 'Account',
+    plan: 'Plan',
     ai: 'AI models',
     memory: 'Memory',
     runs: 'Agent runs',
@@ -35,7 +39,12 @@ const TITLES: Record<SettingsSection, string> = {
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
     const last = url.split('?')[0]?.split('/').pop();
-    return last === 'account' || last === 'ai' || last === 'memory' || last === 'runs' || last === 'apps'
+    return last === 'account' ||
+        last === 'plan' ||
+        last === 'ai' ||
+        last === 'memory' ||
+        last === 'runs' ||
+        last === 'apps'
         ? last
         : 'appearance';
 }
@@ -44,17 +53,10 @@ type Props = { section: SettingsSection; onSection: (section: SettingsSection) =
 
 /** The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the others do not, so a typed key never outlives its section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
-    const { user, agent, runs, connections } = usePage<SharedProps>().props;
-    // Nothing about the agent or the connector is shown on the platform (BR-AGT-34, BR-MEM-22, BR-CON-01), whatever
-    // the address says.
-    const shown = (item: SettingsSection) =>
-        item === 'ai' || item === 'memory'
-            ? agent !== null
-            : item === 'runs'
-              ? runs !== null
-              : item === 'apps'
-                ? connections !== null
-                : true;
+    const { props } = usePage<SharedProps>();
+    const { user, connections } = props;
+    // Whatever the address says, a section that is not listed is not shown.
+    const shown = (item: SettingsSection) => sectionShown(item, props);
     const waiting = connections?.waiting ?? 0;
     const sections = SECTIONS.filter((item) => shown(item.id));
     const current = shown(section) ? section : 'appearance';
@@ -115,10 +117,11 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                     <div hidden={current !== 'account'}>
                         <AccountPane key={user.id} user={user} />
                     </div>
+                    {current === 'plan' ? <PlanPane /> : null}
                     {current === 'ai' ? <AiPane /> : null}
-                    {current === 'memory' ? <MemoryPane /> : null}
+                    {current === 'memory' ? <MemoryPane onPlan={() => onSection('plan')} /> : null}
                     {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
-                    {current === 'apps' ? <AppsPane /> : null}
+                    {current === 'apps' ? <AppsPane onPlan={() => onSection('plan')} /> : null}
                 </section>
             </div>
         </Dialog>

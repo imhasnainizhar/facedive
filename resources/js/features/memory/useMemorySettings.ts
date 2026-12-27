@@ -9,6 +9,7 @@ import type { MemoryValues } from './drafts';
 import type { MemoryFormProps } from './MemoryForm';
 import { loadMemorySettings, parseMemorySettings } from './settings';
 import { agentOf } from '@/features/agent/store';
+import { billingWall } from '@/features/billing/access';
 import { useStatus } from '@/features/agent/status';
 import { sameSession, sessionNow } from '@/features/runs/session';
 import type { FieldErrors, Outcome } from '@/lib/http';
@@ -33,7 +34,7 @@ export function useMemorySettings({ pane, top }: Refs) {
     const [failure, setFailure] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const [busy, setBusy] = useState<string | null>(null);
-    const [problem, setProblem] = useState<string | null>(null);
+    const [problem, setProblem] = useState<{ message: string; code: string | null } | null>(null);
     const [said, say] = useStatus();
     const drafts = draftsOf(owner);
     const typed = useSyncExternalStore(drafts.subscribe, drafts.read, drafts.read);
@@ -72,7 +73,10 @@ export function useMemorySettings({ pane, top }: Refs) {
 
     // useOnlineBeat reads agent.learns from the shared props, which saving the switch here does not reload.
     useEffect(() => {
-        if (learns !== undefined && learns !== sharedLearns) router.replaceProp('agent.learns', learns);
+        // With no agent there is nothing to bring in line, and writing here would make one up.
+        if (learns !== undefined && sharedLearns !== undefined && learns !== sharedLearns) {
+            router.replaceProp('agent.learns', learns);
+        }
     }, [learns, sharedLearns]);
 
     const update = (next: (now: MemorySettingsProps) => MemorySettingsProps) =>
@@ -104,8 +108,13 @@ export function useMemorySettings({ pane, top }: Refs) {
                 after.current = { opens: neighbour(id) ?? NEW, said: '' };
                 without(id);
                 drafts.forget(id);
-                setProblem(result.message);
+                setProblem(result);
                 return null;
+            }
+            if (billingWall(result.code) !== null) {
+                setProblem(result);
+                // The form stays open with what was typed.
+                return {};
             }
             return result.errors ?? { memory: result.message };
         }
@@ -133,7 +142,7 @@ export function useMemorySettings({ pane, top }: Refs) {
         const result = await answer(memoryApi.deleteMemory(id));
         if (result === null) return;
         setBusy(null);
-        if (!result.ok && result.code !== GONE) return setProblem(result.message);
+        if (!result.ok && result.code !== GONE) return setProblem(result);
         after.current = { opens: neighbour(id) ?? NEW, said: 'Memory deleted' };
         without(id);
         drafts.forget(id);
@@ -147,7 +156,7 @@ export function useMemorySettings({ pane, top }: Refs) {
         if (result === null) return;
         if (!result.ok) {
             setBusy(null);
-            return setProblem(result.message);
+            return setProblem(result);
         }
         drafts.forget(null);
         agentOf(owner).actions.memoryGone(null);
@@ -167,7 +176,7 @@ export function useMemorySettings({ pane, top }: Refs) {
         const result = await answer(memoryApi.saveSwitches({ [which]: on }));
         if (result === null) return;
         setBusy(null);
-        if (!result.ok) return setProblem(result.message);
+        if (!result.ok) return setProblem(result);
         update((now) => ({ ...now, [which]: on }));
     }
 
