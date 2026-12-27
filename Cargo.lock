@@ -823,10 +823,14 @@ dependencies = [
 name = "facedive"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "hex",
+ "hmac",
  "laravel-rust",
  "mimalloc",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
  "tracing",

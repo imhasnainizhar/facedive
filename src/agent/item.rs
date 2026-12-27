@@ -187,6 +187,8 @@ pub fn edit_detail(user: &User, before: &Item, after: &Item) -> String {
                     format!("Scheduled for {}", after.when(user))
                 } else if now.due_on.is_none() {
                     format!("Date removed, was {}", before.when(user))
+                } else if was.due_on == now.due_on {
+                    retimed(was, now)
                 } else {
                     moved(user, before, after)
                 });
@@ -224,6 +226,27 @@ pub fn edit_detail(user: &User, before: &Item, after: &Item) -> String {
 
 fn moved(user: &User, before: &Item, after: &Item) -> String {
     format!("Moved from {} to {}", before.when(user), after.when(user))
+}
+
+/// A move within one day names the day once, so that the times are what differs.
+fn retimed(was: &Task, now: &Task) -> String {
+    let day = now
+        .due_on
+        .map(|day| day.strftime("%a %-d %b").to_string())
+        .unwrap_or_default();
+    let times = |task: &Task| {
+        Some(format!(
+            "{} to {}",
+            clock(task.start_minute?),
+            clock(task.end_minute()?)
+        ))
+    };
+
+    match (times(was), times(now)) {
+        (Some(was), Some(now)) => format!("Time on {day} changed from {was} into {now}"),
+        (Some(was), None) => format!("Time removed on {day}, was {was}"),
+        (None, now) => format!("Set for {} on {day}", now.unwrap_or_default()),
+    }
 }
 
 /// What the model reads after an add.

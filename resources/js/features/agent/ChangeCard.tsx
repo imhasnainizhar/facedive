@@ -19,7 +19,7 @@ type Props = {
 const VERB: Record<Change['action'], string> = { add: 'Added', edit: 'Changed', delete: 'Deleted' };
 
 /** What the person reads beside the title, by where the change stands. */
-function label({ action, state, itemKind }: Change): string {
+export function changeWords({ action, state, itemKind }: Change): string {
     if (state === 'undone') return action === 'add' ? 'Removed again' : 'Undone';
     if (state === 'kept') return 'Kept';
     if (state === 'asked') return `Delete this ${itemKind}?`;
@@ -44,7 +44,11 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
         settledFocus(
             pressed,
             () => card.current,
-            () => now.current.refusal ?? `${label(now.current.change)}: ${now.current.change.title}`,
+            () => {
+                // A list that moved the card elsewhere has already said what became of it.
+                if (card.current === null) return '';
+                return now.current.refusal ?? `${changeWords(now.current.change)}: ${now.current.change.title}`;
+            },
             say,
         );
         // A refused question keeps its buttons, so nothing moves the focus; the sentence is still said.
@@ -54,14 +58,15 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
     }
 
     const { state, undoable } = change;
+    const words = changeWords(change);
 
     return (
         <div
             ref={card}
             tabIndex={-1}
             role="group"
-            aria-label={`${label(change)}: ${change.title}`}
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2.5 py-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+            aria-label={`${words}: ${change.title}`}
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             <Icon
                 name={change.itemKind === 'task' ? 'check-square' : 'calendar'}
@@ -75,7 +80,7 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
                     {change.title}
                 </p>
                 <p className="break-words text-small text-secondary">
-                    {label(change)}
+                    {words}
                     {change.detail === '' ? '' : ` · ${change.detail}`}
                 </p>
             </div>
