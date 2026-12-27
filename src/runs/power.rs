@@ -65,10 +65,12 @@ pub enum Session {
     OpenAi(OpenAi),
 }
 
-/// How a run is carried out: a session that is followed, or a routine that is fired once and not followed.
+/// How a run is carried out: a session that is followed, a routine that is fired once and not followed, or the
+/// person's own app, which comes for the work itself, so there is nobody to call.
 pub enum Way {
     Session(Session),
     Routine(Routine),
+    OwnApp,
 }
 
 impl Power for Session {
@@ -145,6 +147,7 @@ pub async fn choose(run: &Run) -> Result<Way, Trouble> {
                 token: routine.token.as_str().to_owned(),
             }))
         }
+        PowerKind::OwnApp => Ok(Way::OwnApp),
     }
 }
 

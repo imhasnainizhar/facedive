@@ -16,7 +16,7 @@ use laravel::time::Timestamp;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::config::facedive::Facedive;
-use crate::models::{Run, RunState, User};
+use crate::models::{PowerKind, Run, RunState, User};
 use crate::runs::now;
 use crate::runs::power::{self, Way};
 
@@ -28,6 +28,11 @@ const START_MINUTES: i64 = 10;
 const TIME_LIMIT_MINUTES: i64 = 60;
 /// How long the provider may take to confirm a stop (BR-RUN-31).
 const STOP_MINUTES: i64 = 2;
+
+/// How long work is offered to the person's own app, from the run's time (BR-CON-19).
+const OFFER_MINUTES: i64 = 120;
+/// How long that app has to send its result before the run counts as handed over (BR-CON-19).
+const REPLY_MINUTES: i64 = 60;
 
 const STEP_SECONDS: i64 = 55;
 
@@ -87,13 +92,43 @@ async fn step(run: Run) -> laravel::Result<()> {
     match power::choose(&run).await {
         Ok(Way::Session(session)) => follow(run, &session).await,
         Ok(Way::Routine(routine)) => hand_over(run, async |run| routine.fire(run).await).await,
+        Ok(Way::OwnApp) => step::expire(run).await,
         Err(trouble) => follow(run, &step::NoPower(trouble)).await,
     }
 }
 
-/// Asks for a live run to stop; also answers for a run that already ended. The next steps send the interrupt.
+/// The state a run begins in, and when the driver looks at it first. Work for the person's own app is on offer at once
+/// and the driver only comes back when the offer ends.
+pub fn opening(power: PowerKind, starts_at: Timestamp) -> (RunState, Timestamp) {
+    match power {
+        PowerKind::OwnApp => (RunState::Offered, starts_at + OFFER_MINUTES.minutes()),
+        PowerKind::Claude | PowerKind::Openai | PowerKind::ClaudeApp => (RunState::Starting, now()),
+    }
+}
+
+/// When an app that takes work now must have sent its result.
+pub fn reply_due(taken_at: Timestamp) -> Timestamp {
+    taken_at + REPLY_MINUTES.minutes()
+}
+
+/// Asks for a live run to stop; also answers for a run that already ended. The next steps send the interrupt. A run in
+/// the person's own app ends at once, because nobody can be asked to stop it (BR-CON-22).
 pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
     let run = Run::find_own(user, id).await?;
+
+    if run.power == PowerKind::OwnApp {
+        let now = now();
+        update!(Run::query().filter(Run::id.eq(run.id) & Run::state.is_in(RunState::LIVE)) {
+            state: RunState::Stopped,
+            stop_requested_at: Some(now),
+            finished_at: Some(now),
+            check_at: None::<Timestamp>,
+            lease_until: None::<Timestamp>,
+        })
+        .await?;
+
+        return Run::find_own(user, id).await;
+    }
 
     update!(Run::query().filter(
         Run::id.eq(run.id)
@@ -110,5 +145,9 @@ pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
 }
 
 fn time_limit_of(run: &Run) -> Timestamp {
+    if run.state == RunState::Offered {
+        return run.starts_at + OFFER_MINUTES.minutes();
+    }
+
     run.started_at.unwrap_or(run.created_at) + TIME_LIMIT_MINUTES.minutes()
 }

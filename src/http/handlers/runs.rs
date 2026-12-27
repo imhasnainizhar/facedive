@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::time::civil::Date;
 use laravel::validation::invalid;
 
+use crate::connect::work;
 use crate::http::payloads::{RunEnvelope, RunPayload, RunsEnvelope};
 use crate::models::{Run, User};
 use crate::planner::{self, OUTSIDE_CALENDAR};
@@ -41,6 +42,7 @@ pub async fn index(
 
     Ok(Json(RunsEnvelope {
         runs: entries.iter().map(RunPayload::from).collect(),
+        reported: work::reported_between(&user, from, to).await?,
     })
     .into_response())
 }

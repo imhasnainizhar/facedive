@@ -40,4 +40,17 @@ pub struct AppSettingsPayload {
     pub asked: Vec<AppChangePayload>,
     pub changes: Vec<AppChangePayload>,
     pub more: Option<String>,
+    pub reported: Vec<ReportedPayload>,
+}
+
+/// A schedule an app reported from its own side, with the app's name. GET /runs sends only those with a `next_at`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportedPayload {
+    pub id: Uuid,
+    pub app: String,
+    pub name: String,
+    pub runs_when: String,
+    pub next_at: Option<Timestamp>,
+    pub seen_at: Timestamp,
 }

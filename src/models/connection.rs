@@ -35,6 +35,16 @@ impl Connection {
             .await?
             .or_abort(404)
     }
+
+    /// The person's connections that have not ended, newest first.
+    pub async fn live_of(user: &User) -> laravel::Result<Vec<Connection>> {
+        Connection::query()
+            .filter(Connection::user_id.eq(user.id) & Connection::ended_at.is_null())
+            .order_by(Connection::created_at.desc())
+            .order_by(Connection::id.desc())
+            .get()
+            .await
+    }
 }
 
 /// The item a connection's call made, kept for ten minutes so the same call returns it again (BR-CON-15). The key is

@@ -23,6 +23,8 @@ pub enum Reason {
     UnknownStart,
     EndedEarly,
     StopUnconfirmed,
+    NotPickedUp,
+    AppFailed,
     Other,
 }
 
@@ -64,6 +66,12 @@ impl Reason {
             Self::EndedEarly => "The provider ended the session before the work was done. Run it again.",
             Self::StopUnconfirmed => {
                 "The provider did not confirm that this run stopped. It may still be working and costing money, so look at the provider's page."
+            }
+            Self::NotPickedUp => {
+                "No app picked this run up within two hours of its time. Check in Settings > Connected apps that your app is connected, and in the app that its repeating task is on. Then run it again."
+            }
+            Self::AppFailed => {
+                "Your app said that it could not do this work. Read what it sent back, then run it again."
             }
             Self::Other => "Something went wrong. Run it again.",
         }
