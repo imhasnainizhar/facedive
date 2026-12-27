@@ -5,6 +5,8 @@ import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
+import { billingWall } from '@/features/billing/access';
+import { PlanNotice } from '@/features/billing/NeedsPro';
 import { AnswerText } from './AnswerText';
 import { ChangeCard } from './ChangeCard';
 import { MemoryLine } from './MemoryLine';
@@ -16,6 +18,9 @@ type Props = {
     turn: Turn;
     /** The newest turn of the chat: the only one that offers Try again. */
     latest: boolean;
+    onPlan: () => void;
+    /** An old chat of a person who can only read it: nothing to retry, undo or answer. */
+    readOnly?: boolean;
     agent: Pick<Agent, 'undo' | 'undoAll' | 'answer' | 'forget' | 'retry' | 'newChat' | 'sending' | 'refused'>;
 };
 
@@ -33,14 +38,24 @@ export function asked(turn: Turn): Change[] {
     return turn.parts.flatMap((part) => (part.kind === 'change' && part.change.state === 'asked' ? [part.change] : []));
 }
 
-function Ending({ turn, latest, agent }: Props) {
+function Ending({ turn, latest, agent, onPlan, readOnly = false }: Props) {
     const { notice } = turn;
     if (turn.status === 'running') return null;
     if (notice === null) {
         return turn.status === 'stopped' ? <p className="text-small text-secondary">Stopped.</p> : null;
     }
+    const wall = billingWall(notice.code, 'turn');
+    if (wall !== null) {
+        return (
+            <PlanNotice
+                wall={wall}
+                onPlan={latest && !readOnly ? onPlan : undefined}
+                className="rounded-row bg-hover px-2.5 py-2"
+            />
+        );
+    }
     // A chat that no longer fits cannot be retried; a limit reached has nothing to retry.
-    const retry = latest && turn.status !== 'done' && !NOT_RETRIED.includes(notice.code);
+    const retry = !readOnly && latest && turn.status !== 'done' && !NOT_RETRIED.includes(notice.code);
     return (
         <div
             role="group"
@@ -54,12 +69,14 @@ function Ending({ turn, latest, agent }: Props) {
                     Try again
                 </Button>
             ) : null}
-            {latest && notice.code === 'too_long' ? <Button onClick={agent.newChat}>New chat</Button> : null}
+            {!readOnly && latest && notice.code === 'too_long' ? (
+                <Button onClick={agent.newChat}>New chat</Button>
+            ) : null}
         </div>
     );
 }
 
-export function TurnView({ turn, latest, agent }: Props) {
+export function TurnView({ turn, latest, agent, onPlan, readOnly = false }: Props) {
     const running = turn.status === 'running';
     const changes = undoable(turn);
     const lastIsText = turn.parts.at(-1)?.kind === 'text';
@@ -106,12 +123,13 @@ export function TurnView({ turn, latest, agent }: Props) {
                             refusal={agent.refused[part.change.id]}
                             onUndo={agent.undo}
                             onAnswer={agent.answer}
+                            readOnly={readOnly}
                         />
                     ) : (
                         <MemoryLine key={part.memory.id} memory={part.memory} onForget={agent.forget} />
                     ),
                 )}
-                {changes.length >= 2 ? (
+                {!readOnly && changes.length >= 2 ? (
                     <div className="-ml-3">
                         <Button variant="text" onClick={undoAll}>
                             <Icon name="undo" size={14} />
@@ -125,7 +143,7 @@ export function TurnView({ turn, latest, agent }: Props) {
                         {turn.activity ?? 'Thinking'}
                     </p>
                 ) : null}
-                <Ending turn={turn} latest={latest} agent={agent} />
+                <Ending turn={turn} latest={latest} agent={agent} onPlan={onPlan} readOnly={readOnly} />
             </div>
         </section>
     );

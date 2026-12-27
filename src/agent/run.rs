@@ -19,6 +19,7 @@ use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
 use crate::agent::changes;
+use crate::agent::meter::Meter;
 use crate::agent::notice::{THINKING, activity_of, classify_error};
 use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
@@ -28,7 +29,7 @@ use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus, User};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
-const MAX_MINUTES: i64 = 10;
+pub(super) const MAX_MINUTES: i64 = 10;
 
 /// A runner in this process, for whoever watches or stops its turn.
 #[derive(Clone)]
@@ -272,6 +273,10 @@ impl Ending {
     }
 
     fn of(answer: &Answer) -> Self {
+        // Only the meter stands between the steps, and it stops a turn that nothing is left for.
+        if answer.stopped_by == StoppedBy::Middleware {
+            return Self::stopped(Some(NoticeCode::NoMoney));
+        }
         if answer.stopped_by == StoppedBy::MaxSteps {
             return Self::stopped(Some(NoticeCode::StepLimit));
         }
@@ -298,11 +303,13 @@ struct Runner {
     finished: Vec<Message>,
     /// The text of the step being written.
     step: String,
+    meter: Option<Meter>,
 }
 
 impl Runner {
     fn new(turn: AiTurn, seen: watch::Sender<AiTurn>) -> Self {
         Self {
+            meter: Meter::of(&turn),
             turn,
             seen,
             unseen: false,
@@ -312,7 +319,14 @@ impl Runner {
     }
 
     async fn run(mut self, provider: ProviderTarget, stop: Arc<Notify>) -> laravel::Result<()> {
-        let ending = self.follow(provider, &stop).await?;
+        let ending = self.follow(provider, &stop).await;
+        // What was written is kept also when the charge fails: `meter::charge_left_behind` makes it later.
+        if let Some(meter) = &self.meter
+            && let Err(error) = meter.end().await
+        {
+            laravel::report(error);
+        }
+        let ending = ending?;
 
         self.name_changes().await?;
         self.turn.status = ending.status;
@@ -334,7 +348,7 @@ impl Runner {
             user_id: self.turn.user_id,
             turn_id: self.turn.id,
         };
-        let mut answer = agent
+        let mut request = agent
             .prompt(prompt::message(&self.turn))
             .messages(prompt::history(&self.turn).await?)
             .provider(provider)
@@ -344,8 +358,11 @@ impl Runner {
             .repair_unknown_tools(true)
             .stop_when(Stop::when(|so_far| so_far.steps.last().is_some_and(cut_in_a_call)))
             .cache_instructions(true)
-            .cache_tool_definitions(true)
-            .stream();
+            .cache_tool_definitions(true);
+        if let Some(meter) = &self.meter {
+            request = request.middleware(meter.clone());
+        }
+        let mut answer = request.stream();
 
         // Asked before every event, so it also ends an answer that never stops arriving.
         let mut too_long = pin!(task::sleep(MAX_MINUTES.minutes()));
@@ -373,7 +390,12 @@ impl Runner {
                 event = answer.next() => match event {
                     Some(Ok(Event::Finished(answer))) => return Ok(Ending::of(&answer)),
                     Some(Ok(event)) => self.take(event).await?,
-                    Some(Err(error)) => return Ok(Ending::failed(self.notice_of(&error))),
+                    Some(Err(error)) => {
+                        if let Some(meter) = &self.meter {
+                            meter.failed(&error);
+                        }
+                        return Ok(Ending::failed(self.notice_of(&error)));
+                    }
                     None => return Ok(Ending::failed(NoticeCode::Other)),
                 },
             }
@@ -381,6 +403,14 @@ impl Runner {
     }
 
     async fn take(&mut self, event: Event) -> laravel::Result<()> {
+        if let Some(meter) = &self.meter
+            && let Event::TextDelta { delta, .. }
+            | Event::ReasoningDelta { delta, .. }
+            | Event::ToolInputDelta { delta, .. } = &event
+        {
+            meter.streamed(delta);
+        }
+
         match event {
             Event::StepStart { .. } => self.now_doing(THINKING),
             Event::TextDelta { delta, .. } => self.append(&delta),

@@ -19,7 +19,7 @@ AI step, learning, run ─► billing::charge(source, cost) ─► allowance fir
 | `src/models/user.rs` | `can(Feature)`: the one question for what a plan allows |
 
 ## Configuration
-`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE` (a monthly 30 dollar price); read only on the platform. All or none: some but not all refuses to start. With none, everyone is on Basic and upgrading says that payment is not open yet. `FACEDIVE_STRIPE_STAND_IN_URL` only with `APP_ENV=local`. The platform's AI keys are the framework's usual `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`.
+`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRO_PRICE` (a monthly 30 dollar price); read only on the platform. All or none: some but not all refuses to start. With none, everyone is on Basic and upgrading says that payment is not open yet. `FACEDIVE_STRIPE_STAND_IN_URL` only with `APP_ENV=local`. The platform's AI keys are `FACEDIVE_ANTHROPIC_KEY`, `FACEDIVE_OPENAI_KEY` and `FACEDIVE_GOOGLE_KEY`.
 
 ## Data
 Money is whole micro-dollars (1 dollar = 1,000,000), bigint.
@@ -80,6 +80,7 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 | shared props `runs`, `connections` | sent as they are, so that old runs, routines and connections stay visible | as in self-host |
 | starting, changing or repeating work of the AI, a run, a draft or learning | 403 `pro_only` | allowed; 402 `no_money` when nothing is left |
 | reading old chats, memories, runs; deleting them; stopping a run; removing a routine or connection | allowed | allowed |
+| undoing or keeping a change to one's own tasks | allowed, except bringing back a run | allowed |
 | connecting an app, a new routine | 403 `pro_only` | allowed |
 | `/mcp` | an error that says Pro is needed; the connection stays | allowed |
 | a run planned for a day without Pro | failed, notice `needs_pro` | runs |

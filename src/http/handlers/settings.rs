@@ -62,6 +62,9 @@ pub async fn update_account(
 
     // Together, so a plan never keeps moments worked out for the zone the person has left.
     db::transaction(async |_| {
+        if zone_changed {
+            runs::plans::hold_all(&user).await?;
+        }
         update!(user { ..form }).await?;
         if zone_changed {
             runs::plans::rezone(&user).await?;
