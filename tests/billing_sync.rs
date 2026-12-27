@@ -5,15 +5,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use app::billing::wallet::{self, Cost, Work};
 use app::billing::{ALLOWANCE_MICROS, MICROS_PER_DOLLAR};
-use app::models::{Allowance, CreditEntry, Plan, StripeEvent, User, Wallet};
+use app::models::{
+    Allowance, CreditEntry, Plan, PowerKind, Repeats, Run, RunPlan, RunState, StripeEvent, User, Wallet,
+};
 use common::person;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::http::Method;
 use laravel::http::client::{self, FakeResponse, Request};
+use laravel::model::create;
 use laravel::str::{Uuid, uuid7};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
+use laravel::time::civil::date;
 use serde_json::Value;
 use sha2::Sha256;
 
@@ -134,6 +138,7 @@ impl Shop {
             .trim_start_matches("https://api.stripe.com/v1/")
             .to_owned();
         let (path, query) = address.split_once('?').unwrap_or((&address, ""));
+        let query = query.replace("%5B", "[").replace("%5D", "]");
         let parts: Vec<&str> = path.split('/').collect();
         let mut books = self.books();
 
@@ -150,16 +155,44 @@ impl Shop {
         }
 
         if request.method() == Method::GET {
-            let asked = |name: &str| {
-                query
-                    .split('&')
-                    .find_map(|pair| pair.strip_prefix(&format!("{name}=")))
-                    .unwrap_or_default()
-                    .to_owned()
+            let every = |name: &str| -> Vec<&str> {
+                let pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+                pairs.filter(|(key, _)| *key == name).map(|(_, value)| value).collect()
             };
+            let asked = |name: &str| every(name).first().copied().unwrap_or_default().to_owned();
             return match parts[..] {
                 ["checkout", "sessions"] => yes(books.all("cs", "payment_intent", &asked("payment_intent"))),
                 ["subscriptions"] if asked("status") == "all" => yes(books.all("sub", "customer", &asked("customer"))),
+                ["refunds"] => yes(books.all("re", "payment_intent", &asked("payment_intent"))),
+                ["disputes"] => yes(books.all("du", "payment_intent", &asked("payment_intent"))),
+                ["invoice_payments"] => {
+                    let payment = asked("payment[payment_intent]");
+                    let bills = books
+                        .objects
+                        .values()
+                        .filter(|object| object["payments"]["data"][0]["payment"]["payment_intent"] == json!(payment));
+                    let data: Vec<_> = bills
+                        .map(|bill| json!({ "invoice": bill["id"], "status": "paid" }))
+                        .collect();
+                    yes(json!({ "data": data, "has_more": false }))
+                }
+                // The newest first, in pages of two.
+                ["events"] => {
+                    let (kinds, before) = (every("types[]"), asked("starting_after"));
+                    let since: i64 = asked("created[gte]").parse().expect("a moment");
+                    let mut data: Vec<_> = books
+                        .objects
+                        .iter()
+                        .rev()
+                        .filter(|(id, _)| id.starts_with("evt") && (before.is_empty() || **id < before))
+                        .map(|(_, event)| event.clone())
+                        .filter(|event| kinds.contains(&event["type"].as_str().unwrap()))
+                        .filter(|event| event["created"].as_i64() >= Some(since))
+                        .collect();
+                    let has_more = data.len() > 2;
+                    data.truncate(2);
+                    yes(json!({ "data": data, "has_more": has_more }))
+                }
                 [.., id] => match books.objects.get(id) {
                     Some(object) => yes(object.clone()),
                     None => no(404, "resource_missing"),
@@ -260,6 +293,7 @@ impl Shop {
             &id,
             json!({
                 "id": id, "customer": customer, "status": if payment.is_some() { "paid" } else { "open" },
+                "amount_paid": if payment.is_some() { 3000 } else { 0 },
                 // The invoice's own period is the month before, as Stripe has it on a renewal.
                 "period_start": start - 1000, "period_end": start,
                 "parent": { "type": "subscription_details", "subscription_details": { "subscription": subscription } },
@@ -278,6 +312,15 @@ impl Shop {
             }),
         );
         id
+    }
+
+    /// Something happened at Stripe, and the call about it never came.
+    fn untold(&self, event: &str, kind: &str, object: &str) {
+        let created = laravel::now().timestamp().as_second();
+        self.add(
+            event,
+            json!({ "id": event, "type": kind, "created": created, "data": { "object": { "id": object } } }),
+        );
     }
 
     fn give_back(&self, id: &str, payment: &str, dollars: i64, status: &str) {
@@ -387,6 +430,38 @@ async fn spend(user: &User, micros: i64) -> laravel::Result<()> {
     wallet::charge(user.id, work, "claude-opus-5-6", Cost::Real(micros)).await?;
 
     Ok(())
+}
+
+async fn a_run(owner: &User) -> laravel::Result<Uuid> {
+    let plan = create!(RunPlan {
+        user: owner,
+        idempotency_key: uuid7(),
+        title: "Summarise my week",
+        instructions: "Read the notes and write a summary.",
+        power: PowerKind::Claude,
+        model: "claude-opus-5-6",
+        spend_limit_cents: 500,
+        first_on: date(2027, 1, 4),
+        start_minute: 540,
+        repeats: Repeats::Daily,
+    })
+    .await?;
+    let run = create!(Run {
+        user_id: owner.id,
+        plan_id: plan.id,
+        idempotency_key: uuid7(),
+        starts_at: laravel::now().timestamp(),
+        title: "Summarise my week",
+        instructions: "Read the notes and write a summary.",
+        power: PowerKind::Claude,
+        model: "claude-opus-5-6",
+        spend_limit_cents: 500,
+        state: RunState::Starting,
+        check_at: laravel::now().timestamp(),
+    })
+    .await?;
+
+    Ok(run.id)
 }
 
 /// A person who paid for January on the 10th, with the id of the subscription.
@@ -749,7 +824,7 @@ async fn refunded_or_disputed_credits_go_and_come_back_with_the_money(app: Appli
     assert_eq!(credits(&user).await, 5 * DOLLAR);
     shop.set("du_1", json!({ "status": "needs_response" }));
     tell(&app, "charge.dispute.updated", "du_1").await;
-    assert_eq!(credits(&user).await, -15 * DOLLAR);
+    assert_eq!(credits(&user).await, -10 * DOLLAR, "5 of the 20 were taken back before");
     shop.set("du_1", json!({ "status": "won" }));
     tell(&app, "charge.dispute.closed", "du_1").await;
     tell(&app, "charge.dispute.funds_reinstated", "du_1").await;
@@ -759,6 +834,129 @@ async fn refunded_or_disputed_credits_go_and_come_back_with_the_money(app: Appli
     shop.give_back("re_3", month.as_str().unwrap(), 30, "succeeded");
     tell(&app, "refund.created", "re_3").await;
     assert_eq!(credits(&user).await, 5 * DOLLAR);
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn refunds_and_disputes_of_one_purchase_never_take_more_than_was_bought(app: Application) -> laravel::Result<()> {
+    let (shop, _http) = Shop::open();
+    let (user, _) = on_pro(&app, &shop, "a@example.com").await?;
+
+    for (refund, dispute, refund_first) in [("re_1", "du_1", true), ("re_2", "du_2", false)] {
+        let page = page_of(buy(&app, &user, uuid7(), 20).await);
+        let payment = shop.pay(&page);
+        tell(&app, "checkout.session.completed", &page).await;
+
+        let refunded = async || {
+            shop.give_back(refund, &payment, 5, "succeeded");
+            tell(&app, "refund.created", refund).await;
+        };
+        if refund_first {
+            refunded().await;
+        }
+        shop.give_back(dispute, &payment, 20, "needs_response");
+        tell(&app, "charge.dispute.created", dispute).await;
+        if !refund_first {
+            refunded().await;
+        }
+        assert_eq!(credits(&user).await, 0, "{refund} and {dispute}");
+
+        // The dispute alone still holds all of the money.
+        shop.set(refund, json!({ "status": "failed" }));
+        tell(&app, "refund.failed", refund).await;
+        assert_eq!(credits(&user).await, 0, "{refund} failed");
+        shop.set(dispute, json!({ "status": "won" }));
+        tell(&app, "charge.dispute.closed", dispute).await;
+        tell(&app, "refund.updated", refund).await;
+        assert_eq!(credits(&user).await, 20 * DOLLAR, "{dispute} was won");
+
+        spend(&user, ALLOWANCE_MICROS + 20 * DOLLAR).await?;
+        app.travel_to(at("2027-02-10T12:00:00Z"));
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn a_month_refunded_in_full_ends_what_is_left_of_its_allowance(app: Application) -> laravel::Result<()> {
+    let (shop, _http) = Shop::open();
+    let (user, subscription) = on_pro(&app, &shop, "a@example.com").await?;
+    let bill = shop.ids("in").remove(0);
+    let january = shop.get(&bill)["payments"]["data"][0]["payment"]["payment_intent"].clone();
+    let january = january.as_str().unwrap();
+    let run = a_run(&user).await?;
+    spend(&user, 4 * DOLLAR).await?;
+    assert!(wallet::hold(user.id, run, 5 * DOLLAR).await?);
+
+    shop.give_back("re_1", january, 10, "succeeded");
+    tell(&app, "refund.created", "re_1").await;
+    assert_eq!(
+        wallet::left(user.id).await?.micros,
+        6 * DOLLAR,
+        "a part of it changes nothing"
+    );
+
+    shop.give_back("re_2", january, 20, "pending");
+    tell(&app, "refund.created", "re_2").await;
+    assert_eq!(wallet::left(user.id).await?.micros, 0);
+    assert!(is_pro(&user).await, "until the subscription ends");
+    let cost = wallet::settle(user.id, run, "claude-opus-5-6", Some(5 * DOLLAR)).await?;
+    assert_eq!(
+        cost.unwrap().from_allowance,
+        5 * DOLLAR,
+        "what the run had set aside is still its own"
+    );
+    assert_eq!(wallet::left(user.id).await?.micros, 0);
+
+    shop.set("re_2", json!({ "status": "failed" }));
+    tell(&app, "refund.failed", "re_2").await;
+    assert_eq!(wallet::left(user.id).await?.micros, 6 * DOLLAR);
+
+    // The refund of February is heard of before its payment.
+    app.travel_to(at("2027-02-10T12:00:00Z"));
+    let bill = shop.bill(&subscription, FEBRUARY, MARCH, Some("pi_feb"));
+    shop.give_back("re_3", "pi_feb", 30, "succeeded");
+    tell(&app, "refund.created", "re_3").await;
+    tell(&app, "invoice.paid", &bill).await;
+    assert!(is_pro(&user).await);
+    assert_eq!(wallet::left(user.id).await?.micros, 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn events_that_never_came_are_asked_for_once_a_day(app: Application) -> laravel::Result<()> {
+    let (shop, http) = Shop::open();
+    let (user, _) = on_pro(&app, &shop, "a@example.com").await?;
+    for (number, dollars) in [(1, 10), (2, 20)] {
+        let page = page_of(buy(&app, &user, uuid7(), dollars).await);
+        let payment = shop.pay(&page);
+        tell(&app, "checkout.session.completed", &page).await;
+        let refund = format!("re_{number}");
+        shop.give_back(&refund, &payment, dollars.into(), "succeeded");
+        shop.untold(&format!("evt_{number}"), "refund.created", &refund);
+    }
+    // One that cannot be read and one that Facedive does not carry out stand before them.
+    shop.untold("evt_3", "refund.created", "re_gone");
+    shop.untold("evt_4", "payout.paid", "po_1");
+    shop.untold("evt_5", "refund.updated", "re_2");
+    assert_eq!(credits(&user).await, 30 * DOLLAR);
+
+    app.travel(23.hours());
+    app.tick("billing-news").await?;
+    assert_eq!(credits(&user).await, 0);
+
+    let calls = http.sent().len();
+    app.tick("billing-news").await?;
+    assert_eq!(credits(&user).await, 0);
+    let again: Vec<_> = http.sent().split_off(calls);
+    assert!(
+        again
+            .iter()
+            .all(|call| call.url().contains("/events") || call.url().contains("re_gone")),
+        "what was carried out is not asked about again"
+    );
 
     Ok(())
 }

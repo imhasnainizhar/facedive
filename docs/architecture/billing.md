@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-27
+Rev: 4 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -68,3 +68,5 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 - **`User::can(Feature)`** replaces `agent_on()` for people: self-host allows everything, the platform asks for Pro. A Basic person sees the place of the feature with one sentence, not a 404.
 - **Losing Pro ends no connection**; `/mcp` answers with an error that says Pro is needed, so coming back needs no new sign-in.
 - **No card, address or tax number is stored**, only Stripe's ids.
+- **Refunds and disputes are matched to a total, not added up.** Each event reads all refunds and disputes of its payment from Stripe again, so order and repeats do not matter. The ledger source is `{payment}:{refund or dispute}:{number}` (PLN-18, 19).
+- **Missed news:** the tick `billing-news` asks Stripe once a day, and at start, for the last 7 days of the events the webhook handles, and puts each through the same code. After a failed call it tries again within the hour.

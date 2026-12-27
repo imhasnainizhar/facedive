@@ -221,27 +221,77 @@ pub async fn add_credits(user_id: Uuid, pack: CreditPack, payment_intent: &str) 
 }
 
 /// Takes `micros` of credits back after a refund or a dispute, below zero when they were used (BR-PLN-18). `source` is
-/// Stripe's id of the refund or the dispute. `false` when that one was taken back before.
+/// unique to this change. `false` when it was made before.
 pub async fn take_back(user_id: Uuid, why: TakenBack, source: &str, micros: i64) -> laravel::Result<bool> {
     change_credits(user_id, why.kind(), source, -micros).await
 }
 
-/// Undoes `take_back`, because the refund failed or the dispute was won. `false` when nothing was taken back for
-/// `source`, or it was given back before.
-pub async fn give_back(user_id: Uuid, why: TakenBack, source: &str) -> laravel::Result<bool> {
+/// Takes back or gives back until as many credits of a purchase are gone as `away_micros`, the part of its money that
+/// is not with us now, and never more than were bought (BR-PLN-18). So refunds and disputes of one purchase add up to
+/// the same in any order. `why` and `id` are the refund or dispute that brought the news. `false` when nothing changed.
+pub async fn match_money_back(
+    user_id: Uuid,
+    payment_intent: &str,
+    why: TakenBack,
+    id: &str,
+    away_micros: i64,
+) -> laravel::Result<bool> {
     db::transaction(async |_| {
         lock(user_id).await?;
 
-        let taken = CreditEntry::query()
-            .filter(CreditEntry::user_id.eq(user_id))
-            .filter(CreditEntry::kind.eq(why.kind()) & CreditEntry::source.eq(source))
+        let entries = CreditEntry::query()
+            .filter(CreditEntry::user_id.eq(user_id) & CreditEntry::kind.ne(CreditKind::Use))
+            .get()
+            .await?;
+        let Some(purchase) = entries
+            .iter()
+            .find(|entry| entry.kind == CreditKind::Purchase && entry.source == payment_intent)
+        else {
+            return Ok(false);
+        };
+        let of_purchase = format!("{payment_intent}:");
+        let earlier: Vec<_> = entries
+            .iter()
+            .filter(|entry| entry.source.starts_with(&of_purchase))
+            .collect();
+        let taken = -earlier.iter().map(|entry| entry.micros).sum::<i64>();
+        let more = away_micros.min(purchase.micros) - taken;
+        // One refund can lead to several changes, for example when it frees what a dispute could not take.
+        let source = format!("{of_purchase}{id}:{}", earlier.len() + 1);
+
+        match more {
+            0 => Ok(false),
+            1.. => take_back(user_id, why, &source, more).await,
+            _ => change_credits(user_id, CreditKind::Returned, &source, -more).await,
+        }
+    })
+    .await
+}
+
+/// Ends what is left of the allowance that a bill paid for once that bill is refunded in full, and starts it again if
+/// the refund failed (BR-PLN-18). What is used or set aside for runs stays.
+pub async fn refund_month(user_id: Uuid, invoice_id: &str, in_full: bool) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        lock(user_id).await?;
+
+        let held = Money::of(user_id).await?.held_micros;
+        let month = Allowance::query()
+            .filter(Allowance::user_id.eq(user_id) & Allowance::invoice_id.eq(invoice_id))
             .first()
             .await?;
-
-        match taken {
-            Some(taken) => change_credits(user_id, CreditKind::Returned, source, -taken.micros).await,
-            None => Ok(false),
+        if let Some(mut month) = month {
+            let granted = if in_full {
+                month.granted_micros.min(month.used_micros + held)
+            } else {
+                ALLOWANCE_MICROS
+            };
+            update!(month {
+                granted_micros: granted
+            })
+            .await?;
         }
+
+        Ok(())
     })
     .await
 }
