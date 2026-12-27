@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive
 
@@ -24,7 +24,7 @@ In self-host they appear once whoever runs the copy has entered its Slack or Goo
 
 ## Slack
 - BR-CON-03 Facedive can add tasks from Slack and send the plan there.
-- BR-SLK-01 `/facedive buy milk tomorrow 15:00` adds a task. Only today, tomorrow, a weekday, and a time at the end are understood; the rest is the title. Short day names, "at" before a time, and 3pm or 3:30pm are understood too. A weekday that is today means a week later. A time alone means today, or tomorrow when it has passed. The answer says the day and time it chose, and is seen only by that person. `ASSUMED 2026-12-27`
+- BR-SLK-01 `/facedive buy milk tomorrow 15:00` adds a task. Only today, tomorrow, a weekday, and a time at the end are understood, in either order ("at 3pm tomorrow" too); the rest is the title. Short day names, "at" before a time, and 3pm or 3:30pm are understood too. A weekday that is today means a week later. A time alone means today, or tomorrow when it has passed. The answer says the day and time it chose, and is seen only by that person. `ASSUMED 2026-12-27`
 - BR-SLK-02 "Add to Facedive" on a message makes a task from its first line, with a link back to the message. Nothing else of the message is kept. `ASSUMED 2026-12-27`
 - BR-SLK-03 A person can have their plan for the day sent to them alone at a time they choose. It is off until they switch it on. A plan more than an hour late is not sent. One whose arrival is unknown is not sent again. An empty day says nothing is planned. `ASSUMED 2026-12-27`
 - BR-SLK-04 A Slack person belongs to at most one Facedive account, and Slack never reaches another person's tasks. Someone not connected reads how to connect.
