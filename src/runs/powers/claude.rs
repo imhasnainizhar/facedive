@@ -242,7 +242,7 @@ impl Power for Claude {
         let work = work_of(run).await?;
         let events = json!({ "events": [{ "type": "user.message", "content": [{ "type": "text", "text": work }] }] });
         let path = format!("/v1/sessions/{}/events", session_of(run)?);
-        call(self.post(&path, events)).await?.into_body(Kind::Plain)?;
+        call(self.post(&path, events)).await?.into_body(Kind::Send)?;
 
         Ok(())
     }
