@@ -151,6 +151,28 @@ function changed<T extends object>(was: T, now: T): Partial<T> {
     return patch;
 }
 
+/** For each field of `patch`, what `event` held: the server refuses to save over a later change in Google. */
+export function seenOf(event: Event, patch: object): Partial<EventFields> {
+    return {
+        ...('title' in patch ? { title: event.title } : {}),
+        ...('startsAt' in patch ? { startsAt: event.startsAt } : {}),
+        ...('endsAt' in patch ? { endsAt: event.endsAt } : {}),
+    };
+}
+
+/** What stays typed once Google's version of an event is shown: the fields Google had not changed. */
+export function editsKept(seen: Event, theirs: Event, edits: Partial<FormValues>): Partial<FormValues> {
+    const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+    const kept = { ...edits };
+    if (theirs.title !== seen.title) delete kept.title;
+    if (!same(theirs.startsAt, seen.startsAt) || !same(theirs.endsAt, seen.endsAt)) {
+        delete kept.date;
+        delete kept.startMinute;
+        delete kept.durationMinutes;
+    }
+    return kept;
+}
+
 /** What one kind does with the panel's values. */
 export type KindForm<K extends ItemKind> = {
     valuesOf: (item: ItemOf[K], timeZone: string) => FormValues;
