@@ -8,12 +8,19 @@ use laravel::time::Timestamp;
 use laravel::{crypt, db};
 
 use super::oauth::{self, Grant};
-use crate::models::{GoogleAccount, User};
+use crate::models::{ConnectionTrouble, GoogleAccount, User};
 use crate::planner::synced;
 
 pub async fn is_connected(user_id: Uuid) -> laravel::Result<bool> {
     GoogleAccount::query()
         .filter(GoogleAccount::user_id.eq(user_id))
+        .exists()
+        .await
+}
+
+pub async fn is_unavailable(user_id: Uuid) -> laravel::Result<bool> {
+    GoogleAccount::query()
+        .filter(GoogleAccount::user_id.eq(user_id) & GoogleAccount::trouble.eq(ConnectionTrouble::Unavailable))
         .exists()
         .await
 }

@@ -1,4 +1,4 @@
-Rev: 7 | Updated: 2026-12-27
+Rev: 8 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 
@@ -51,13 +51,30 @@ type Integrations = { google: { ready: boolean; email: string | null; trouble: b
 | POST /slack/command, /slack/interact | Slack's form | 200 with a private answer | 401 on a bad signature |
 | POST /tasks/{id}/files, DELETE /tasks/{id}/files/{file} | { driveId, name, mime, link } | 201 { file }, 200 when it is already there; 204 | 404, 422, 409 too_many, 403 on Basic |
 
+PATCH /events/{id} may also carry `seen`: for each sent field, its value when the panel was opened. When a Google-linked event (one with an etag) now holds something else than `seen`, and it is not what was sent, nothing is saved: 409 `{ code: "changed_in_google", item }`. The page shows `item` and keeps what was typed in the other fields (GOO-06).
+
+## Without Pro (platform, BR-PLN-02, 07)
+Ask through `User::limits_on()` and the paid check of billing. In self-host none of this applies.
+
+| Thing | On Basic |
+|---|---|
+| Connecting Google or Slack | back to Settings with a sentence that Pro is needed; nothing is stored |
+| POST /google/sync, PATCH /slack | 403 `needs_pro` |
+| Disconnecting either | allowed |
+| Reading from and writing to Google | rests: the account is skipped, no trouble is set, waiting pushes stay. Back on Pro it goes on by itself, pushes first |
+| Events that came from Google | stay visible as they are |
+| Slack command and shortcut | a private answer that Pro is needed; no task is made |
+| Daily plan in Slack | not sent and not made up for later; the chosen time is kept |
+| Settings | the connection is shown as paused, with Disconnect |
+
 ## Decisions
 - **We ask Google for `calendar.events` only**, with offline access, and use the calendar called `primary`, so no list of calendars is needed. The email comes from the id token (`openid email`).
-- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `next_sync_at` is a minute ahead while the calendar is open, 15 minutes otherwise.
+- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `next_sync_at` is 40 seconds ahead while the calendar is open, so each ask of the page finds it due; 15 minutes otherwise.
 - **Push before pull, in one leased step.** A planner change to an event sets `push` in the same transaction, so nothing is lost when Google is down. Pushing tries again after 1, 5, 15 and then 60 minutes.
 - **Our event's Google id is its own UUID without hyphens**, which Google allows. A create whose answer was lost gives 409 and becomes a change, so there are never two (GOO-07).
 - **Changes carry `If-Match` with the last etag.** 412 means that Google's copy moved: we read it, keep it and tell the person (GOO-06). Every write sends `sendUpdates=none` (GOO-08).
 - **Repeating events are read as single days** (`singleEvents=true`), and are not editable here.
+- **A refusal by Google that we don't know (403) only rests the account.** After 24 hours of it since the last good reading the account is `unavailable`, never `access_lost`, because connecting again would not help. `ASSUMED 2026-12-27`
 - **410 on the sync token means reading everything again**; what is no longer there is removed in the same transaction. A full read also runs once a week, because the window of a year moves.
 - **A new time zone reads everything from Google again**, so all-day events keep their dates. Only Google's events can be all-day.
 - **Titles longer than 200 characters are cut; an empty one becomes "(No title)".** Neither is ever pushed back.
