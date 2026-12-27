@@ -208,6 +208,19 @@ async fn an_app_connects_after_the_person_signs_in_and_presses_allow(app: Applic
     Ok(())
 }
 
+/// Opens `address` the way the sign-in page follows a redirect: in the background, with the page's own asset version.
+/// Without the version, Inertia itself asks for a full load as soon as the frontend is built.
+async fn in_background(app: &Application, address: &str, signed_in: &TestResponse) -> TestResponse {
+    let login = app.get("/login").await;
+    let version = login.assert_inertia().page().version.clone();
+
+    app.get(address)
+        .with_cookies_from(signed_in)
+        .header("x-inertia", "true")
+        .header("x-inertia-version", version)
+        .await
+}
+
 fn open_to_sign_up() -> Application {
     app::testing::configure()
         .with_env("FACEDIVE_OPEN_SIGNUP", "true")
@@ -234,9 +247,7 @@ async fn signing_up_on_the_way_returns_to_the_apps_question(app: Application) {
         .form(sign_up("owner@example.com"))
         .await;
     signed_up.assert_redirect_to(&address);
-    app.get(&address)
-        .with_cookies_from(&signed_up)
-        .header("x-inertia", "true")
+    in_background(&app, &address, &signed_up)
         .await
         .assert_status(409)
         .assert_header("x-inertia-location", &address);
@@ -262,9 +273,7 @@ async fn only_the_consent_pages_own_form_is_an_answer(app: Application) -> larav
         .form([("email", "owner@example.com"), ("password", "a-long-password")])
         .await;
     // The sign-in page follows the redirect in the background, with the old token still in the document's head.
-    app.get(&address)
-        .with_cookies_from(&signed_in)
-        .header("x-inertia", "true")
+    in_background(&app, &address, &signed_in)
         .await
         .assert_status(409)
         .assert_header("x-inertia-location", &address);
