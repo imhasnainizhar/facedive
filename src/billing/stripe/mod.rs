@@ -19,8 +19,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::shapes::{
-    BillOfPayment, EventPage, InvoiceBody, Listed, OnlyId, OnlyUrl, ReversalBody, SALE_FIELD, SessionBody,
-    SubscriptionBody, dispute_is_away, refund_is_away,
+    BillOfPayment, EventPage, InvoiceBody, Listed, OnlyId, OnlyUrl, ReversalBody, SALE_FIELD, SECOND_FIELD,
+    SessionBody, SubscriptionBody, dispute_is_away, refund_is_away,
 };
 pub use self::shapes::{Checkout, Invoice, Reversal, Sale, Session, Subscription};
 use self::webhook::event_of;
@@ -32,6 +32,8 @@ use crate::models::User;
 pub const API_VERSION: &str = "2026-12-16.endive";
 
 pub(super) const MICROS_PER_CENT: i64 = 10_000;
+
+const UNREACHABLE: &str = "The payment service could not be reached. Try again in a moment.";
 
 pub async fn create_customer(user: &User) -> laravel::Result<String> {
     let form = [
@@ -225,12 +227,15 @@ pub async fn cancel_subscription(id: &str) -> laravel::Result<bool> {
     accepted(call(Method::DELETE, "/v1/subscriptions/{id}", id)?.await)
 }
 
-/// Gives a whole payment back; one that was given back before is fine. `false` when Stripe refused to, which is in the
-/// log.
+/// Gives back the whole payment of a second subscription; one that was given back before is fine. `false` when Stripe
+/// refused to, which is in the log. The refund is marked, so that it is known again if it fails later.
 pub async fn refund_payment(payment_intent: &str) -> laravel::Result<bool> {
     let sent = call(Method::POST, "/v1/refunds", "")?
         .header("idempotency-key", fresh_key("refund", payment_intent))
-        .form([("payment_intent", payment_intent)])
+        .form([
+            ("payment_intent", payment_intent.to_owned()),
+            (&format!("metadata[{SECOND_FIELD}]"), "1".to_owned()),
+        ])
         .await;
 
     match sent {
@@ -353,15 +358,23 @@ impl Failure {
 fn failed(error: HttpError) -> laravel::Error {
     laravel::report(Failure::of(&error));
 
+    if matches!(error, HttpError::Decode(_)) {
+        return unreadable();
+    }
     let for_good = refused(&error) && !tried_again(&error);
     laravel::abort_with(
         502,
         if for_good {
             "The payment service did not accept this. Trying again will not help."
         } else {
-            "The payment service could not be reached. Try again in a moment."
+            UNREACHABLE
         },
     )
+}
+
+/// Whether a call failed because Stripe could not be reached, so that the same call may work a little later.
+pub fn unreachable(error: &laravel::Error) -> bool {
+    error.to_string() == UNREACHABLE
 }
 
 fn unreadable() -> laravel::Error {
