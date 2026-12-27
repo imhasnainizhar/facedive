@@ -77,7 +77,7 @@ pub async fn context(user: &User, chat: Option<&AiChat>) -> laravel::Result<Stri
 
     if matches!(last.status, TurnStatus::Stopped | TurnStatus::Failed) {
         lines.push("Your last answer was cut off before it was finished.".into());
-        for change in changes.iter().filter(|change| change.turn_id == last.id) {
+        for change in changes.iter().filter(|change| change.turn_id == Some(last.id)) {
             let done = match (change.state, change.action) {
                 (ChangeState::Applied, ChangeAction::Add) => "added",
                 (ChangeState::Applied, ChangeAction::Edit) => "changed",
