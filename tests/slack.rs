@@ -253,6 +253,7 @@ async fn only_a_day_and_a_time_at_the_end_are_understood(app: Application) -> la
     // 00:30 on Friday 1 January 2027 in Karachi, and still Thursday in UTC.
     app.travel_to(at("2026-12-31T19:30:00Z"));
     let on = |day| Some(date(2027, 1, day));
+    let mut seen = Vec::new();
 
     for (typed, title, due_on, start) in [
         ("buy milk tomorrow 15:00", "buy milk", on(2), Some(900)),
@@ -290,7 +291,13 @@ async fn only_a_day_and_a_time_at_the_end_are_understood(app: Application) -> la
         ("salt &amp; &lt;b&gt;", "salt & <b>", None, None),
     ] {
         let answer = type_in(&app, typed).await;
-        let task = tasks().await?.pop().expect("a task");
+        // Under travelled time rows tie on `created_at`, so the newest is the one not seen before.
+        let task = tasks()
+            .await?
+            .into_iter()
+            .find(|task| !seen.contains(&task.id))
+            .expect("a task");
+        seen.push(task.id);
         assert_eq!(
             (task.title.as_str(), task.due_on, task.start_minute),
             (title, due_on, start),

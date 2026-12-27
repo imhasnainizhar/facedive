@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::models::Run;
-use crate::outbound::{client, never_left};
+use crate::outbound::{client, never_connected};
 use crate::runs::power::Trouble;
 use crate::runs::reason::Reason;
 
@@ -42,15 +42,15 @@ pub enum Kind {
     Send,
 }
 
-/// Sends `request` with the time limit of 15 seconds. A failure to get an answer is `Later` only when nothing can
-/// have left; a timeout or a dropped connection may have reached the provider, so it is `Unknown`.
+/// Sends `request` with the time limit of 15 seconds. A failure to get an answer is `Later` only when the connection
+/// never opened; a time-out or a drop after that may have reached the provider, so it is `Unknown`.
 pub async fn call(request: PendingRequest) -> Result<Reply, Trouble> {
     match request.timeout(15.seconds()).await {
         Ok(response) => Ok(Reply {
             status: response.status().as_u16(),
             body: response.json().unwrap_or(Value::Null),
         }),
-        Err(HttpError::Connection(error)) if !error.is_timeout() && never_left(&error) => Err(Trouble::Later),
+        Err(HttpError::Connection(error)) if never_connected(&error) => Err(Trouble::Later),
         Err(HttpError::Connection(_)) => Err(Trouble::Unknown),
         Err(_) => Err(Trouble::No(Reason::Other)),
     }

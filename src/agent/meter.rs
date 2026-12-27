@@ -19,7 +19,7 @@ use crate::billing::prices;
 use crate::billing::wallet::{self, Cost, Work};
 use crate::config::facedive::Facedive;
 use crate::models::{AiTurn, Provider, UnpaidRequest};
-use crate::outbound::never_left;
+use crate::outbound::never_connected;
 
 const CHARACTERS_PER_TOKEN: usize = 4;
 
@@ -173,10 +173,10 @@ fn is_refusal(error: &laravel::Error) -> bool {
             .is_some_and(|error| error.status.is_some())
 }
 
-/// No connection, or a request that could not be built. A timeout does not say which side of the sending it hit.
+/// No connection, or a request that could not be built.
 fn never_reached(error: &laravel::Error) -> bool {
     match error.downcast_ref::<HttpError>() {
-        Some(HttpError::Connection(connection)) => !connection.is_timeout() && never_left(connection),
+        Some(HttpError::Connection(connection)) => never_connected(connection),
         Some(HttpError::Invalid(_)) => true,
         _ => false,
     }
