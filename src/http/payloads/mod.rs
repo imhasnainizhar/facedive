@@ -15,7 +15,8 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::config::facedive::Facedive;
-use crate::models::{Accent, Event, EventSource, Plan, Tag, Task, TaskStatus, User};
+use crate::models::{Accent, Event, EventSource, Plan, Tag, Task, TaskFile, TaskStatus, User};
+use crate::planner::files;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +32,8 @@ pub struct TaskPayload {
     pub files: Vec<TaskFilePayload>,
 }
 
-impl From<&Task> for TaskPayload {
-    fn from(task: &Task) -> Self {
+impl TaskPayload {
+    pub fn new(task: &Task, attached: &[TaskFile]) -> Self {
         Self {
             id: task.id,
             title: task.title.clone(),
@@ -42,8 +43,24 @@ impl From<&Task> for TaskPayload {
             duration_minutes: task.duration_minutes,
             tag: task.tag,
             done_at: task.done_at,
-            files: Vec::new(),
+            files: attached.iter().map(TaskFilePayload::from).collect(),
         }
+    }
+
+    pub async fn of(task: &Task) -> laravel::Result<Self> {
+        let attached = files::of(&[task.id]).await?;
+
+        Ok(Self::new(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+    }
+
+    pub async fn list(tasks: &[Task]) -> laravel::Result<Vec<Self>> {
+        let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+        let attached = files::of(&ids).await?;
+
+        Ok(tasks
+            .iter()
+            .map(|task| Self::new(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+            .collect())
     }
 }
 

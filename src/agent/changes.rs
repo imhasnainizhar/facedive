@@ -16,11 +16,11 @@ use serde_json::Value;
 
 use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
-use crate::http::payloads::{ChangePayload, ItemPayload, UndoAllPayload};
+use crate::http::payloads::{ChangePayload, ItemPayload, TaskPayload, UndoAllPayload};
 use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Event, ItemKind, Task, User};
 use crate::planner::events::{self, EditEvent};
 use crate::planner::tasks::{self, EditTask};
-use crate::planner::{self, TRASH_DAYS};
+use crate::planner::{self, TRASH_DAYS, files};
 
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
@@ -225,7 +225,7 @@ pub async fn for_turn(turn_id: Uuid) -> laravel::Result<Vec<ChangePayload>> {
     Ok(of_turns(&[turn_id]).await?.remove(&turn_id).unwrap_or_default())
 }
 
-/// The changes of these turns in the order they were made, each with its item as it is now: three queries, however
+/// The changes of these turns in the order they were made, each with its item as it is now: four queries, however
 /// many turns there are.
 pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
     let made: Vec<AiChange> = AiChange::query()
@@ -255,10 +255,15 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
         .map(|event| (event.id, event))
         .collect();
 
+    let attached = files::of(&tasks.keys().copied().collect::<Vec<_>>()).await?;
+
     let mut by_turn: HashMap<Uuid, Vec<ChangePayload>> = HashMap::new();
     for change in &made {
         let item = match change.item_kind {
-            ItemKind::Task => tasks.get(&change.item_id).map(ItemPayload::from),
+            ItemKind::Task => tasks.get(&change.item_id).map(|task| {
+                let files = attached.get(&task.id).map_or(&[][..], Vec::as_slice);
+                ItemPayload::Task(TaskPayload::new(task, files))
+            }),
             ItemKind::Event => events.get(&change.item_id).map(ItemPayload::from),
         };
         by_turn
@@ -283,7 +288,12 @@ async fn locked(user: &User, change_id: &str) -> laravel::Result<AiChange> {
 async fn payload(user: &User, change: &AiChange) -> laravel::Result<ChangePayload> {
     let item = Item::live(user, change.item_kind, change.item_id).await?;
 
-    Ok(ChangePayload::new(change, item.as_ref().map(Item::payload)))
+    let item = match item {
+        Some(item) => Some(item.payload().await?),
+        None => None,
+    };
+
+    Ok(ChangePayload::new(change, item))
 }
 
 async fn delete_item(user: &User, kind: ItemKind, id: Uuid) -> laravel::Result<()> {
