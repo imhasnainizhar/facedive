@@ -11,12 +11,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::facedive::BRAND;
-use crate::connect::SCOPE;
 use crate::connect::clients::{self, Registration, RegistrationError};
 use crate::connect::grants::{self, CodeExchange, CodeRequest, GrantError, OAuthError};
-use crate::models::{ConnectClient, User};
+use crate::connect::{self, SCOPE};
+use crate::models::{ClientKind, ConnectClient, User};
 
+/// For one network.
 const REGISTRATIONS_A_MINUTE: u32 = 10;
+
+/// For the whole installation, because a stranger can have many networks.
+const REGISTRATIONS_AN_HOUR: u32 = 100;
 
 /// The length of a SHA-256 in unpadded Base64.
 const CHALLENGE_CHARS: usize = 43;
@@ -45,13 +49,11 @@ pub async fn protected_resource() -> Json<Value> {
 }
 
 pub async fn authorization_server() -> Json<Value> {
-    let issuer = grants::issuer();
-
     Json(json!({
-        "issuer": issuer,
-        "authorization_endpoint": format!("{issuer}/oauth/authorize"),
-        "token_endpoint": format!("{issuer}/oauth/token"),
-        "registration_endpoint": format!("{issuer}/oauth/register"),
+        "issuer": grants::issuer(),
+        "authorization_endpoint": connect::url("/oauth/authorize"),
+        "token_endpoint": connect::url("/oauth/token"),
+        "registration_endpoint": connect::url("/oauth/register"),
         "scopes_supported": [SCOPE],
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
@@ -66,6 +68,7 @@ pub async fn authorization_server() -> Json<Value> {
 pub async fn register(request: Request) -> laravel::Result<Response> {
     let limit = Limit::per_minute(REGISTRATIONS_A_MINUTE);
     rate_limit::attempt(&format!("connect-register:{}", request.ip_network()), limit).await??;
+    rate_limit::attempt("connect-register", Limit::per_hour(REGISTRATIONS_AN_HOUR)).await??;
 
     let body = request
         .content()
@@ -109,7 +112,7 @@ pub async fn show_authorize(Authenticated(user): Authenticated<User>, request: R
         return Ok(inertia::location(format!("{}?{query}", request.path()))?.into_response());
     }
 
-    let question = match Question::read(query).await? {
+    let question = match Question::read(query).await {
         Ok(question) => question,
         Err(fault) => return fault.answer(),
     };
@@ -144,7 +147,7 @@ pub async fn decide(Authenticated(user): Authenticated<User>, request: Request) 
     };
 
     // Read again, not trusted: the app may have taken the return address off its list since.
-    let question = match Question::read(&asked.query).await? {
+    let question = match Question::read(&asked.query).await {
         Ok(question) => question,
         Err(fault) => return fault.answer(),
     };
@@ -152,15 +155,21 @@ pub async fn decide(Authenticated(user): Authenticated<User>, request: Request) 
         return question.refused("access_denied", "The person pressed Cancel.").answer();
     }
 
-    let code = grants::issue_code(&CodeRequest {
-        user_id: user.id,
-        client_id: question.client.client_id,
-        redirect_uri: question.redirect_uri.clone(),
-        challenge: question.challenge,
-        resource: grants::resource(),
-        scope: SCOPE.to_owned(),
-    })
+    let code = grants::issue_code(
+        &user,
+        &CodeRequest {
+            client_id: question.client.client_id,
+            redirect_uri: question.redirect_uri.clone(),
+            challenge: question.challenge,
+            resource: grants::resource(),
+            scope: SCOPE.to_owned(),
+        },
+    )
     .await?;
+    let Some(code) = code else {
+        return Fault::Shown("Your password has changed. Sign in with the new one and connect again from the app.")
+            .answer();
+    };
 
     back_to_app(&question.redirect_uri, &[("code", &code)], question.state.as_deref())
 }
@@ -227,7 +236,7 @@ struct Question {
 }
 
 impl Question {
-    async fn read(query: &str) -> laravel::Result<Result<Question, Fault>> {
+    async fn read(query: &str) -> Result<Question, Fault> {
         let asked = Parameters::read(query);
 
         let client = match asked.one("client_id") {
@@ -235,20 +244,19 @@ impl Question {
             _ => None,
         };
         let Some(client) = client else {
-            return Ok(Err(Fault::Shown(
+            return Err(Fault::Shown(
                 "We don't know the app that sent you here. Connect it again from the app.",
-            )));
+            ));
         };
         let redirect_uri = match asked.one("redirect_uri") {
             Ok(Some(uri)) if clients::accepts_redirect(&client, uri) => uri.to_owned(),
             _ => {
-                return Ok(Err(Fault::Shown(
+                return Err(Fault::Shown(
                     "The app that sent you here asked us to answer to an address it never gave us. Nothing was shared.",
-                )));
+                ));
             }
         };
 
-        // From here on the address is the app's own, so the app hears what was wrong.
         let question = Question {
             client,
             redirect_uri,
@@ -270,23 +278,33 @@ impl Question {
             "state",
         ];
         if names.iter().any(|name| asked.one(name).is_err()) {
-            return Ok(Err(question.refused("invalid_request", "A parameter was sent twice.")));
+            return Err(question.fault("invalid_request", "A parameter was sent twice."));
         }
         if asked.one("response_type") != Ok(Some("code")) {
-            return Ok(Err(
-                question.refused("unsupported_response_type", "Only response_type=code works.")
-            ));
+            return Err(question.fault("unsupported_response_type", "Only response_type=code works."));
         }
         if asked.one("code_challenge_method") != Ok(Some("S256")) || !is_challenge(&question.challenge) {
-            return Ok(Err(question.refused("invalid_request", "Send an S256 code_challenge.")));
+            return Err(question.fault("invalid_request", "Send an S256 code_challenge."));
         }
         if let Ok(Some(resource)) = asked.one("resource")
             && !grants::is_resource(resource, &grants::resource())
         {
-            return Ok(Err(question.refused("invalid_target", "That resource is not ours.")));
+            return Err(question.fault("invalid_target", "That resource is not ours."));
         }
 
-        Ok(Ok(question))
+        Ok(question)
+    }
+
+    /// What was wrong with the question. The app hears it only when we know the app: anyone can register one with any
+    /// return address, and a link of ours must not lead there before the person pressed anything.
+    fn fault(self, error: &'static str, description: &'static str) -> Fault {
+        match self.client.kind {
+            ClientKind::Document => self.refused(error, description),
+            ClientKind::Registered => Fault::Shown(
+                "The app that sent you here asked in a way we can't answer. Nothing was shared. Connect it again from \
+                 the app.",
+            ),
+        }
     }
 
     fn refused(self, error: &'static str, description: &'static str) -> Fault {
@@ -310,6 +328,13 @@ enum Fault {
         error: &'static str,
         description: &'static str,
     },
+    Failed(laravel::Error),
+}
+
+impl From<laravel::Error> for Fault {
+    fn from(error: laravel::Error) -> Self {
+        Fault::Failed(error)
+    }
 }
 
 impl Fault {
@@ -328,6 +353,7 @@ impl Fault {
                 &[("error", error), ("error_description", description)],
                 state.as_deref(),
             ),
+            Fault::Failed(error) => Err(error),
         }
     }
 }
