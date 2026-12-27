@@ -236,6 +236,14 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     assert_eq!(event_again["id"], event_first["id"], "{event_again}");
     assert_eq!(events_of(&owner).await?, 1);
 
+    // A long call is still one call: the key is a hash, whatever the length.
+    let long = json!({ "title": "Write the report", "notes": "x".repeat(5_000) });
+    let (long_first, refused) = tool(&app, &token, "add_task", long.clone()).await;
+    assert!(!refused, "{long_first}");
+    let (long_again, _) = tool(&app, &token, "add_task", long).await;
+    assert_eq!(long_again["id"], long_first["id"], "{long_again}");
+    assert_eq!(tasks_of(&owner).await?, 2);
+
     // Another title is another call.
     tool(
         &app,
@@ -244,7 +252,7 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
         json!({ "title": "Call the bank again", "date": "2026-12-29" }),
     )
     .await;
-    assert_eq!(tasks_of(&owner).await?, 2);
+    assert_eq!(tasks_of(&owner).await?, 3);
 
     // A row that is older than ten minutes does not block a new item.
     ConnectCall::query()
@@ -254,7 +262,7 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     let (later, refused) = tool(&app, &token, "add_task", task).await;
     assert!(!refused, "{later}");
     assert_ne!(later["id"], first["id"], "{later}");
-    assert_eq!(tasks_of(&owner).await?, 3);
+    assert_eq!(tasks_of(&owner).await?, 4);
 
     Ok(())
 }

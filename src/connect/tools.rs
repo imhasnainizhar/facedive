@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::agent::actions::{self, AddEvent, AddTask, ChangeEvent, ChangeTask, ItemRef, Source, TaskState};
 use crate::agent::item::{self, Item};
@@ -22,8 +23,6 @@ use crate::planner;
 const MAX_RESULT_CHARS: usize = 100_000;
 /// How long the same call returns the item it made (BR-CON-15).
 const REPEAT_MINUTES: i64 = 10;
-/// A valid call is far shorter (a title is at most 200 characters); the cap keeps the key under the index's row limit.
-const MAX_FINGERPRINT_BYTES: usize = 2_000;
 
 /// One tool in the answer to `tools/list`.
 #[derive(Debug, Clone, Serialize)]
@@ -427,7 +426,7 @@ enum New {
 /// finds the row and returns the item. Two calls at once both make an item, and the loser's transaction ends at the
 /// primary key, which takes its item back and returns the winner's.
 async fn added_once(caller: &Caller, tool: &str, arguments: &Value, new: New) -> laravel::Result<Outcome> {
-    let fingerprint = fingerprint(tool, arguments)?;
+    let fingerprint = fingerprint(tool, arguments);
 
     if let Some(first) = earlier(caller, &fingerprint).await? {
         return Ok(repeated(caller, &first));
@@ -495,17 +494,9 @@ fn repeated(caller: &Caller, first: &Item) -> Outcome {
     Outcome::done(&reply)
 }
 
-/// The tool and its arguments with the keys in order, so the same call is always the same text.
-fn fingerprint(tool: &str, arguments: &Value) -> laravel::Result<String> {
-    let fingerprint = format!("{tool}\n{}", sorted(arguments));
-    if fingerprint.len() > MAX_FINGERPRINT_BYTES {
-        return Err(laravel::abort_with(
-            422,
-            format!("The arguments of {tool} are too long. Shorten the title and the other fields."),
-        ));
-    }
-
-    Ok(fingerprint)
+/// The SHA-256 of the tool and its arguments with the keys in order, so the same call is always the same short key.
+fn fingerprint(tool: &str, arguments: &Value) -> String {
+    hex::encode(Sha256::digest(format!("{tool}\n{}", sorted(arguments))))
 }
 
 fn sorted(value: &Value) -> Value {
