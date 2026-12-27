@@ -7,9 +7,11 @@ use laravel::ai::{
     self, InsufficientCredits, Next, Overloaded, PendingStep, ProviderError, RateLimited, StepResult, Usage,
 };
 use laravel::db;
+use laravel::http::client::Error as HttpError;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
+use laravel::task;
 use serde::Serialize;
 
 use crate::agent::run::MAX_MINUTES;
@@ -17,6 +19,7 @@ use crate::billing::prices;
 use crate::billing::wallet::{self, Cost, Work};
 use crate::config::facedive::Facedive;
 use crate::models::{AiTurn, Provider, UnpaidRequest};
+use crate::runs::powers::http::never_left;
 
 const CHARACTERS_PER_TOKEN: usize = 4;
 
@@ -38,7 +41,8 @@ pub async fn can_pay(user_id: Uuid) -> laravel::Result<bool> {
     Ok(wallet::left(user_id).await?.micros > 0)
 }
 
-/// Charges what a crash left behind, as an estimate.
+/// Charges what a crash left behind, as an estimate. A row that cannot be charged is reported and left, so that it
+/// holds up neither the others nor learning.
 pub async fn charge_left_behind() -> laravel::Result<()> {
     let before = laravel::now().timestamp() - ABANDONED_MINUTES.minutes();
     let left_behind = UnpaidRequest::query()
@@ -47,13 +51,16 @@ pub async fn charge_left_behind() -> laravel::Result<()> {
         .await?;
 
     for request in left_behind {
-        charge(&request, Cost::Estimated(request.micros)).await?;
+        if let Err(error) = charge(&request, Cost::Estimated(request.micros)).await {
+            laravel::report(error);
+        }
     }
 
     Ok(())
 }
 
 /// One request, from before it is sent until it is charged.
+#[derive(Clone)]
 pub struct Metered {
     row: UnpaidRequest,
     provider: Provider,
@@ -106,10 +113,10 @@ impl Metered {
         }
     }
 
-    /// The request failed. A provider that refused it did no work and asks nothing for it; after anything else, such as
-    /// silence or a cut connection, it may have worked and be billing us.
+    /// The request failed. A provider that refused it, or that it never reached, did no work and asks nothing for it;
+    /// after anything else, such as silence or a cut connection, it may have worked and be billing us.
     pub fn failed(&mut self, error: &laravel::Error) {
-        self.refused = self.streamed == 0 && self.real.is_none() && is_refusal(error);
+        self.refused = self.streamed == 0 && self.real.is_none() && (is_refusal(error) || never_reached(error));
     }
 
     /// Charges the request, unless it cost nothing.
@@ -166,6 +173,36 @@ fn is_refusal(error: &laravel::Error) -> bool {
             .is_some_and(|error| error.status.is_some())
 }
 
+/// No connection, or a request that could not be built. A timeout does not say which side of the sending it hit.
+fn never_reached(error: &laravel::Error) -> bool {
+    match error.downcast_ref::<HttpError>() {
+        Some(HttpError::Connection(connection)) => !connection.is_timeout() && never_left(connection),
+        Some(HttpError::Invalid(_)) => true,
+        _ => false,
+    }
+}
+
+/// What a request outside a turn reports that it used. Read between the steps, because an answer that does not fit its
+/// type is dropped, and its usage with it.
+#[derive(Clone, Default)]
+pub struct Reported(Arc<Mutex<Usage>>);
+
+impl Reported {
+    pub fn usage(&self) -> Usage {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl ai::Middleware for Reported {
+    async fn handle(&self, step: PendingStep, next: Next) -> laravel::Result<StepResult> {
+        let reported = self.clone();
+
+        Ok(next.run(step).await?.on_complete(move |answer| {
+            *reported.0.lock().unwrap_or_else(PoisonError::into_inner) = answer.usage.clone();
+        }))
+    }
+}
+
 /// A prompt of this many characters, for a request that may never report its own.
 pub fn prompt_of(characters: usize) -> Usage {
     Usage {
@@ -186,6 +223,8 @@ pub struct Meter {
     turn_id: Uuid,
     provider: Provider,
     now: Arc<Mutex<Now>>,
+    /// Held while a request is written down or charged, so that the end of the turn waits for it.
+    writing: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -205,6 +244,7 @@ impl Meter {
             turn_id: turn.id,
             provider: turn.provider,
             now: Arc::default(),
+            writing: Arc::default(),
         })
     }
 
@@ -226,14 +266,13 @@ impl Meter {
 
     /// The turn is over, however it ended: its last step is charged and no other can leave.
     pub async fn end(&self) -> laravel::Result<()> {
-        let (last, sent) = {
+        let _writing = self.writing.lock().await;
+        let sent = {
             let mut now = self.now();
             now.ended = true;
-            (now.request.take(), now.sent)
+            now.sent
         };
-        if let Some(request) = last {
-            request.close().await?;
-        }
+        self.charge_sent().await?;
 
         // Written for a step that never left, because the turn ended first.
         UnpaidRequest::query()
@@ -242,43 +281,59 @@ impl Meter {
             .await
             .map(drop)
     }
+
+    /// Charges the request that was sent. It stays in `now` until the charge is committed, so that one that fails is
+    /// tried again when the turn ends.
+    async fn charge_sent(&self) -> laravel::Result<()> {
+        let request = {
+            let now = self.now();
+            now.request
+                .clone()
+                .filter(|request| request.row.step.is_some_and(|step| step < now.sent))
+        };
+        if let Some(request) = request {
+            request.close().await?;
+            self.now().request = None;
+        }
+
+        Ok(())
+    }
+
+    /// Charges the step before and writes down the next one. `false` when that one must not be sent.
+    async fn prepare(&self, number: i32, model: &str, prompt: Usage) -> laravel::Result<bool> {
+        let _writing = self.writing.lock().await;
+        self.charge_sent().await?;
+        if self.now().ended {
+            return Ok(false);
+        }
+
+        let turn_step = Some((self.turn_id, number));
+        let Some(request) = Metered::open(self.user_id, turn_step, self.provider, model, prompt).await? else {
+            return Ok(false);
+        };
+        self.now().request = Some(request);
+
+        Ok(true)
+    }
 }
 
 impl ai::Middleware for Meter {
     async fn handle(&self, step: PendingStep, next: Next) -> laravel::Result<StepResult> {
-        let earlier = self.now().request.take();
-        if let Some(request) = earlier {
-            request.close().await?;
-        }
-
         let number = i32::try_from(step.number)?;
         let prompt = prompt_for(&step)?;
-        let opened = Metered::open(
-            self.user_id,
-            Some((self.turn_id, number)),
-            self.provider,
-            &step.model,
-            prompt,
-        )
-        .await?;
-        let Some(request) = opened else {
+        let (meter, model) = (self.clone(), step.model.clone());
+        // In a task of its own: a stop drops this future, and must not cut off a charge or a row half way.
+        let may_send = task::spawn(async move { meter.prepare(number, &model, prompt).await }).await??;
+        if !may_send {
             return Ok(StepResult::stop());
-        };
-        let unsent = {
+        }
+        {
             // Nothing is awaited from here until the request leaves, so the turn cannot end unnoticed in between.
             let mut now = self.now();
             if now.ended {
-                Some(request)
-            } else {
-                now.request = Some(request);
-                now.sent = number + 1;
-                None
+                return Ok(StepResult::stop());
             }
-        };
-        if let Some(request) = unsent {
-            // The turn ended while this was written, so it may have missed the row: nothing was sent.
-            request.row.delete().await?;
-            return Ok(StepResult::stop());
+            now.sent = number + 1;
         }
 
         let meter = self.clone();

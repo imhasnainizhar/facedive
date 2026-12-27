@@ -11,7 +11,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         "ALTER TABLE ai_turns ADD CONSTRAINT ai_turns_notice_code_valid CHECK (
             notice_code IS NULL OR notice_code IN (
                 'key_refused', 'no_credit', 'rate_limited', 'unavailable', 'declined', 'too_long',
-                'model_gone', 'no_key', 'step_limit', 'length_limit', 'interrupted', 'no_money', 'other'
+                'model_gone', 'no_key', 'step_limit', 'length_limit', 'interrupted', 'no_money', 'needs_pro', 'other'
             )
         )",
     )
