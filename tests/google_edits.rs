@@ -204,3 +204,33 @@ async fn a_change_made_while_a_creation_is_refused_is_sent_soon(app: Application
 
     Ok(())
 }
+
+#[laravel::test(app = google_app)]
+async fn a_new_length_is_not_put_on_a_start_that_google_moved(app: Application) -> laravel::Result<()> {
+    let user = connected(&app).await?;
+    let google = Google::new();
+    let _http = google.answer();
+    let id = review(&app, &user).await;
+    sync(&app).await?;
+    google.put(
+        &id.replace('-', ""),
+        json!({ "start": { "dateTime": "2027-03-11T10:30:00Z" } }),
+    );
+    sync(&app).await?;
+
+    // Only the end is sent; the start the panel showed comes along in `seen`.
+    let answer = app
+        .patch(format!("/events/{id}"))
+        .acting_as(&user)
+        .json(json!({
+            "endsAt": "2027-03-11T12:00:00Z",
+            "seen": { "startsAt": "2027-03-11T10:00:00Z", "endsAt": "2027-03-11T11:00:00Z" }
+        }))
+        .await;
+
+    let body = answer.assert_status(409).json();
+    assert_eq!(body["code"], "changed_in_google");
+    assert_eq!(body["item"]["startsAt"], "2027-03-11T10:30:00Z");
+
+    Ok(())
+}

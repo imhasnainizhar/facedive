@@ -51,7 +51,7 @@ type Integrations = { google: { ready: boolean; email: string | null; trouble: b
 | POST /slack/command, /slack/interact | Slack's form | 200 with a private answer | 401 on a bad signature |
 | POST /tasks/{id}/files, DELETE /tasks/{id}/files/{file} | { driveId, name, mime, link } | 201 { file }, 200 when it is already there; 204 | 404, 422, 409 too_many, 403 on Basic |
 
-PATCH /events/{id} may also carry `seen`: for each sent field, its value when the panel was opened. When a Google-linked event (one with an etag) now holds something else than `seen`, and it is not what was sent, nothing is saved: 409 `{ code: "changed_in_google", item }`. The page shows `item` and keeps what was typed in the other fields (GOO-06).
+PATCH /events/{id} may also carry `seen`: values of the event when the panel was opened, for each sent field, and for both its start and its end when either changes. Every field in `seen` is checked. When a Google-linked event (one with an etag) now holds something else, and it is not what was sent, nothing is saved: 409 `{ code: "changed_in_google", item }`. The page shows `item` and keeps what was typed in the other fields (GOO-06).
 
 ## Without Pro (platform, BR-PLN-02, 07)
 Ask through `User::limits_on()` and the paid check of billing. In self-host none of this applies.
@@ -87,6 +87,7 @@ Ask through `User::limits_on()` and the paid check of billing. In self-host none
 - **Every change after an event's first reads Google's copy first**, so what was changed there meanwhile wins (GOO-03). Our own writes leave a hash in the event's private property `facedive`; it tells them apart from a change made in Google.
 - **Sentences for the person (`told`) wait in the cache for 30 days.** Losing the cache loses them, never an event.
 - **Our own sign-in with Google (PKCE)** instead of the framework's Google login, which always asks for the profile as well.
+- **A connection that was started waits in the cache**, per company, person and `state`, for 10 minutes and is taken once. Not in the session: a request running beside it saves the session too and would drop it.
 - **Two Facedive accounts on one Google account**: disconnecting one probably ends the access of the other, because Google revokes by person and app. Accepted; the other is told that access was lost.
 - **Drive needs no token on our server.** The picker runs in the browser with the scope `drive.file`, and we store only what was picked. Rejected: reading files on the server, which nobody asked for yet.
 - **Names of files, events and Slack messages are data**, shown as text and given to the agent like titles.

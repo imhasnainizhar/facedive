@@ -1,5 +1,3 @@
-use laravel::prelude::*;
-
 use super::{Trouble, address, call};
 use crate::config::integrations::SlackApp;
 use crate::connect_flow;
@@ -21,26 +19,19 @@ pub struct Grant {
     pub rotates: bool,
 }
 
-pub fn start(session: &Session, app: SlackApp<'_>, user: &User, callback: String) -> String {
+pub async fn start(app: SlackApp<'_>, user: &User, callback: String) -> laravel::Result<String> {
     let params = [
         ("client_id", app.client_id),
         ("scope", "commands,chat:write"),
         ("redirect_uri", &callback),
     ];
 
-    connect_flow::start(
-        session,
-        PENDING,
-        user,
-        &address("/oauth/v2/authorize"),
-        &params,
-        &callback,
-    )
+    connect_flow::start(PENDING, user, &address("/oauth/v2/authorize"), &params, &callback).await
 }
 
 /// Turns what Slack sent back into access, once: the pending connection is gone afterwards, whatever the outcome.
-pub async fn finish(session: &Session, app: SlackApp<'_>, user: &User, answer: Answer) -> Result<Grant, Refusal> {
-    let (code, callback): (String, String) = connect_flow::take(session, PENDING, user, answer)?;
+pub async fn finish(app: SlackApp<'_>, user: &User, answer: Answer) -> Result<Grant, Refusal> {
+    let (code, callback): (String, String) = connect_flow::take(PENDING, user, answer).await?;
 
     let body = call(client().post(address("/api/oauth.v2.access")).form([
         ("client_id", app.client_id),
