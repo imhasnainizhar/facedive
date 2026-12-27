@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 
@@ -45,11 +45,11 @@ type Connections = { google: { ready: boolean; email: string | null; trouble: bo
 | GET /settings/connections | | page Settings, section connections, props connectionSettings: Connections | |
 | GET /google/connect, /google/callback | | to Google and back to Settings | back to Settings with a sentence |
 | DELETE /google | | 204 | |
-| POST /google/sync | | 202: the calendar asks on opening and every minute while in use | |
+| POST /google/sync | | 202 `{ told: string[] }`: the calendar asks on opening and every minute while in use, and shows each sentence once | |
 | GET /slack/connect, /slack/callback; DELETE /slack | | the same | |
 | PATCH /slack | { planMinute: number or null } | 200 | 422 |
 | POST /slack/command, /slack/interact | Slack's form | 200 with a private answer | 401 on a bad signature |
-| POST /tasks/{id}/files, DELETE /tasks/{id}/files/{file} | { driveId, name, mime, link } | 201 { file }; 204 | 404, 422, 409 too_many |
+| POST /tasks/{id}/files, DELETE /tasks/{id}/files/{file} | { driveId, name, mime, link } | 201 { file }, 200 when it is already there; 204 | 404, 422, 409 too_many, 403 on Basic |
 
 ## Decisions
 - **We ask Google for `calendar.events` only**, with offline access, and use the calendar called `primary`, so no list of calendars is needed. The email comes from the id token (`openid email`).
@@ -65,5 +65,9 @@ type Connections = { google: { ready: boolean; email: string | null; trouble: bo
 - **Slack scopes: `commands`, `chat:write`.** The plan goes to the person's id with `chat.postMessage`. Tokens are taken as lasting; a Slack app with token rotation on is refused at connecting, with a sentence.
 - **The Slack person is the one Slack itself names in the answer to connecting**, never a name typed in. The last link of a workspace to go also revokes its token.
 - **A command's receipt is Slack's trigger id**, written with the task in one transaction.
+- **Every change after an event's first reads Google's copy first**, so what was changed there meanwhile wins (GOO-03). Our own writes leave a hash in the event's private property `facedive`; it tells them apart from a change made in Google.
+- **Sentences for the person (`told`) wait in the cache for 30 days.** Losing the cache loses them, never an event.
+- **Our own sign-in with Google (PKCE)** instead of the framework's Google login, which always asks for the profile as well.
+- **Two Facedive accounts on one Google account**: disconnecting one probably ends the access of the other, because Google revokes by person and app. Accepted; the other is told that access was lost.
 - **Drive needs no token on our server.** The picker runs in the browser with the scope `drive.file`, and we store only what was picked. Rejected: reading files on the server, which nobody asked for yet.
 - **Names of files, events and Slack messages are data**, shown as text and given to the agent like titles.

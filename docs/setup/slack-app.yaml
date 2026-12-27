@@ -1,0 +1,42 @@
+# The Slack app of a Facedive installation. At https://api.slack.com/apps choose "Create New App", "From a manifest",
+# and paste this with calendar.example.com replaced by your own https address. Then copy the app's Client ID, Client
+# Secret and Signing Secret into SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and SLACK_SIGNING_SECRET.
+# To let people of other workspaces connect, also switch on public distribution under "Manage Distribution".
+display_information:
+  name: Facedive
+  description: Add tasks from Slack and get your plan for the day.
+features:
+  bot_user:
+    display_name: Facedive
+    always_online: true
+  # The daily plan arrives here.
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  slash_commands:
+    - command: /facedive
+      description: Add a task
+      usage_hint: buy milk tomorrow 15:00
+      url: https://calendar.example.com/slack/command
+      should_escape: false
+  shortcuts:
+    - type: message
+      name: Add to Facedive
+      callback_id: add_to_facedive
+      description: Make a task from this message
+oauth_config:
+  redirect_urls:
+    - https://calendar.example.com/slack/callback
+  scopes:
+    bot:
+      - commands
+      - chat:write
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: https://calendar.example.com/slack/interact
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  # Facedive refuses to connect an app with token rotation, and Slack cannot switch it off again.
+  token_rotation_enabled: false
