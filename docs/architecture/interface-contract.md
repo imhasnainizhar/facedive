@@ -1,6 +1,6 @@
 Rev: 9 | Updated: 2026-12-26
 
-# Interface contract, milestone 1
+# Interface contract
 
 Server: Laravel Rust 0.5.0 (crate `laravel-rust`), pinned exactly. Pages: Inertia with React and TypeScript. All routes are session-based with CSRF protection. The signed-in person comes from the session, never from the request.
 

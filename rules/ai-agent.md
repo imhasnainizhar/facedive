@@ -2,7 +2,7 @@ Rev: 2 | Updated: 2026-12-26
 
 # AI agent
 
-The agent is a chat beside the calendar that plans a person's time by changing their tasks and events. Runs of outside agents (Claude, OpenAI) on the calendar are a separate area: later-milestones.md.
+The agent is a chat beside the calendar that plans a person's time by changing their tasks and events. Runs of outside agents (Claude, OpenAI) on the calendar are a separate area: agent-runs.md.
 
 ## What it may do
 - BR-AGT-01 The agent may add, move and edit the person's tasks and events without asking. Every such change can be undone. (U-14)
