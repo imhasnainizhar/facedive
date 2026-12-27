@@ -1,5 +1,3 @@
-// The quiet line of a chat that led to a memory (BH-MEM-13).
-
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { settledFocus, useSay } from './status';

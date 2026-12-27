@@ -51,6 +51,12 @@ const EMPTY: AgentView = {
 
 export const isRunning = (turns: readonly Turn[]): boolean => turns.some((turn) => turn.status === 'running');
 
+/** What tells that a draft may have written more suggestions, or a deleted chat taken some away. */
+export function draftMark({ runningId, turns, chats }: AgentView): string {
+    const activity = turns.find(({ id }) => id === runningId)?.activity ?? '';
+    return `${runningId ?? ''} ${activity} ${chats.length}`;
+}
+
 /** True while any answer of this person runs, also when another chat is open (BR-AGT-20). */
 export const isBusy = ({ runningId, turns }: AgentView): boolean => runningId !== null || isRunning(turns);
 
@@ -390,7 +396,6 @@ export function createAgent({
         reach(turn.parts);
     }
 
-    /** "Plan my week": the panel opens with the turn that drafts it (BH-MEM-16). */
     async function planWeek(weekStart: string): Promise<void> {
         if (closed) return;
         touched = true;
@@ -448,6 +453,8 @@ export function createAgent({
 
     async function retry(turn: Turn): Promise<void> {
         if (closed || state.sending || isBusy(state)) return;
+        // Sent as an ordinary message, a draft would write on the calendar.
+        if (turn.draftWeek !== null) return planWeek(turn.draftWeek);
         set({ problem: null });
         const sentWith = retries.get(turn.id) ?? key();
         retries.set(turn.id, sentWith);

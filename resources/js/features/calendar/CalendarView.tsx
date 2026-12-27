@@ -8,7 +8,7 @@ import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from
 import { ReportedPanel } from '@/features/runs/ReportedPanel';
 import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
-import { useSuggestions } from '@/features/suggestions/store';
+import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
 import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
@@ -145,15 +145,17 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const agent = usePage<SharedProps>().props.agent;
     const agentOn = agent !== null;
     const weekEnd = addDays(weekStart, 6);
-    const drafted = useSuggestions(owner, agentOn ? { from: weekStart, to: weekEnd } : null);
-    // A suggestion lasts until the end of its day (BR-MEM-21).
-    const suggestions = useMemo(
-        () => drafted.suggestions.filter(({ dueOn }) => dueOn >= today && dueOn >= weekStart && dueOn <= weekEnd),
-        [drafted.suggestions, today, weekStart, weekEnd],
-    );
-    const [openedSuggestion, setOpenedSuggestion] = useState<string | null>(null);
-    const suggestion = suggestions.find(({ id }) => id === openedSuggestion) ?? null;
     const calendar = useRef<HTMLDivElement>(null);
+    const drafted = useWeekSuggestions({
+        owner,
+        days: agentOn ? { from: weekStart, to: weekEnd } : null,
+        weekStart,
+        weekEnd,
+        today,
+        calendar,
+        undoMs: UNDO_MS,
+    });
+    const { suggestions, opened: suggestion } = drafted;
     const [openedReport, setOpenedReport] = useState<Reported | null>(null);
     // As the latest poll has it; the copy stands in once it is no longer among the days shown.
     const shownReport = reported.find(({ id }) => id === openedReport?.id) ?? openedReport;
@@ -204,26 +206,26 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     function open(target: PanelTarget) {
         close();
         closeRun();
-        setOpenedSuggestion(null);
+        drafted.close();
         setOpened(newDraft(target));
     }
 
     function showRun(run: Run) {
         close();
-        setOpenedSuggestion(null);
+        drafted.close();
         openRun(run);
     }
 
     function showReported(schedule: Reported) {
         close();
         closeRun();
-        setOpenedSuggestion(null);
+        drafted.close();
         setOpenedReport(schedule);
     }
 
     function newRun(date: IsoDate) {
         close();
-        setOpenedSuggestion(null);
+        drafted.close();
         newRunAt(date, suggestedRunMinute(date, now));
     }
 
@@ -231,7 +233,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         if (kind === 'suggestion') {
             close();
             closeRun();
-            setOpenedSuggestion(id);
+            drafted.open(id);
             return;
         }
         if (kind === 'run') {
@@ -257,45 +259,6 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         // Without a model the panel says what is missing.
         if (agent?.ready === true) void actions.planWeek(weekStart);
         else actions.open();
-    }
-
-    /** The block that was pressed goes with its suggestion, so the focus goes to the calendar. */
-    function keepFocus() {
-        setTimeout(() => {
-            if ((document.activeElement ?? document.body) === document.body) calendar.current?.focus();
-        }, 0);
-    }
-
-    function accept(ids: string[]) {
-        void drafted.accept(ids).then((accepted) => {
-            if (accepted === null) return;
-            keepFocus();
-            if (!accepted.ok) return toast.show({ message: accepted.message });
-            const { changes, left } = accepted.value;
-            if (left > 0) {
-                toast.show({ message: `${left} could not be added. The time may be taken or past now.` });
-            }
-            if (changes.length === 0) return;
-            toast.show({
-                message: changes.length === 1 ? 'Added to your calendar' : `${changes.length} added to your calendar`,
-                durationMs: UNDO_MS,
-                action: {
-                    label: 'Undo',
-                    onPress: () =>
-                        void drafted.undo(changes).then((refused) => {
-                            if (refused !== null) toast.show({ message: refused });
-                        }),
-                },
-            });
-        });
-    }
-
-    function dismiss(ids: string[]) {
-        void drafted.dismiss(ids).then((outcome) => {
-            if (outcome === null) return;
-            keepFocus();
-            report(outcome);
-        });
     }
 
     function toggle(id: string) {
@@ -498,8 +461,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                         <SuggestionBar
                             ids={suggestions.map(({ id }) => id)}
                             busy={drafted.busy.size > 0}
-                            onAccept={accept}
-                            onDismiss={dismiss}
+                            failed={drafted.failed}
+                            onAccept={drafted.accept}
+                            onDismiss={drafted.dismiss}
+                            onRetry={drafted.retry}
                         />
                         <WeekGrid
                             columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
@@ -545,9 +510,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     key={suggestion.id}
                     suggestion={suggestion}
                     busy={drafted.busy.has(suggestion.id)}
-                    onAccept={() => accept([suggestion.id])}
-                    onDismiss={() => dismiss([suggestion.id])}
-                    onClose={() => setOpenedSuggestion(null)}
+                    onAccept={() => drafted.accept([suggestion.id])}
+                    onDismiss={() => drafted.dismiss([suggestion.id])}
+                    onClose={drafted.close}
                 />
             )}
 

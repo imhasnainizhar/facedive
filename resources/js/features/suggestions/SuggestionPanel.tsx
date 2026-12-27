@@ -1,5 +1,3 @@
-// One suggestion, opened: when it would be, why it is there, and the person's answer (BH-MEM-19, BH-MEM-20).
-
 import { Button } from '@/components/ui';
 import { clock, MINUTES_PER_DAY, shortDate } from '@/features/calendar/dates';
 import { PanelShell } from '@/features/calendar/ItemPanel';

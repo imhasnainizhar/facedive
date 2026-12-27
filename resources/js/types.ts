@@ -103,6 +103,7 @@ export type Turn = {
     activity: string | null;
     parts: Part[];
     notice: { code: NoticeCode; message: string } | null;
+    draftWeek: string | null;
     createdAt: string;
 };
 export type ProviderState = { id: Provider; connected: boolean; lastFour: string | null };
