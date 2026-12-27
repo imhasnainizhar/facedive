@@ -1,6 +1,6 @@
 // Settings > Memory: what Facedive remembers, and the person's say over it (BH-MEM-11, BH-MEM-15, BR-MEM-02).
 
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -13,7 +13,6 @@ import { settledFocus, useStatus } from '@/features/agent/status';
 import { isValidTimeZone, wallAt } from '@/features/calendar/zone';
 import { GONE, memoryApi } from '@/features/memory/api';
 import type { MemoryInput } from '@/features/memory/api';
-import { noteLearns } from '@/features/memory/online';
 import { loadMemorySettings, parseMemorySettings } from '@/features/memory/settings';
 import { sameSession, sessionNow } from '@/features/runs/session';
 import type { FieldErrors, Outcome } from '@/lib/http';
@@ -151,6 +150,7 @@ export function MemoryPane() {
     const question = useRef<HTMLDivElement>(null);
     const missing = data === null;
     const learns = data?.learns;
+    const sharedLearns = page.props.agent?.learns;
 
     useEffect(() => {
         if (!missing) return;
@@ -165,9 +165,10 @@ export function MemoryPane() {
         };
     }, [missing, version, attempt]);
 
+    // The note that the app is in use goes by the shared prop.
     useEffect(() => {
-        if (learns !== undefined) noteLearns(owner, learns);
-    }, [owner, learns]);
+        if (learns !== undefined && learns !== sharedLearns) router.replaceProp('agent.learns', learns);
+    }, [learns, sharedLearns]);
 
     const update = (next: (now: MemorySettingsProps) => MemorySettingsProps) =>
         setData((now) => (now === null ? now : next(now)));

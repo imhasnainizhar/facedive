@@ -5,7 +5,6 @@ import { ToastProvider, useToast } from '@/components/ui/Toast';
 import { resetModels } from '@/features/agent/models';
 import { closeAgent } from '@/features/agent/store';
 import { closeStore } from '@/features/calendar/store';
-import { closeBeat } from '@/features/memory/online';
 import { closeRuns } from '@/features/runs/store';
 import { closeSuggestions } from '@/features/suggestions/store';
 import { accentOfProps, applyAccent } from '@/features/settings/accent';
@@ -31,7 +30,6 @@ function EndOfSession({ first }: { first: string | null }) {
             closeRuns();
             closeAgent();
             closeSuggestions();
-            closeBeat();
             resetModels();
             endAccentPickers();
         };

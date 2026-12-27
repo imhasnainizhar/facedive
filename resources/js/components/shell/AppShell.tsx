@@ -125,9 +125,8 @@ function Sidebar({ current, name, onSettings, onAgent, onMemory }: SidebarProps)
 
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
-    const { props, version } = usePage<SharedProps>();
-    const { user, agent } = props;
-    useOnlineBeat(agent === null ? null : (user?.id ?? null), version ?? null);
+    const { user, agent } = usePage<SharedProps>().props;
+    useOnlineBeat(agent?.learns === true ? (user?.id ?? null) : null);
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);

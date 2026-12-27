@@ -3,7 +3,6 @@
 
 import { useEffect } from 'react';
 import { memoryApi } from './api';
-import { loadMemorySettings } from './settings';
 
 export const BEAT_MS = 10 * 60_000;
 
@@ -35,62 +34,33 @@ function lastBeatOf(owner: string): LastBeat {
 }
 
 type BeatOptions = {
-    /** Whether the person lets Facedive learn; null when that could not be read. */
-    readLearns: () => Promise<boolean | null>;
     send: () => Promise<unknown>;
     visible: () => boolean;
     last: LastBeat;
     now?: () => number;
 };
 
-export function createBeat({ readLearns, send, visible, last, now = Date.now }: BeatOptions) {
-    let learns: boolean | null = null;
-    let readAt = -Infinity;
-    let busy = false;
-    let ended = false;
-    const due = () => visible() && now() - last.read() >= BEAT_MS;
-
+export function createBeat({ send, visible, last, now = Date.now }: BeatOptions) {
     return {
         /** The person did something in the page. */
         async used(): Promise<void> {
-            if (ended || busy || learns === false || !due()) return;
-            busy = true;
-            if (learns === null && now() - readAt >= BEAT_MS) {
-                readAt = now();
-                const read = await readLearns();
-                // A switch pressed while this was on its way is newer.
-                learns ??= read;
-            }
-            if (!ended && learns === true && due()) {
-                last.write(now());
-                await send();
-            }
-            busy = false;
-        },
-        setLearns: (now: boolean) => {
-            learns = now;
-        },
-        end: () => {
-            ended = true;
+            if (!visible() || now() - last.read() < BEAT_MS) return;
+            last.write(now());
+            await send();
         },
     };
 }
 
 export type Beat = ReturnType<typeof createBeat>;
 
+/** Kept past the page it was made on, for a browser whose storage is switched off. */
 let current: { owner: string; beat: Beat } | null = null;
-let version: string | null = null;
 
 function beatOf(owner: string): Beat {
     if (current?.owner !== owner) {
-        current?.beat.end();
         current = {
             owner,
             beat: createBeat({
-                readLearns: async () => {
-                    const read = await loadMemorySettings(version);
-                    return read.ok ? read.body.learns : null;
-                },
                 send: () => memoryApi.noteOnline(),
                 visible: () => document.visibilityState === 'visible',
                 last: lastBeatOf(owner),
@@ -100,24 +70,15 @@ function beatOf(owner: string): Beat {
     return current.beat;
 }
 
-/** The switch in Settings was read or saved. */
-export const noteLearns = (owner: string, learns: boolean): void => beatOf(owner).setLearns(learns);
-
-export function closeBeat(): void {
-    current?.beat.end();
-    current = null;
-}
-
-/** `owner` is null where nothing is learned: signed out, or on the platform. */
-export function useOnlineBeat(owner: string | null, assetVersion: string | null): void {
+/** `owner` is null where nothing is noted: signed out, on the platform, or with learning off. */
+export function useOnlineBeat(owner: string | null): void {
     useEffect(() => {
         if (owner === null) return;
-        version = assetVersion;
         const used = () => void beatOf(owner).used();
         const options = { capture: true, passive: true };
         for (const type of USE) window.addEventListener(type, used, options);
         return () => {
             for (const type of USE) window.removeEventListener(type, used, options);
         };
-    }, [owner, assetVersion]);
+    }, [owner]);
 }

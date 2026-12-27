@@ -30,8 +30,11 @@ export type User = {
     plan: Plan | null; // null in self-host
 };
 export type Flash = { status: string | null };
-/** Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server. */
-export type AgentState = { ready: boolean; model: Model | null };
+/**
+ * Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server;
+ * `learns` that the person lets Facedive learn about them.
+ */
+export type AgentState = { ready: boolean; model: Model | null; learns: boolean };
 /** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved. */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
 export type SharedProps = {
