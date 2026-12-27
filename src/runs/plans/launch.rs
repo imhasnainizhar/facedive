@@ -7,13 +7,10 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
-use super::Snapshot;
-use crate::agent::refusal::conflict;
-use crate::models::{Repeats, Run, RunPlan, RunState, User};
+use super::{Snapshot, has_live_run, still_running};
+use crate::models::{Repeats, Run, RunPlan, User};
 use crate::runs::driver;
 use crate::runs::now;
-
-const STILL_RUNNING: &str = "An earlier run of this plan is still going. Try again when it has ended.";
 
 pub enum Started {
     Started(Run),
@@ -75,12 +72,8 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             return Err(laravel::abort(404));
         }
 
-        let going = Run::query()
-            .filter(Run::plan_id.eq(plan.id) & Run::state.is_in(RunState::LIVE))
-            .exists()
-            .await?;
-        if going {
-            return Err(conflict("still_running", STILL_RUNNING));
+        if has_live_run(&plan).await? {
+            return Err(still_running());
         }
 
         // Again takes the plan as it is now, so a fix made in the plan is what runs; a cancelled plan has only the run.
@@ -88,7 +81,7 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             (Some(run), Some(_)) => Snapshot::from(run),
             _ => Snapshot::from(&plan),
         };
-        // The run takes the plan's own slot, which has no row yet, so it takes the place of the key (a slot has no key).
+        // The run takes the plan's own slot, which has no row yet. It keeps the key too, so a retry finds it.
         let slot = match (&earlier, plan.repeats) {
             (None, Repeats::Never) => plan.next_on,
             _ => None,
@@ -101,7 +94,7 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: slot,
-            idempotency_key: slot.is_none().then_some(key),
+            idempotency_key: Some(key),
             starts_at,
             state,
             check_at,

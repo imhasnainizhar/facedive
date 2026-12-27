@@ -10,7 +10,7 @@ import { runsApi } from './api';
 import type { Failure, Outcome } from './api';
 import { REPEAT_LABEL, actionKey, dollars } from './runForm';
 import { sameSession, sessionNow } from './session';
-import { POWER_MARK, RUN_STATE, isLive, runWord } from './state';
+import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, runWord } from './state';
 import { closeRun, openRun, refreshRuns } from './store';
 import type { Run, RunDetail, RunPlan } from '@/types';
 
@@ -48,6 +48,21 @@ function useLoaded(run: Run): { loaded: Loaded | null; failure: Failure | null; 
     }, [run.id, run.planId, change]);
 
     return { loaded, failure, reload: () => setAgain((now) => now + 1) };
+}
+
+/** Whether a stop asked for at `askedAt` has gone unconfirmed for too long; turns true by itself. */
+function useStopLate(askedAt: string | null): boolean {
+    const [late, setLate] = useState(false);
+
+    useEffect(() => {
+        const wait = askedAt === null ? null : Date.parse(askedAt) + STOP_LATE_MS - Date.now();
+        setLate(wait !== null && wait <= 0);
+        if (wait === null || wait <= 0) return;
+        const timer = setTimeout(() => setLate(true), wait);
+        return () => clearTimeout(timer);
+    }, [askedAt]);
+
+    return late;
 }
 
 /** An address the page may link to: web addresses only. */
@@ -99,6 +114,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const model = detail?.model ?? plan?.model ?? null;
     const limit = detail?.spendLimitCents ?? plan?.spendLimitCents ?? null;
     const word = runWord(run);
+    const stopLate = useStopLate(run.stopping ? (detail?.stopRequestedAt ?? null) : null);
 
     async function act<T>(name: string, work: () => Promise<Outcome<T>>, then?: (value: T) => void) {
         if (working.current) return;
@@ -226,6 +242,12 @@ export function RunView({ run, timeZone, onEdit }: Props) {
             {own && run.state === 'stopped' ? (
                 <p className="px-2 text-ui text-secondary">
                     Stopped in Facedive. If your app had already started, Facedive could not stop the app itself.
+                </p>
+            ) : null}
+            {stopLate ? (
+                <p role="status" className="px-2 text-ui text-secondary">
+                    The provider has not confirmed the stop yet, so this run may still be working and costing money.
+                    Facedive keeps asking it to stop.
                 </p>
             ) : null}
             {run.state === 'waiting' && !run.stopping && detail !== null ? (

@@ -3,7 +3,7 @@
 import { parseDate, FIRST_YEAR, LAST_YEAR } from '../calendar/dates';
 import { newKey } from '../calendar/form';
 import { instantAt } from '../calendar/zone';
-import { storedPlan } from './api';
+import { GONE, storedPlan } from './api';
 import type { Failure, NewPlan, Outcome, PlanChanges, RunsApi } from './api';
 import { sameSession } from './session';
 import type { Power, Provider, Repeats, RunPlan } from '@/types';
@@ -293,3 +293,17 @@ export function keepForm(target: Target, form: KeptForm, session: number): void 
 export const peekForm = (target: Target): KeptForm | undefined => kept.get(keptKey(target));
 export const forgetForm = (target: Target): void => void kept.delete(keptKey(target));
 export const forgetForms = (): void => kept.clear();
+
+/**
+ * What became of the save a kept new run was left with. When its key made a plan, that plan is the answer and the form is
+ * forgotten: text typed over it would otherwise be saved over the plan. `null` when the form may come back as it was.
+ */
+export async function settleKept(api: Pick<RunsApi, 'planOfKey'>): Promise<Outcome<RunPlan | null>> {
+    const target: Target = { mode: 'create' };
+    const form = peekForm(target);
+    if (form === undefined) return { ok: true, value: null };
+    const made = await api.planOfKey(form.key.current());
+    if (!made.ok) return made.code === GONE ? { ok: true, value: null } : made;
+    if (peekForm(target) === form) forgetForm(target);
+    return made;
+}

@@ -44,7 +44,7 @@ pub struct Run {
     pub plan_id: Uuid,
     /// Set for a slot of the plan; the unique (plan_id, slot_on) lets a slot start one run (BR-RUN-03).
     pub slot_on: Option<Date>,
-    /// Set for Run now and Again, so a double click starts one run (BR-RUN-14).
+    /// Set for Run now and Again, so a double click or a retry starts one run (BR-RUN-03, BR-RUN-14).
     pub idempotency_key: Option<Uuid>,
     pub starts_at: Timestamp,
     pub title: String,
@@ -60,8 +60,11 @@ pub struct Run {
     pub connection_id: Option<Uuid>,
     /// Written before the work is sent, so a lost answer is never taken for "not sent".
     pub sent_at: Option<Timestamp>,
-    /// When the person pressed Stop or the time limit was reached; the 2 minutes to confirm it count from here.
+    /// When the person pressed Stop or the time limit was reached; the time to confirm it counts from here.
     pub stop_requested_at: Option<Timestamp>,
+    /// Whether the time limit asked for the stop, and not the person.
+    #[default]
+    pub timed_out: bool,
     /// How many times the provider was asked to stop. An interrupted session can end like one that finished.
     #[default]
     pub interrupts: i16,
@@ -95,18 +98,18 @@ impl Run {
             .or_abort(404)
     }
 
-    /// A live run of this person that needs their key for `provider` to be followed and stopped (BR-RUN-32).
-    pub async fn live_with_key(user: &User, provider: Provider) -> laravel::Result<Option<Run>> {
+    /// The live runs of this person that need their key for `provider` to be followed and stopped (BR-RUN-32).
+    pub async fn live_with_key(user: &User, provider: Provider) -> laravel::Result<Vec<Run>> {
         let power = match provider {
             Provider::Anthropic => PowerKind::Claude,
             Provider::Openai => PowerKind::Openai,
-            Provider::Google | Provider::Local => return Ok(None),
+            Provider::Google | Provider::Local => return Ok(Vec::new()),
         };
 
         Run::query()
             .filter(Run::user_id.eq(user.id) & Run::power.eq(power) & Run::state.is_in(RunState::LIVE))
             .order_by(Run::starts_at)
-            .first()
+            .get()
             .await
     }
 }

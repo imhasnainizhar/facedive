@@ -272,6 +272,60 @@ async fn cancelling_takes_back_only_work_no_app_has_taken(app: Application) -> l
 }
 
 #[laravel::test]
+async fn undo_offers_cancelled_work_again_within_the_hour_but_not_work_the_person_stopped(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+    eight_on_monday(&app);
+    let whole = plan_at_nine(&app, &owner, "Cancelled whole", "never").await;
+    let one_day = plan_at_nine(&app, &owner, "Cancelled today", "daily").await;
+    let stopped = plan_at_nine(&app, &owner, "Stopped by hand", "daily").await;
+    app.travel(1.hour());
+    claim_due().await?;
+    let by_hand = Run::query()
+        .filter(Run::plan_id.eq(stopped.parse::<Uuid>()?))
+        .first()
+        .await?
+        .or_abort(404)?;
+    app.post(format!("/runs/{}/stop", by_hand.id))
+        .acting_as(&owner)
+        .await
+        .assert_successful();
+    app.travel(1.minute());
+
+    let paths = [
+        format!("/run-plans/{whole}"),
+        format!("/run-plans/{one_day}/days/2027-01-04"),
+        format!("/run-plans/{stopped}"),
+    ];
+    for path in &paths {
+        app.delete(path).acting_as(&owner).await.assert_no_content();
+    }
+    app.travel(1.hour());
+    for path in &paths[..2] {
+        app.post(format!("{path}/restore"))
+            .acting_as(&owner)
+            .await
+            .assert_status(409)
+            .assert_json_path("code", "time_passed");
+    }
+    app.travel_to("2027-01-04T09:59:00Z".parse::<Timestamp>()?);
+    for path in &paths {
+        app.post(format!("{path}/restore")).acting_as(&owner).await.assert_ok();
+    }
+
+    let mut given = Vec::new();
+    while let Some(title) = take(&app, &token).await["title"].as_str() {
+        given.push(title.to_owned());
+    }
+    given.sort_unstable();
+    assert_eq!(given, ["Cancelled today", "Cancelled whole"]);
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn work_is_reached_only_by_the_app_that_took_it(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
     let stranger = person("stranger@example.com").await?;
