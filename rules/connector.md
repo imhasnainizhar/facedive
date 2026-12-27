@@ -28,7 +28,5 @@ A person adds Facedive as a connector in their own Claude or ChatGPT app. That a
 - BH-CON-20 Settings explains how to set up the repeating task in the app that asks what is due, with the words to paste.
 
 ## Other connections, later
-- BR-CON-02 Google Calendar sync goes both ways.
-- BR-CON-03 Facedive can add tasks from Slack and send the plan there.
-- BR-CON-04 A person can attach Google Drive files they pick. Facedive sees only those files, never the whole Drive. (U-27) `ASSUMED 2026-12-26`
+- Slack, Google Calendar and Google Drive (BR-CON-02 to 04): see slack-and-google.md.
 - BR-CON-05 Facedive is offered in the connector lists of the Claude and ChatGPT apps, once each has approved it. (U-26)
