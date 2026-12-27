@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-26
+Rev: 2 | Updated: 2026-12-26
 
 # Glossary
 
@@ -10,6 +10,8 @@ Rev: 1 | Updated: 2026-12-26
 - **Unscheduled**: a task with no date.
 - **Suggestion**: a time the agent proposes for a task, shown but not yet kept.
 - **Agent**: the AI inside Facedive.
+- **Run**: work handed to an outside agent at a time on the calendar.
+- **Routine**: something a person set up in their own Claude app that Facedive can start.
 - **Memory**: something Facedive has learned about a person. A *preference* lasts; an *episode* is one dated moment.
 - **Accent**: the highlight colour a person picks.
 - **Allowance**: AI usage included in Pro each month, counted at what it costs Facedive.
