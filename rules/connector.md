@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-27
+Rev: 2 | Updated: 2026-12-27
 
 # Connecting the Claude and ChatGPT apps
 
@@ -24,7 +24,10 @@ A person adds Facedive as a connector in their own Claude or ChatGPT app. That a
 ## Schedules and work in the person's own app
 - BR-RUN-08 A schedule a person made inside the Claude or ChatGPT app appears on the calendar only when that app reports it through the connector. It is labelled as reported, and we never claim the list is complete. (U-28)
 - BR-CON-18 A person can plan a run "in my own app". It waits at its time until the app asks what is due. The app then does it on the person's own plan and sends the result back. (U-30, U-31)
-- BR-CON-19 Such a run is given out once. If no app has asked for it an hour after its time, it is shown as failed: no app picked it up. If the app took it and sent nothing back within an hour, it is shown as handed over, not as done. `ASSUMED 2026-12-27`
+- BR-CON-19 Such a run is given out once. If no app has asked for it two hours after its time, it is shown as failed: no app picked it up. (Two, because an app's own repeating task may look only once an hour.) If the app took it and sent nothing back within an hour, it is shown as handed over, not as done. `ASSUMED 2026-12-27`
+- BR-CON-21 A result that comes later than that hour is still kept, and the run then shows as done. Only the connection that took the work can send its result. `ASSUMED 2026-12-27`
+- BR-CON-22 Stopping such a run ends it in Facedive. Facedive says that it cannot stop the app itself. `ASSUMED 2026-12-27`
+- BR-CON-23 An app reports its whole list of schedules each time, at most 50, and the new list replaces its old one. Disconnecting the app removes them. `ASSUMED 2026-12-27`
 - BH-CON-20 Settings explains how to set up the repeating task in the app that asks what is due, with the words to paste.
 
 ## Other connections, later
