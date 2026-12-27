@@ -26,6 +26,7 @@ import {
     peekForm,
     savePlan,
     serverErrors,
+    settleKept,
     valuesOfPlan,
 } from './runForm';
 import type { RunErrors, RunValues, Target } from './runForm';
@@ -102,7 +103,43 @@ function Row({
     );
 }
 
-export function RunForm({ target, seed, timeZone, onSaved }: Props) {
+/** The form. One that was left with a save in doubt first asks what became of it, and opens empty when it was stored. */
+export function RunForm(props: Props) {
+    const toast = useToast();
+    const [asking, setAsking] = useState(() => props.target.mode === 'create' && peekForm(props.target) !== undefined);
+    const [failure, setFailure] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!asking || failure !== null) return;
+        let current = true;
+        void settleKept(runsApi).then((settled) => {
+            if (!current) return;
+            if (!settled.ok) return setFailure(settled.message);
+            if (settled.value !== null)
+                toast.show({ message: `\u201c${settled.value.title}\u201d was saved after all.` });
+            setAsking(false);
+        });
+        return () => {
+            current = false;
+        };
+    }, [asking, failure, toast]);
+
+    if (!asking) return <RunFields {...props} />;
+    return failure === null ? (
+        <p role="status" className="px-6 pt-5 text-ui text-secondary sm:px-10">
+            Loading
+        </p>
+    ) : (
+        <div className="flex flex-col items-start gap-2 px-6 pt-5 sm:px-10">
+            <p role="alert" className="text-ui text-danger">
+                Could not check whether your last run was saved. {failure} What you typed is kept.
+            </p>
+            <Button onClick={() => setFailure(null)}>Try again</Button>
+        </div>
+    );
+}
+
+function RunFields({ target, seed, timeZone, onSaved }: Props) {
     const creating = target.mode === 'create';
     const { runs } = usePage<SharedProps>().props;
     const toast = useToast();

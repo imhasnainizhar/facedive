@@ -76,6 +76,7 @@ export function isRunDetail(value: unknown): value is RunDetail {
         isNullable(fields.model, isString) &&
         isNullable(fields.result, isString) &&
         isNullable(fields.url, isString) &&
+        isNullable(fields.stopRequestedAt, isDate) &&
         isNullable(fields.startedAt, isDate) &&
         isNullable(fields.finishedAt, isDate) &&
         isNullable(fields.costCents, isNumber) &&
@@ -160,6 +161,8 @@ export type RunsApi = {
     againRun: (id: string, key: string) => Promise<Outcome<RunDetail>>;
     createPlan: (plan: NewPlan) => Promise<Outcome<RunPlan>>;
     openPlan: (id: string) => Promise<Outcome<RunPlan>>;
+    /** The plan that a save with this key made, cancelled or not; the code is GONE when it made none. */
+    planOfKey: (key: string) => Promise<Outcome<RunPlan>>;
     editPlan: (id: string, changes: PlanChanges) => Promise<Outcome<RunPlan>>;
     cancelPlan: (id: string) => Promise<Outcome>;
     restorePlan: (id: string) => Promise<Outcome<RunPlan>>;
@@ -185,6 +188,7 @@ export const runsApi: RunsApi = {
     againRun: (id, key) => checked(send('POST', `/runs/${id}/again`, { key }), oneRun),
     createPlan: (plan) => checked(send('POST', '/run-plans', plan), onePlan),
     openPlan: (id) => checked(send('GET', `/run-plans/${id}`), onePlan),
+    planOfKey: (key) => checked(send('GET', `/run-plans/${key}?by=key`), onePlan),
     editPlan: (id, changes) => checked(send('PATCH', `/run-plans/${id}`, changes), onePlan),
     cancelPlan: (id) => done(send('DELETE', `/run-plans/${id}`)),
     restorePlan: (id) => checked(send('POST', `/run-plans/${id}/restore`), onePlan),
