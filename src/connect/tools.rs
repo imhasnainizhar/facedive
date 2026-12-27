@@ -293,7 +293,8 @@ pub fn list() -> Vec<Tool> {
                 },
                 "required": ["schedules"],
             }),
-            annotations: EDIT,
+            // It overwrites only what this app reported itself, nothing of the person's.
+            annotations: ASK,
         },
     ]
 }
