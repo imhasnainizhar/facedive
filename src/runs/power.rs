@@ -115,23 +115,44 @@ impl Power for Session {
     }
 }
 
+impl Session {
+    fn claude(key: String) -> Self {
+        Self::Claude(Claude {
+            base_url: base_url(claude::BASE_URL),
+            key,
+        })
+    }
+
+    fn openai(key: String) -> Self {
+        Self::OpenAi(OpenAi {
+            base_url: base_url(openai::BASE_URL),
+            key,
+        })
+    }
+}
+
+/// Whether `key` can see the session of `run`, so that the run can still be followed and stopped with it (BR-RUN-32).
+/// `Err` when the provider gave no usable answer.
+pub async fn sees_session(run: &Run, key: &str) -> Result<bool, Trouble> {
+    let session = match run.power {
+        PowerKind::Claude => Session::claude(key.to_owned()),
+        PowerKind::Openai => Session::openai(key.to_owned()),
+        // A routine is fired with its own token, and its session is not followed.
+        PowerKind::ClaudeApp => return Ok(false),
+    };
+
+    match session.was_sent(run).await {
+        Ok(_) => Ok(true),
+        Err(Trouble::No(_)) => Ok(false),
+        Err(trouble) => Err(trouble),
+    }
+}
+
 /// The adapter for a run, built from the person's key or routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
 pub async fn choose(run: &Run) -> Result<Way, Trouble> {
     match run.power {
-        PowerKind::Claude => {
-            let key = key_of(run, Provider::Anthropic).await?;
-            Ok(Way::Session(Session::Claude(Claude {
-                base_url: base_url(claude::BASE_URL),
-                key,
-            })))
-        }
-        PowerKind::Openai => {
-            let key = key_of(run, Provider::Openai).await?;
-            Ok(Way::Session(Session::OpenAi(OpenAi {
-                base_url: base_url(openai::BASE_URL),
-                key,
-            })))
-        }
+        PowerKind::Claude => Ok(Way::Session(Session::claude(key_of(run, Provider::Anthropic).await?))),
+        PowerKind::Openai => Ok(Way::Session(Session::openai(key_of(run, Provider::Openai).await?))),
         PowerKind::ClaudeApp => {
             let routine = match run.routine_id {
                 Some(id) => ClaudeRoutine::owned(run.user_id, id).await.map_err(later)?,
