@@ -57,6 +57,8 @@ GET /runs also answers `reported: Reported[]`, those whose next_at is in the day
 - **The driver claims an `own_app` slot like any other** and only moves it on when time runs out. It calls no provider, so `own_app` has no Power implementation. Overlap, Run now, Again, cancel and missed work as for every run.
 - **Offered counts as started for edits**: the app gets the words as they were at its time, and a change holds for the runs after it. Cancelling the plan or that day withdraws an offer nobody took.
 - **Sending the same result again is answered as saved**; a different one is refused.
+- **Ending a connection hands its unfinished runs over in the same transaction**; `RunDetail` says when the app is gone, and the disconnect question says how many runs are under way.
+- **A report keeps the id of a schedule with the same name**, so an open panel and the focus stay where they are.
 - **Rejected: showing it as `waiting`**, which means the person must act.
 
 
