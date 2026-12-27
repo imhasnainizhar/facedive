@@ -13,4 +13,6 @@ pub struct Allowance {
     #[default]
     pub used_micros: i64,
     pub invoice_id: String,
+    /// Its bill was refunded or disputed in full (BR-PLN-18).
+    pub ended_at: Option<Timestamp>,
 }

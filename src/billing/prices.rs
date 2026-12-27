@@ -1,5 +1,5 @@
 //! The AI providers' list prices and the cost of one step (BR-PLN-11). A model that is not in the table has no
-//! price, so the platform does not offer it. Nothing is worked out from a similar name.
+//! price. Nothing is worked out from a similar name.
 
 use laravel::ai::Usage;
 
@@ -72,7 +72,6 @@ pub fn cost(provider: Provider, model: &str, usage: &Usage) -> Option<i64> {
     Some(i64::try_from(total / TOKENS_PER_PRICE).unwrap_or(i64::MAX))
 }
 
-/// Whether the platform can offer this model.
 pub fn has_price(provider: Provider, model: &str) -> bool {
     price_of(provider, model).is_some()
 }

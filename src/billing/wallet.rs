@@ -1,25 +1,24 @@
 //! What a person has left to spend on AI, and the only code that changes it.
 //!
-//! Every change locks the person's wallet row first, so changes of one person's money happen one after another, and
-//! writes an entry with a unique source, so repeating a change does nothing. Each function joins the caller's
-//! transaction (`db::transaction` is ambient).
+//! Every change locks the person's wallet row first, so changes of one person's money happen one after another, and a
+//! repeat does not count twice. Each function joins the caller's transaction (`db::transaction` is ambient).
 
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use serde::Serialize;
 
 use super::{ALLOWANCE_MICROS, CreditPack};
 use crate::models::{Allowance, CreditEntry, CreditKind, RunHold, UsageEntry, UsageKind, User, Wallet};
 
-/// A person's money at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Left {
     /// What new AI work may spend: allowance and credits without what is set aside for runs. Never below zero, and
     /// zero on Basic, where credits wait (BR-PLN-17).
     pub micros: i64,
-    /// `None` when no paid month is under way.
+    /// `None` on Basic, and when no paid month is under way.
     pub allowance: Option<MonthlyUse>,
     /// Below zero after credits that were used already were taken back.
     pub credit_micros: i64,
@@ -30,6 +29,30 @@ pub struct Left {
 pub struct MonthlyUse {
     pub granted_micros: i64,
     pub used_micros: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoneyState {
+    Ok,
+    Low,
+    Paused,
+}
+
+impl Left {
+    /// What the chat says about it (BH-PLN-21).
+    pub fn state(&self) -> MoneyState {
+        // A month that is not paid yet has no allowance, so all of it counts as used.
+        let mostly_used = self
+            .allowance
+            .is_none_or(|month| month.used_micros * 100 >= month.granted_micros * 80);
+
+        match self.micros {
+            0 => MoneyState::Paused,
+            _ if mostly_used => MoneyState::Low,
+            _ => MoneyState::Ok,
+        }
+    }
 }
 
 /// AI work other than a run, named so that each piece is charged once.
@@ -55,7 +78,6 @@ pub enum Cost {
     Estimated(i64),
 }
 
-/// Credits that go back with the money that paid for them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakenBack {
     Refund,
@@ -71,14 +93,14 @@ impl TakenBack {
     }
 }
 
-/// What the person can still spend. Ask before each step and before a run is offered.
 pub async fn left(user_id: Uuid) -> laravel::Result<Left> {
     let user = User::find(user_id).await?.or_abort(404)?;
     let money = Money::of(user_id).await?;
+    let on_pro = !user.limits_on();
 
     Ok(Left {
-        micros: if user.limits_on() { 0 } else { money.free().max(0) },
-        allowance: money.allowance_id.is_some().then_some(MonthlyUse {
+        micros: if on_pro { money.free().max(0) } else { 0 },
+        allowance: (on_pro && money.allowance_id.is_some()).then_some(MonthlyUse {
             granted_micros: money.granted_micros,
             used_micros: money.used_micros,
         }),
@@ -95,11 +117,11 @@ pub async fn charge(user_id: Uuid, work: Work, model: &str, cost: Cost) -> larav
     let (kind, source) = work.kind_and_source();
 
     db::transaction(async |_| {
-        lock(user_id).await?;
+        let wallet = lock(user_id).await?;
 
         match entry_of(user_id, kind, &source).await? {
             Some(first) => Ok(first),
-            None => take(user_id, kind, &source, model, cost).await,
+            None => take(&wallet, kind, &source, model, cost, 0).await,
         }
     })
     .await
@@ -125,6 +147,7 @@ pub async fn hold(user_id: Uuid, run_id: Uuid, micros: i64) -> laravel::Result<b
             run_id: run_id,
             user_id: user_id,
             micros: micros,
+            credits_only: Money::of(user_id).await?.month_ended,
         })
         .await?;
 
@@ -139,7 +162,7 @@ pub async fn release(user_id: Uuid, run_id: Uuid) -> laravel::Result<()> {
         lock(user_id).await?;
 
         if let Some(hold) = hold_of(user_id, run_id).await? {
-            hold.delete().await?;
+            end_hold(hold).await?;
         }
 
         Ok(())
@@ -159,7 +182,7 @@ pub async fn settle(
     let source = run_id.to_string();
 
     db::transaction(async |_| {
-        lock(user_id).await?;
+        let wallet = lock(user_id).await?;
 
         if let Some(first) = entry_of(user_id, UsageKind::Run, &source).await? {
             return Ok(Some(first));
@@ -171,11 +194,14 @@ pub async fn settle(
             (None, Some(hold)) => Cost::Estimated(hold.micros),
             (None, None) => return Ok(None),
         };
-        if let Some(hold) = hold {
-            hold.delete().await?;
-        }
+        let kept = match hold {
+            Some(hold) => end_hold(hold).await?,
+            None => 0,
+        };
 
-        take(user_id, UsageKind::Run, &source, model, cost).await.map(Some)
+        take(&wallet, UsageKind::Run, &source, model, cost, kept)
+            .await
+            .map(Some)
     })
     .await
 }
@@ -220,12 +246,6 @@ pub async fn add_credits(user_id: Uuid, pack: CreditPack, payment_intent: &str) 
     change_credits(user_id, CreditKind::Purchase, payment_intent, pack.micros()).await
 }
 
-/// Takes `micros` of credits back after a refund or a dispute, below zero when they were used (BR-PLN-18). `source` is
-/// unique to this change. `false` when it was made before.
-pub async fn take_back(user_id: Uuid, why: TakenBack, source: &str, micros: i64) -> laravel::Result<bool> {
-    change_credits(user_id, why.kind(), source, -micros).await
-}
-
 /// Takes back or gives back until as many credits of a purchase are gone as `away_micros`, the part of its money that
 /// is not with us now, and never more than were bought (BR-PLN-18). So refunds and disputes of one purchase add up to
 /// the same in any order. `why` and `id` are the refund or dispute that brought the news. `false` when nothing changed.
@@ -256,40 +276,64 @@ pub async fn match_money_back(
             .collect();
         let taken = -earlier.iter().map(|entry| entry.micros).sum::<i64>();
         let more = away_micros.min(purchase.micros) - taken;
-        // One refund can lead to several changes, for example when it frees what a dispute could not take.
+        // Numbered, because one refund or dispute can bring more than one change, and a repeated source is dropped.
         let source = format!("{of_purchase}{id}:{}", earlier.len() + 1);
+
+        let kind = if more > 0 { why.kind() } else { CreditKind::Returned };
 
         match more {
             0 => Ok(false),
-            1.. => take_back(user_id, why, &source, more).await,
-            _ => change_credits(user_id, CreditKind::Returned, &source, -more).await,
+            _ => change_credits(user_id, kind, &source, -more).await,
         }
     })
     .await
 }
 
-/// Ends what is left of the allowance that a bill paid for once that bill is refunded in full, and starts it again if
-/// the refund failed (BR-PLN-18). What is used or set aside for runs stays.
-pub async fn refund_month(user_id: Uuid, invoice_id: &str, in_full: bool) -> laravel::Result<()> {
+/// Ends what is left of the allowance that a bill paid for, once that bill is refunded or disputed in full (BR-PLN-18).
+/// What is used stays, and what is set aside for runs stays for those runs only.
+pub async fn end_month(user_id: Uuid, invoice_id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         lock(user_id).await?;
 
-        let held = Money::of(user_id).await?.held_micros;
         let month = Allowance::query()
-            .filter(Allowance::user_id.eq(user_id) & Allowance::invoice_id.eq(invoice_id))
+            .filter(
+                Allowance::user_id.eq(user_id) & Allowance::invoice_id.eq(invoice_id) & Allowance::ended_at.is_null(),
+            )
             .first()
             .await?;
-        if let Some(mut month) = month {
-            let granted = if in_full {
-                month.granted_micros.min(month.used_micros + held)
-            } else {
-                ALLOWANCE_MICROS
-            };
-            update!(month {
-                granted_micros: granted
-            })
+        let Some(mut month) = month else {
+            return Ok(());
+        };
+        let held: Option<i64> = RunHold::query()
+            .filter(RunHold::user_id.eq(user_id) & RunHold::credits_only.eq(false))
+            .sum(RunHold::micros)
             .await?;
-        }
+        let granted = month.granted_micros.min(month.used_micros + held.unwrap_or(0));
+        update!(month {
+            granted_micros: granted,
+            ended_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+
+        Ok(())
+    })
+    .await
+}
+
+/// Undoes [`end_month`]: the refund failed or the dispute was won. Does nothing to a month that did not end.
+pub async fn restore_month(user_id: Uuid, invoice_id: &str) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        lock(user_id).await?;
+
+        update!(Allowance::query().filter(
+            Allowance::user_id.eq(user_id)
+                & Allowance::invoice_id.eq(invoice_id)
+                & Allowance::ended_at.is_not_null()
+        ) {
+            granted_micros: ALLOWANCE_MICROS,
+            ended_at: None,
+        })
+        .await?;
 
         Ok(())
     })
@@ -336,26 +380,55 @@ async fn change_credits(user_id: Uuid, kind: CreditKind, source: &str, micros: i
     .await
 }
 
-/// Takes a cost that was not taken before. The wallet is locked by the caller.
-async fn take(user_id: Uuid, kind: UsageKind, source: &str, model: &str, cost: Cost) -> laravel::Result<UsageEntry> {
+/// Ends a hold. Answers with what a month that ended had kept for it: that goes with the hold, so no other work can
+/// spend it.
+async fn end_hold(hold: RunHold) -> laravel::Result<i64> {
+    let money = Money::of(hold.user_id).await?;
+    let kept = if money.month_ended && !hold.credits_only {
+        hold.micros.min(money.granted_micros - money.used_micros)
+    } else {
+        0
+    };
+    hold.delete().await?;
+    if let Some(allowance_id) = money.allowance_id.filter(|_| kept > 0) {
+        update!(Allowance::query().filter(Allowance::id.eq(allowance_id)) { granted_micros -= kept }).await?;
+    }
+
+    Ok(kept)
+}
+
+/// Takes a cost that was not taken before. `kept` is what [`end_hold`] answered: all that a month that ended gives.
+async fn take(
+    wallet: &Wallet,
+    kind: UsageKind,
+    source: &str,
+    model: &str,
+    cost: Cost,
+    kept: i64,
+) -> laravel::Result<UsageEntry> {
+    let user_id = wallet.user_id;
     let (micros, estimated) = match cost {
         Cost::Real(micros) => (micros, false),
         Cost::Estimated(micros) => (micros, true),
     };
     let money = Money::of(user_id).await?;
-    let charged = micros.min(money.free().max(0));
-    let from_allowance = charged.min(money.granted_micros - money.used_micros);
+    let charged = micros.min((money.free() + kept).max(0));
+    let from_allowance = charged.min(if money.month_ended {
+        kept
+    } else {
+        money.granted_micros - money.used_micros
+    });
+    let kept_and_used = if money.month_ended { from_allowance } else { 0 };
     let from_credits = charged - from_allowance;
 
     if let Some(allowance_id) = money.allowance_id {
-        update!(Allowance::query().filter(Allowance::id.eq(allowance_id)) { used_micros += from_allowance }).await?;
+        update!(Allowance::query().filter(Allowance::id.eq(allowance_id)) {
+            granted_micros += kept_and_used,
+            used_micros += from_allowance,
+        })
+        .await?;
     }
-    if from_credits > 0 {
-        let source = format!("{}:{source}", kind_name(kind));
-        change_credits(user_id, CreditKind::Use, &source, -from_credits).await?;
-    }
-
-    create!(UsageEntry {
+    let entry = create!(UsageEntry {
         user_id: user_id,
         kind: kind,
         source: source,
@@ -365,15 +438,12 @@ async fn take(user_id: Uuid, kind: UsageKind, source: &str, model: &str, cost: C
         from_credits: from_credits,
         estimated: estimated,
     })
-    .await
-}
-
-fn kind_name(kind: UsageKind) -> &'static str {
-    match kind {
-        UsageKind::Turn => "turn",
-        UsageKind::Learning => "learning",
-        UsageKind::Run => "run",
+    .await?;
+    if from_credits > 0 {
+        change_credits(user_id, CreditKind::Use, &entry.id.to_string(), -from_credits).await?;
     }
+
+    Ok(entry)
 }
 
 async fn entry_of(user_id: Uuid, kind: UsageKind, source: &str) -> laravel::Result<Option<UsageEntry>> {
@@ -393,10 +463,12 @@ async fn hold_of(user_id: Uuid, run_id: Uuid) -> laravel::Result<Option<RunHold>
 /// The three parts of `left`, read in one statement so that they belong to the same moment.
 #[derive(db::FromRow)]
 struct Money {
-    /// The month under way; without one, granted and used are zero.
+    /// The month under way, or the one before it while its renewal is being paid (BR-PLN-24).
     allowance_id: Option<Uuid>,
     granted_micros: i64,
     used_micros: i64,
+    /// Its bill was refunded or disputed in full; what is left of it belongs to runs that had set it aside.
+    month_ended: bool,
     credit_micros: i64,
     held_micros: i64,
 }
@@ -404,17 +476,26 @@ struct Money {
 impl Money {
     async fn of(user_id: Uuid) -> laravel::Result<Money> {
         let now = laravel::now().timestamp();
+        let day_ago = now - 24.hours();
 
+        // A renewal is being paid while the subscription is `active`: a try that fails makes it `past_due`.
         db::query!(
             "SELECT month.id AS allowance_id,
                     coalesce(month.granted_micros, 0) AS granted_micros,
                     coalesce(month.used_micros, 0) AS used_micros,
+                    month.ended_at IS NOT NULL AS month_ended,
                     coalesce((SELECT credit_micros FROM wallets WHERE user_id = {user_id}), 0) AS credit_micros,
                     (SELECT coalesce(sum(micros), 0)::bigint FROM run_holds WHERE user_id = {user_id}) AS held_micros
              FROM (SELECT 1) AS always
              LEFT JOIN (
-                 SELECT id, granted_micros, used_micros FROM allowances
-                 WHERE user_id = {user_id} AND period_start <= {now} AND period_end > {now}
+                 SELECT id, granted_micros, used_micros, ended_at FROM allowances
+                 WHERE user_id = {user_id} AND period_start <= {now} AND (
+                     period_end > {now} OR (period_end > {day_ago} AND EXISTS (
+                         SELECT 1 FROM subscriptions
+                         WHERE subscriptions.user_id = {user_id} AND subscriptions.status = 'active'
+                             AND NOT (subscriptions.cancel_at_period_end AND subscriptions.period_end <= {now})
+                     ))
+                 )
                  ORDER BY period_start DESC
                  LIMIT 1
              ) AS month ON true"
@@ -424,7 +505,7 @@ impl Money {
         .or_abort(500)
     }
 
-    /// Below zero after credits were taken back.
+    /// Below zero when credits were taken back, or a hold outlasts its month.
     fn free(&self) -> i64 {
         self.granted_micros - self.used_micros + self.credit_micros - self.held_micros
     }
