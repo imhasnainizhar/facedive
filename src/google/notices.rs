@@ -7,7 +7,7 @@ use laravel::str::Uuid;
 
 const MOST: usize = 20;
 
-pub const UNREACHABLE: &str = "Google Calendar cannot be reached right now. Facedive keeps trying.";
+pub const UNREACHABLE: &str = "Google Calendar can't be reached right now. Facedive keeps trying.";
 
 #[derive(Clone, Copy, Debug)]
 pub enum Notice {

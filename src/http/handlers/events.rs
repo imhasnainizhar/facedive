@@ -1,8 +1,8 @@
 use laravel::prelude::*;
 
-use crate::http::payloads::{EventEnvelope, EventPayload};
+use crate::http::payloads::{ChangedInGooglePayload, EventEnvelope, EventPayload};
 use crate::models::{Event, User};
-use crate::planner::events::{self, Creation, EditEvent, NewEvent};
+use crate::planner::events::{self, Creation, EditEvent, NewEvent, Saved, Seen};
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -14,14 +14,36 @@ pub async fn store(
     })
 }
 
+/// The body of an update besides the fields of `EditEvent`.
+#[laravel::input]
+struct Panel {
+    seen: Option<Seen>,
+}
+
 pub async fn update(
     Params(id): Params<String>,
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<EditEvent>,
+    request: Request,
 ) -> laravel::Result<Response> {
-    let edited = events::edit(&user, &id, &input).await?;
+    let input: EditEvent = request.parse()?;
+    let Panel { seen } = request.parse()?;
 
-    Ok(shown(&edited.after, StatusCode::OK))
+    let saved = match seen {
+        Some(seen) => events::edit_seen(&user, &id, &input, &seen).await?,
+        None => Saved::Edited(Box::new(events::edit(&user, &id, &input).await?)),
+    };
+
+    Ok(match saved {
+        Saved::Edited(edited) => shown(&edited.after, StatusCode::OK),
+        Saved::ChangedInGoogle(event) => (
+            StatusCode::CONFLICT,
+            Json(ChangedInGooglePayload {
+                code: "changed_in_google",
+                item: EventPayload::from(&*event),
+            }),
+        )
+            .into_response(),
+    })
 }
 
 pub async fn destroy(

@@ -38,6 +38,21 @@ pub struct EditEvent {
     pub ends_at: Sometimes<Timestamp>,
 }
 
+/// What a panel was opened with, for the fields it sends.
+#[laravel::input]
+#[serde(rename_all = "camelCase")]
+pub struct Seen {
+    pub title: Option<String>,
+    pub starts_at: Option<Timestamp>,
+    pub ends_at: Option<Timestamp>,
+}
+
+pub enum Saved {
+    Edited(Box<Edited<Event>>),
+    /// Nothing was saved: the event as it is now.
+    ChangedInGoogle(Box<Event>),
+}
+
 pub enum Creation {
     Created(Event),
     /// The key was used before: the event it made, unchanged.
@@ -90,30 +105,69 @@ pub async fn edit(user: &User, id: &str, input: &EditEvent) -> laravel::Result<E
     db::transaction(async |_| {
         let before = Event::lock_live(user, id).await?;
         only_editable(&before)?;
-        let mut event = before.clone();
 
-        let title = input.title.present().cloned().unwrap_or_else(|| event.title.clone());
-        let starts_at = input.starts_at.present().copied().unwrap_or(event.starts_at);
-        let ends_at = input.ends_at.present().copied().unwrap_or(event.ends_at);
-
-        check_times(user, starts_at, ends_at)?;
-        if event.all_day {
-            check_midnights(user, starts_at, ends_at)?;
-        }
-
-        update!(event {
-            title,
-            starts_at,
-            ends_at
-        })
-        .await?;
-        if (&event.title, event.starts_at, event.ends_at) != (&before.title, before.starts_at, before.ends_at) {
-            send_to_google(user, &mut event).await?;
-        }
-
-        Ok(Edited { before, after: event })
+        change(user, before, input).await
     })
     .await
+}
+
+/// `edit` for a panel that may be out of date: what Google changed since it was opened is not written over (BR-GOO-06).
+/// Compared under the lock that the write holds, so a sync cannot slip between.
+pub async fn edit_seen(user: &User, id: &str, input: &EditEvent, seen: &Seen) -> laravel::Result<Saved> {
+    input.validate().await?;
+
+    db::transaction(async |_| {
+        let before = Event::lock_live(user, id).await?;
+        only_editable(&before)?;
+        if changed_in_google(&before, input, seen) {
+            return Ok(Saved::ChangedInGoogle(Box::new(before)));
+        }
+
+        change(user, before, input).await.map(Box::new).map(Saved::Edited)
+    })
+    .await
+}
+
+/// A field that was sent holds neither what the panel showed nor what it asks for. Only an event Google has can differ.
+fn changed_in_google(event: &Event, sent: &EditEvent, seen: &Seen) -> bool {
+    fn differs<T: PartialEq>(stored: T, seen: Option<T>, sent: Option<T>) -> bool {
+        seen.zip(sent)
+            .is_some_and(|(seen, sent)| stored != seen && stored != sent)
+    }
+
+    event.google_etag.is_some()
+        && (differs(
+            // Requests arrive trimmed, and a title that Google's was cut to may end in a space.
+            event.title.trim(),
+            seen.title.as_deref(),
+            sent.title.present().map(String::as_str),
+        ) || differs(event.starts_at, seen.starts_at, sent.starts_at.present().copied())
+            || differs(event.ends_at, seen.ends_at, sent.ends_at.present().copied()))
+}
+
+async fn change(user: &User, before: Event, input: &EditEvent) -> laravel::Result<Edited<Event>> {
+    let mut event = before.clone();
+
+    let title = input.title.present().cloned().unwrap_or_else(|| event.title.clone());
+    let starts_at = input.starts_at.present().copied().unwrap_or(event.starts_at);
+    let ends_at = input.ends_at.present().copied().unwrap_or(event.ends_at);
+
+    check_times(user, starts_at, ends_at)?;
+    if event.all_day {
+        check_midnights(user, starts_at, ends_at)?;
+    }
+
+    update!(event {
+        title,
+        starts_at,
+        ends_at
+    })
+    .await?;
+    if (&event.title, event.starts_at, event.ends_at) != (&before.title, before.starts_at, before.ends_at) {
+        send_to_google(user, &mut event).await?;
+    }
+
+    Ok(Edited { before, after: event })
 }
 
 pub async fn delete(user: &User, id: &str) -> laravel::Result<Event> {

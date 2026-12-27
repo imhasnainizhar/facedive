@@ -71,6 +71,13 @@ impl From<&Event> for EventPayload {
     }
 }
 
+/// 409 to an update from a panel that Google's copy has overtaken.
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangedInGooglePayload {
+    pub code: &'static str,
+    pub item: EventPayload,
+}
+
 #[derive(Debug, Serialize)]
 pub struct LimitPayload {
     pub used: u32,

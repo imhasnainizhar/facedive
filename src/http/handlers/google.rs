@@ -64,8 +64,11 @@ pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Resul
 pub async fn sync(Authenticated(user): Authenticated<User>) -> laravel::Result<(StatusCode, Json<Value>)> {
     link::wake(user.id).await?;
 
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({ "told": notices::take(user.id).await? })),
-    ))
+    let mut told = notices::take(user.id).await?;
+    // It can wait long for the calendar to ask, and is not said once it is over.
+    if !link::is_unavailable(user.id).await? {
+        told.retain(|sentence| sentence != notices::UNREACHABLE);
+    }
+
+    Ok((StatusCode::ACCEPTED, Json(json!({ "told": told }))))
 }
