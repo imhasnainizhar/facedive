@@ -43,6 +43,11 @@ pub fn configure() -> ApplicationBuilder {
                 .every(5.minutes(), billing::sync::tick)
                 .name("billing")
                 .when(|host| host.is_server());
+            ticks
+                .every(24.hours(), billing::sync::catch_up)
+                .name("billing-news")
+                .immediately()
+                .when(|host| host.is_server());
         })
         .with_errors(|errors, _| {
             agent::refusal::render(errors);

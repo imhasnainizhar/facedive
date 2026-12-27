@@ -102,6 +102,7 @@ pub struct Invoice {
     pub subscription_id: Option<String>,
     pub payment_intent: Option<String>,
     pub paid: bool,
+    pub paid_micros: i64,
     pub period_start: Timestamp,
     pub period_end: Timestamp,
 }
@@ -119,6 +120,17 @@ pub struct Returned {
 #[derive(Deserialize)]
 struct Listed<T> {
     data: Vec<T>,
+}
+
+#[derive(Deserialize)]
+struct EventPage {
+    data: Vec<Value>,
+    has_more: bool,
+}
+
+#[derive(Deserialize)]
+struct BillOfPayment {
+    invoice: String,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +216,7 @@ struct InvoiceBody {
     id: String,
     customer: String,
     status: Option<String>,
+    amount_paid: i64,
     period_start: i64,
     period_end: i64,
     parent: Option<InvoiceParent>,
@@ -285,10 +298,21 @@ impl InvoiceBody {
                 .find(|payment| payment.status == "paid")
                 .and_then(|payment| payment.payment.payment_intent),
             paid: self.status.as_deref() == Some("paid"),
+            paid_micros: self.amount_paid * MICROS_PER_CENT,
             period_start: moment(period.start)?,
             period_end: moment(period.end)?,
         })
     }
+}
+
+/// While a refund has one of these states, its money left us or is about to.
+fn refund_is_away(status: &str) -> bool {
+    !matches!(status, "failed" | "canceled")
+}
+
+/// The `warning_` states are questions of the bank that take no money yet.
+fn dispute_is_away(status: &str) -> bool {
+    !matches!(status, "won" | "prevented") && !status.starts_with("warning_")
 }
 
 /// A refund and a dispute have these fields in common.
@@ -328,14 +352,19 @@ pub fn read_event(body: &[u8], signature: &str, now: Timestamp) -> laravel::Resu
     }
 
     let event: Value = serde_json::from_slice(body).map_err(|_| laravel::abort(400))?;
+
+    Ok(Some(event_of(&event).or_abort(400)?))
+}
+
+fn event_of(event: &Value) -> Option<Event> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
 
-    Ok(Some(Event {
-        id: text(&event["id"]).or_abort(400)?,
-        kind: text(&event["type"]).or_abort(400)?,
+    Some(Event {
+        id: text(&event["id"])?,
+        kind: text(&event["type"])?,
         // Some kinds are about an object without an id. None of them is carried out.
         object_id: text(&event["data"]["object"]["id"]).unwrap_or_default(),
-    }))
+    })
 }
 
 /// The header is `t=<seconds>,v1=<hex>`, with several `v1` while the secret is being changed. As in Stripe's own
@@ -497,14 +526,65 @@ pub async fn invoice(id: &str) -> laravel::Result<Invoice> {
 pub async fn refund(id: &str) -> laravel::Result<Returned> {
     let body: ReturnedBody = read(call(Method::GET, "/v1/refunds/{id}", id)?).await?;
 
-    body.into_returned(|status| !matches!(status, "failed" | "canceled"))
+    body.into_returned(refund_is_away)
 }
 
-/// The `warning_` states are questions of the bank that take no money yet.
 pub async fn dispute(id: &str) -> laravel::Result<Returned> {
     let body: ReturnedBody = read(call(Method::GET, "/v1/disputes/{id}", id)?).await?;
 
-    body.into_returned(|status| !matches!(status, "won" | "prevented") && !status.starts_with("warning_"))
+    body.into_returned(dispute_is_away)
+}
+
+pub async fn refunds_of(payment_intent: &str) -> laravel::Result<Vec<Returned>> {
+    returned_of("/v1/refunds", payment_intent, refund_is_away).await
+}
+
+pub async fn disputes_of(payment_intent: &str) -> laravel::Result<Vec<Returned>> {
+    returned_of("/v1/disputes", payment_intent, dispute_is_away).await
+}
+
+async fn returned_of(path: &str, payment_intent: &str, away: fn(&str) -> bool) -> laravel::Result<Vec<Returned>> {
+    let found: Listed<ReturnedBody> =
+        read(call(Method::GET, path, "")?.query([("payment_intent", payment_intent), ("limit", "100")])).await?;
+
+    found.data.into_iter().map(|body| body.into_returned(away)).collect()
+}
+
+/// The bill that a payment paid, if it paid one.
+pub async fn invoice_of_payment(payment_intent: &str) -> laravel::Result<Option<Invoice>> {
+    let found: Listed<BillOfPayment> = read(call(Method::GET, "/v1/invoice_payments", "")?.query([
+        ("payment[type]", "payment_intent"),
+        ("payment[payment_intent]", payment_intent),
+    ]))
+    .await?;
+
+    match found.data.first() {
+        Some(bill) => invoice(&bill.invoice).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The events of these kinds (at most 20) since a moment, the newest first. Stripe keeps them for 30 days.
+pub async fn events_since(since: Timestamp, kinds: &[&str]) -> laravel::Result<Vec<Event>> {
+    let mut events: Vec<Event> = Vec::new();
+
+    loop {
+        let mut query = vec![
+            ("limit", "100".to_owned()),
+            ("created[gte]", since.as_second().to_string()),
+        ];
+        query.extend(kinds.iter().map(|kind| ("types[]", (*kind).to_owned())));
+        query.extend(events.last().map(|last| ("starting_after", last.id.clone())));
+
+        let page: EventPage = read(call(Method::GET, "/v1/events", "")?.query(query)).await?;
+        let known = events.len();
+        for event in &page.data {
+            events.push(event_of(event).ok_or_else(unreadable)?);
+        }
+        if !page.has_more || events.len() == known {
+            return Ok(events);
+        }
+    }
 }
 
 /// Ends a subscription at once.
