@@ -542,7 +542,8 @@ export function createAgent({
         const { left, leftTitles = [] } = replied.value;
         if (left > 0) {
             const which = leftTitles.length > 0 ? named(leftTitles) : String(left);
-            report(`${which} could not be undone, because they were changed since or are older than 30 days.`);
+            const why = left === 1 ? 'it was changed since or is' : 'they were changed since or are';
+            report(`${which} could not be undone, because ${why} older than 30 days.`);
         }
     }
 

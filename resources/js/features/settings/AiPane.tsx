@@ -59,7 +59,8 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
     const labelId = useId();
     const row = useRef<HTMLDivElement>(null);
     const field = useRef<HTMLInputElement>(null);
-    const { asking, question, ask, keep, close } = useConfirm(() => row.current, say);
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep, close } = useConfirm(() => opener.current, say);
     const entering = !state.connected || replacing;
 
     async function save() {
@@ -197,7 +198,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
                                 <Button aria-label={`Replace ${name} key`} onClick={replace}>
                                     Replace
                                 </Button>
-                                <Button variant="text" aria-label={`Remove ${name} key`} onClick={ask}>
+                                <Button ref={opener} variant="text" aria-label={`Remove ${name} key`} onClick={ask}>
                                     Remove
                                 </Button>
                             </div>
