@@ -21,6 +21,8 @@ pub enum SuggestionState {
 pub struct Suggestion {
     pub id: Uuid,
     pub user_id: Uuid,
+    /// The draft that made it; accepting records its change there.
+    pub turn_id: Uuid,
     /// The task it places; `None` proposes a new block (BR-MEM-17).
     pub task_id: Option<Uuid>,
     pub title: String,
