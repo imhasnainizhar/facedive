@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-27
+Rev: 2 | Updated: 2026-12-27
 
 # Plans, billing and credits
 
@@ -26,7 +26,7 @@ Only on the platform. A self-host copy has none of this (BR-ACC-02, BR-ACC-03). 
 - BR-PLN-04 A person is never charged automatically for extra usage.
 - BR-PLN-16 Credits are bought once at a time for 10, 20 or 50 US dollars, and count one to one. The monthly allowance is used first. `ASSUMED 2026-12-27`
 - BR-PLN-17 Credits do not expire. They need Pro to be used, and wait while a person is on Basic. (`NEEDS-REVIEW`: rules on prepaid credits) `ASSUMED 2026-12-27`
-- BR-PLN-18 Credits that are refunded or disputed are taken back. If they were used already, the AI pauses until the balance is above zero again. `ASSUMED 2026-12-27`
+- BR-PLN-18 Credits that are refunded or disputed are taken back. If they were used already, the AI pauses until what is left, allowance and credits together, is above zero again. If the refund fails or the dispute is won, the credits come back. `ASSUMED 2026-12-27`
 - BR-PLN-19 One payment gives its credits or its month exactly once, however often the payment company tells us about it.
 
 ## What people see
