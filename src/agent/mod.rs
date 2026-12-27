@@ -1,8 +1,11 @@
 //! The AI agent: a chat that plans a person's time by changing their tasks and events. The modules and what each owns
 //! are in docs/architecture/agent.md; this file holds what a chat does with them: send a message, list, delete.
 
+pub mod actions;
 pub mod changes;
+pub mod input;
 pub mod item;
+pub mod meter;
 pub mod notice;
 pub mod prompt;
 pub mod providers;
@@ -15,9 +18,10 @@ use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::validation::invalid;
 
-use crate::config::facedive::Facedive;
 use crate::http::payloads::{AgentStatePayload, ModelPayload};
-use crate::models::{AiChat, AiTurn, NoticeCode, Provider, User};
+use crate::memory;
+use crate::memory::suggest::Draft;
+use crate::models::{AiChat, AiTurn, Feature, NoticeCode, Provider, User};
 
 const MAX_CHATS_LISTED: u64 = 50;
 
@@ -41,17 +45,16 @@ pub struct NewTurn {
     pub model: Option<ModelChoice>,
 }
 
-/// The shared prop `agent`: `None` on the platform, where nothing about the agent is shown (BR-AGT-34).
+/// The shared prop `agent`: `None` for a person who may not use it, a Basic one on the platform (BR-AGT-34).
 pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
-    let config = laravel::config();
-    let facedive = config.section::<Facedive>();
-    if !facedive.agent_on() {
+    if !user.can(Feature::Agent) {
         return Ok(None);
     }
 
     Ok(Some(AgentStatePayload {
         ready: !providers::connected(user).await?.is_empty(),
-        model: ModelPayload::default_of(user),
+        model: providers::default_model(user),
+        learns: user.learns,
     }))
 }
 
@@ -62,8 +65,14 @@ pub struct Sent {
     pub repeated: bool,
 }
 
-/// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`.
+/// Stores the message and starts the answer. 404 for an unknown chat; 409 `busy`, `no_key` or `no_model`; on the platform
+/// 403 `pro_only` and 402 `no_money`.
 pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
+    send_as(user, input, None).await
+}
+
+/// `draft` makes the turn one that only suggests times for those days (BH-MEM-16).
+pub(crate) async fn send_as(user: &User, input: &NewTurn, draft: Option<Draft>) -> laravel::Result<Sent> {
     AiTurn::close_dead(user.id).await?;
     if let Some(sent) = repeat_of(user, input.key).await? {
         return Ok(sent);
@@ -79,11 +88,17 @@ pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
         Some(id) => Some(AiChat::find_own(user, &id.to_string()).await?),
         None => None,
     };
+    if !user.can(Feature::Agent) {
+        return Err(refusal::pro_only());
+    }
     let model = model_for(user, chat.as_ref(), input.model.as_ref()).await?;
     let provider = providers::provider_for(user, model.provider).await?;
+    if !meter::can_pay(user.id).await? {
+        return Err(refusal::no_money());
+    }
     let context = prompt::context(user, chat.as_ref()).await?;
 
-    let sent = match store(user, chat, input, &message, &model, &context).await {
+    let sent = match store(user, chat, (input.key, &message, draft), &model, &context).await {
         // Another request got there first. The same key is the same message; any other means an answer is being
         // written, because the database holds a person to one running turn (BR-AGT-20).
         Err(error) if db::is_unique_violation(&error) => {
@@ -112,18 +127,25 @@ pub async fn delete_chat(chat: AiChat) -> laravel::Result<()> {
         run::stop(turn).await?;
     }
 
-    chat.delete().await
+    db::transaction(async |_| {
+        // Memories learned from the chat lose their turn, so this writes them too.
+        memory::store::hold(chat.user_id).await?;
+
+        chat.delete().await
+    })
+    .await
 }
 
 async fn store(
     user: &User,
     chat: Option<AiChat>,
-    input: &NewTurn,
-    message: &str,
+    (key, message, draft): (Uuid, &str, Option<Draft>),
     model: &ModelPayload,
     context: &str,
 ) -> laravel::Result<Sent> {
     db::transaction(async |_| {
+        // Read while nobody can delete a memory, so none is sent that is deleted at the same moment (BR-MEM-12).
+        let known = memory::known(&memory::store::hold(user.id).await?).await?;
         let now = laravel::now().timestamp();
         let chat = match chat.clone() {
             Some(mut chat) => {
@@ -150,15 +172,21 @@ async fn store(
         let turn = create!(AiTurn {
             chat_id: chat.id,
             user_id: user.id,
-            idempotency_key: input.key,
+            idempotency_key: key,
             message,
             context,
+            known,
+            draft_first: draft.map(|draft| draft.first),
+            draft_last: draft.map(|draft| draft.last),
             activity: Some(notice::THINKING.to_owned()),
             provider: model.provider,
             model: &model.id,
             beat_at: now,
         })
         .await?;
+        if draft.is_some() {
+            memory::learn::count_as_read(&turn).await?;
+        }
 
         Ok(Sent {
             chat,
@@ -185,9 +213,10 @@ async fn repeat_of(user: &User, key: Uuid) -> laravel::Result<Option<Sent>> {
     }))
 }
 
-/// The model picked with this message, else the chat's own, else the person's default (BR-AGT-25).
+/// The model picked with this message, else the chat's own, else the person's default (BR-AGT-25). On the platform a chat
+/// whose model is no longer offered goes on with the default.
 async fn model_for(user: &User, chat: Option<&AiChat>, picked: Option<&ModelChoice>) -> laravel::Result<ModelPayload> {
-    let known = chat.map(ModelPayload::from).or_else(|| ModelPayload::default_of(user));
+    let known = providers::model_in(user, chat);
 
     let Some(picked) = picked else {
         return match known {
@@ -201,6 +230,10 @@ async fn model_for(user: &User, chat: Option<&AiChat>, picked: Option<&ModelChoi
     };
     if let Some(known) = known.filter(|known| known.provider == picked.provider && known.id == picked.id) {
         return Ok(known);
+    }
+
+    if !providers::offers(picked.provider, &picked.id) {
+        return Err(refusal::conflict("no_model", "Choose one of the models on the list."));
     }
 
     // A model that is not listed was typed by name, and is shown as typed (BH-AGT-26).

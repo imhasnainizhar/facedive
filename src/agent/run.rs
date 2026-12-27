@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use laravel::ai::ProviderError;
 use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, Stop, StoppedBy};
+use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -18,15 +19,17 @@ use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
 use crate::agent::changes;
+use crate::agent::meter::Meter;
 use crate::agent::notice::{THINKING, activity_of, classify_error};
 use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
-use crate::http::payloads::{ChangePayload, PartPayload, TurnPayload};
-use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus};
+use crate::http::payloads::{ChangePayload, PartPayload, RememberedPayload, TurnPayload};
+use crate::memory::{store, suggest};
+use crate::models::{AiChange, AiTurn, Feature, NoticeCode, StoredPart, TurnStatus, User};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
-const MAX_MINUTES: i64 = 10;
+pub(super) const MAX_MINUTES: i64 = 10;
 
 /// A runner in this process, for whoever watches or stops its turn.
 #[derive(Clone)]
@@ -177,7 +180,9 @@ impl TurnWatch {
             self.read_at = Some(mark);
         }
 
-        Ok(Some(payload_of(&turn, &self.changes)))
+        let memories = store::remembered(turn.user_id, &memory_ids(&turn)).await?;
+
+        Ok(Some(payload_of(&turn, &self.changes, &memories)))
     }
 
     /// The runner of another process cannot tell us, so its row is read once a second.
@@ -198,21 +203,38 @@ pub async fn shown(turn: &AiTurn) -> laravel::Result<TurnPayload> {
     Ok(shown_all(std::slice::from_ref(turn)).await?.remove(0))
 }
 
-/// Turns as the person sees them, all their changes read together.
+/// Turns of one person as they see them, all their changes and memories read together.
 pub async fn shown_all(turns: &[AiTurn]) -> laravel::Result<Vec<TurnPayload>> {
     let ids: Vec<Uuid> = turns.iter().map(|turn| turn.id).collect();
     let mut changes = changes::of_turns(&ids).await?;
+    let memories = match turns.first() {
+        Some(turn) => {
+            let ids: Vec<Uuid> = turns.iter().flat_map(memory_ids).collect();
+            store::remembered(turn.user_id, &ids).await?
+        }
+        None => Vec::new(),
+    };
 
     Ok(turns
         .iter()
-        .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default()))
+        .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default(), &memories))
         .collect())
+}
+
+fn memory_ids(turn: &AiTurn) -> Vec<Uuid> {
+    turn.parts
+        .iter()
+        .filter_map(|part| match part {
+            StoredPart::Memory { memory_id } => Some(*memory_id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A change that no part names yet comes last: a tool can finish just as the turn is stopped, and what it did must be
 /// there to undo (BH-AGT-36).
-fn payload_of(turn: &AiTurn, changes: &[ChangePayload]) -> TurnPayload {
-    let mut payload = TurnPayload::new(turn, changes);
+fn payload_of(turn: &AiTurn, changes: &[ChangePayload], memories: &[RememberedPayload]) -> TurnPayload {
+    let mut payload = TurnPayload::new(turn, changes, memories);
 
     payload.parts.extend(
         changes
@@ -251,6 +273,10 @@ impl Ending {
     }
 
     fn of(answer: &Answer) -> Self {
+        // Only the meter stands between the steps, and it stops a turn that nothing is left for.
+        if answer.stopped_by == StoppedBy::Middleware {
+            return Self::stopped(Some(NoticeCode::NoMoney));
+        }
         if answer.stopped_by == StoppedBy::MaxSteps {
             return Self::stopped(Some(NoticeCode::StepLimit));
         }
@@ -277,11 +303,13 @@ struct Runner {
     finished: Vec<Message>,
     /// The text of the step being written.
     step: String,
+    meter: Option<Meter>,
 }
 
 impl Runner {
     fn new(turn: AiTurn, seen: watch::Sender<AiTurn>) -> Self {
         Self {
+            meter: Meter::of(&turn),
             turn,
             seen,
             unseen: false,
@@ -291,7 +319,14 @@ impl Runner {
     }
 
     async fn run(mut self, provider: ProviderTarget, stop: Arc<Notify>) -> laravel::Result<()> {
-        let ending = self.follow(provider, &stop).await?;
+        let ending = self.follow(provider, &stop).await;
+        // What was written is kept also when the charge fails: `meter::charge_left_behind` makes it later.
+        if let Some(meter) = &self.meter
+            && let Err(error) = meter.end().await
+        {
+            laravel::report(error);
+        }
+        let ending = ending?;
 
         self.name_changes().await?;
         self.turn.status = ending.status;
@@ -299,7 +334,7 @@ impl Runner {
         self.turn.activity = None;
         self.turn.finished_at = Some(laravel::now().timestamp());
         // Not written when someone closed or deleted the turn meanwhile: then the row is what counts.
-        if self.write().await? {
+        if self.write_ending().await? {
             self.seen.send_replace(self.turn);
         }
 
@@ -313,8 +348,8 @@ impl Runner {
             user_id: self.turn.user_id,
             turn_id: self.turn.id,
         };
-        let mut answer = agent
-            .prompt(prompt::message(&self.turn.context, &self.turn.message))
+        let mut request = agent
+            .prompt(prompt::message(&self.turn))
             .messages(prompt::history(&self.turn).await?)
             .provider(provider)
             .model(self.turn.model.clone())
@@ -323,8 +358,11 @@ impl Runner {
             .repair_unknown_tools(true)
             .stop_when(Stop::when(|so_far| so_far.steps.last().is_some_and(cut_in_a_call)))
             .cache_instructions(true)
-            .cache_tool_definitions(true)
-            .stream();
+            .cache_tool_definitions(true);
+        if let Some(meter) = &self.meter {
+            request = request.middleware(meter.clone());
+        }
+        let mut answer = request.stream();
 
         // Asked before every event, so it also ends an answer that never stops arriving.
         let mut too_long = pin!(task::sleep(MAX_MINUTES.minutes()));
@@ -350,16 +388,42 @@ impl Runner {
                     tick.set(task::sleep(100.milliseconds()));
                 }
                 event = answer.next() => match event {
-                    Some(Ok(Event::Finished(answer))) => return Ok(Ending::of(&answer)),
+                    Some(Ok(Event::Finished(answer))) => return self.ending_of(&answer).await,
                     Some(Ok(event)) => self.take(event).await?,
-                    Some(Err(error)) => return Ok(Ending::failed(self.notice_of(&error))),
+                    Some(Err(error)) => {
+                        if let Some(meter) = &self.meter {
+                            meter.failed(&error);
+                        }
+                        return Ok(Ending::failed(self.notice_of(&error)));
+                    }
                     None => return Ok(Ending::failed(NoticeCode::Other)),
                 },
             }
         }
     }
 
+    async fn ending_of(&self, answer: &Answer) -> laravel::Result<Ending> {
+        let mut ending = Ending::of(answer);
+        // Nothing is left for a Basic person either, so the meter stops their turn in the same way.
+        if ending.notice == Some(NoticeCode::NoMoney) {
+            let person = User::find(self.turn.user_id).await?.or_abort(404)?;
+            if !person.can(Feature::Agent) {
+                ending.notice = Some(NoticeCode::NeedsPro);
+            }
+        }
+
+        Ok(ending)
+    }
+
     async fn take(&mut self, event: Event) -> laravel::Result<()> {
+        if let Some(meter) = &self.meter
+            && let Event::TextDelta { delta, .. }
+            | Event::ReasoningDelta { delta, .. }
+            | Event::ToolInputDelta { delta, .. } = &event
+        {
+            meter.streamed(delta);
+        }
+
         match event {
             Event::StepStart { .. } => self.now_doing(THINKING),
             Event::TextDelta { delta, .. } => self.append(&delta),
@@ -439,9 +503,28 @@ impl Runner {
         self.turn.cache_write_tokens += count(step.usage.cache_write_input_tokens.unwrap_or(0));
     }
 
+    /// A draft that is done replaces the earlier ones, also when it suggested nothing and so never called the tool that
+    /// does (BR-MEM-21).
+    async fn write_ending(&self) -> laravel::Result<bool> {
+        if self.turn.status != TurnStatus::Done || self.turn.draft_first.is_none() {
+            return self.write().await;
+        }
+
+        db::transaction(async |_| {
+            User::hold(self.turn.user_id).await?;
+            let written = self.write().await?;
+            if written {
+                suggest::replace_earlier(self.turn.user_id, self.turn.id).await?;
+            }
+
+            Ok(written)
+        })
+        .await
+    }
+
     /// Writes the turn as it is now, so that a crash after any write leaves a turn that can be shown and replayed.
     /// `false` means the turn is no longer this runner's to go on with: it was stopped, closed or deleted.
-    async fn write(&mut self) -> laravel::Result<bool> {
+    async fn write(&self) -> laravel::Result<bool> {
         let mut row = AiTurn::query().filter(AiTurn::id.eq(self.turn.id) & AiTurn::status.eq(TurnStatus::Running));
         if self.turn.is_running() {
             row = row.filter(AiTurn::stop_requested.eq(false));

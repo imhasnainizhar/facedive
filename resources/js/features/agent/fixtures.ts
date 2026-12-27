@@ -31,6 +31,7 @@ export const turn = (over: Partial<Turn> & Pick<Turn, 'id'>, ...changes: Change[
     activity: null,
     parts: changes.map((each) => ({ kind: 'change', change: each })),
     notice: null,
+    draftWeek: null,
     createdAt: '2026-12-26T09:00:00Z',
     ...over,
 });

@@ -72,6 +72,11 @@ pub fn falls_on(schedule: &Schedule, day: Date) -> laravel::Result<bool> {
     Ok(day_on_or_after(schedule, day)? == Some(day))
 }
 
+/// The moments the local days `from..=to` begin and end; the end belongs to the next day.
+pub fn span(from: Date, to: Date, zone: &TimeZone) -> laravel::Result<(Timestamp, Timestamp)> {
+    Ok((moment(from, 0, zone)?, moment(to.checked_add(1.days())?, 0, zone)?))
+}
+
 /// The instant of `minute` after local midnight on `date`. A skipped time moves to the first minute after the skip
 /// and a repeated one takes the first (BR-RUN-11).
 pub fn moment(date: Date, minute: i16, zone: &TimeZone) -> laravel::Result<Timestamp> {
