@@ -5,8 +5,8 @@ use laravel::str::Uuid;
 use serde_json::{Map, Value, json};
 
 use crate::http::payloads::{ItemPayload, TaskPayload};
-use crate::models::{AiChange, Event, EventSource, ItemKind, Tag, Task, TaskFile, TaskStatus, User};
-use crate::planner::{self, files};
+use crate::models::{AiChange, Event, ItemKind, Tag, Task, TaskFile, TaskStatus, User};
+use crate::planner::{self, clock, files};
 
 /// Fields of an item by the model's own names, as `ai_changes` stores them.
 pub type Fields = Map<String, Value>;
@@ -292,7 +292,7 @@ pub async fn task_lines(tasks: &[Task]) -> laravel::Result<Vec<String>> {
 
     Ok(tasks
         .iter()
-        .map(|task| task_line(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+        .map(|task| task_line(task, attached.for_task(task.id)))
         .collect())
 }
 
@@ -331,17 +331,13 @@ pub fn event_line(user: &User, event: &Event) -> String {
     } else {
         format!("{} to {}", start.format("%Y-%m-%d %H:%M"), end.format("%Y-%m-%d %H:%M"))
     };
-    let read_only = if event.source == EventSource::Google || !event.editable {
+    let read_only = if !event.agent_may_change() {
         " | from Google Calendar, cannot be changed"
     } else {
         ""
     };
 
     format!("{} | {slot}{read_only} | {}", event.id, event.title)
-}
-
-fn clock(minute: i16) -> String {
-    format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
 fn tag_name(tag: Tag) -> String {

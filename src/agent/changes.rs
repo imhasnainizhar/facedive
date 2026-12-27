@@ -5,7 +5,7 @@
 //! holds are `Uuid`. Every function that changes an item goes through `planner::{tasks, events}` and joins the caller's
 //! transaction (`db::transaction` is ambient), so an item change and its `ai_changes` row commit together.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use laravel::db::{self, Builder};
 use laravel::model::{create, update};
@@ -18,10 +18,11 @@ use serde_json::Value;
 use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
 use crate::http::payloads::{ChangePayload, ItemPayload, TaskPayload, UndoAllPayload};
-use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, TaskFile, User};
+use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, User};
 use crate::planner::events::{self, EditEvent};
+use crate::planner::files::{self, FilesByTask};
 use crate::planner::tasks::{self, EditTask};
-use crate::planner::{self, TRASH_DAYS, files};
+use crate::planner::{self, TRASH_DAYS};
 
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
@@ -231,6 +232,7 @@ pub async fn undo_all(user: &User, turn_id: &str) -> laravel::Result<UndoAllPayl
         .await?;
 
     let (mut undone, mut left) = (Vec::new(), 0);
+    let (mut left_items, mut left_titles) = (HashSet::new(), Vec::new());
     for change in changes {
         // A question the person has not answered yes to changed nothing, so there is nothing to leave.
         if matches!(change.state, ChangeState::Asked | ChangeState::Kept) {
@@ -257,12 +259,21 @@ pub async fn undo_all(user: &User, turn_id: &str) -> laravel::Result<UndoAllPayl
             Ok(Some(change)) => undone.push(payload(user, &change).await?),
             // Already undone: nothing to leave.
             Ok(None) => {}
-            Err(error) if error.status() == StatusCode::CONFLICT => left += 1,
+            Err(error) if error.status() == StatusCode::CONFLICT => {
+                left += 1;
+                if left_items.insert(change.item_id) {
+                    left_titles.push(change.title);
+                }
+            }
             Err(error) => return Err(error),
         }
     }
 
-    Ok(UndoAllPayload { changes: undone, left })
+    Ok(UndoAllPayload {
+        changes: undone,
+        left,
+        left_titles,
+    })
 }
 
 /// The person's answer to a delete question: `true` deletes through the planner, `false` keeps. The same answer again
@@ -340,7 +351,7 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
 pub struct Items {
     tasks: HashMap<Uuid, Task>,
     events: HashMap<Uuid, Event>,
-    attached: HashMap<Uuid, Vec<TaskFile>>,
+    attached: FilesByTask,
 }
 
 impl Items {
@@ -378,10 +389,10 @@ impl Items {
     /// `None` when the item is deleted.
     pub fn for_change(&self, change: &AiChange) -> Option<ItemPayload> {
         match change.item_kind {
-            ItemKind::Task => self.tasks.get(&change.item_id).map(|task| {
-                let files = self.attached.get(&task.id).map_or(&[][..], Vec::as_slice);
-                ItemPayload::Task(TaskPayload::new(task, files))
-            }),
+            ItemKind::Task => self
+                .tasks
+                .get(&change.item_id)
+                .map(|task| ItemPayload::Task(TaskPayload::new(task, self.attached.for_task(task.id)))),
             ItemKind::Event => self.events.get(&change.item_id).map(ItemPayload::from),
         }
     }

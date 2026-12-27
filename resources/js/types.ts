@@ -172,7 +172,13 @@ export type RunSettingsProps = { routines: Routine[] };
 
 export type TaskFile = { id: string; name: string; mime: string; link: string };
 export type Integrations = {
-    google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null };
+    google: {
+        ready: boolean;
+        email: string | null;
+        trouble: boolean;
+        unavailable: boolean;
+        syncedAt: string | null;
+    };
     drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null;
     slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null };
 };

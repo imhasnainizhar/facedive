@@ -93,6 +93,15 @@ export type Options = {
     week?: Pick<SuggestionsApi, 'draftWeek'>;
 };
 
+/** Up to three of the titles, and how many more there are. */
+function named(titles: readonly string[]): string {
+    const quoted = titles.slice(0, 3).map((title) => `“${title}”`);
+    const more = titles.length - quoted.length;
+    if (more > 0) return `${quoted.join(', ')} and ${more} more`;
+    const last = quoted.pop() ?? '';
+    return quoted.length === 0 ? last : `${quoted.join(', ')} and ${last}`;
+}
+
 function upsert<T extends { id: string }>(rows: readonly T[], row: T): T[] {
     return rows.some(({ id }) => id === row.id)
         ? rows.map((each) => (each.id === row.id ? row : each))
@@ -523,10 +532,10 @@ export function createAgent({
         if (!replied.ok) return report(replied.message);
         gotThrough();
         answered(replied.value.changes);
-        if (replied.value.left > 0) {
-            report(
-                `${replied.value.left} could not be undone, because they were changed since or are older than 30 days.`,
-            );
+        const { left, leftTitles = [] } = replied.value;
+        if (left > 0) {
+            const which = leftTitles.length > 0 ? named(leftTitles) : String(left);
+            report(`${which} could not be undone, because they were changed since or are older than 30 days.`);
         }
     }
 
