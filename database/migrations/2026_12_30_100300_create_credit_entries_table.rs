@@ -11,9 +11,13 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             source text NOT NULL,
             created_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT credit_entries_kind_source_unique UNIQUE (kind, source),
-            CONSTRAINT credit_entries_kind_valid CHECK (kind IN ('purchase', 'refund', 'dispute', 'use')),
+            CONSTRAINT credit_entries_kind_valid CHECK (kind IN ('purchase', 'refund', 'dispute', 'returned', 'use')),
             CONSTRAINT credit_entries_micros_valid CHECK (
-                CASE WHEN kind = 'purchase' THEN micros IN (10000000, 20000000, 50000000) ELSE micros < 0 END
+                CASE kind
+                    WHEN 'purchase' THEN micros IN (10000000, 20000000, 50000000)
+                    WHEN 'returned' THEN micros > 0
+                    ELSE micros < 0
+                END
             )
         )",
     )
