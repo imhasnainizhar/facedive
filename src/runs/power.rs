@@ -2,10 +2,10 @@
 //! adapter for a run. HTTP to a provider is in `powers/`, nothing else.
 
 use crate::config::facedive::Facedive;
-use crate::models::Run;
-use crate::runs::powers::claude::Claude;
-use crate::runs::powers::openai::OpenAi;
-use crate::runs::powers::routine::Routine;
+use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, Run};
+use crate::runs::powers::claude::{self, Claude};
+use crate::runs::powers::openai::{self, OpenAi};
+use crate::runs::powers::routine::{self, Routine};
 use crate::runs::reason::Reason;
 
 /// What went wrong with a call, as far as we can tell.
@@ -110,8 +110,49 @@ impl Power for Session {
 
 /// The adapter for a run, built from the person's key or routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
 pub async fn choose(run: &Run) -> Result<Way, Trouble> {
-    let _ = run;
-    Err(Trouble::Unknown)
+    match run.power {
+        PowerKind::Claude => {
+            let key = key_of(run, Provider::Anthropic).await?;
+            Ok(Way::Session(Session::Claude(Claude {
+                base_url: base_url(claude::BASE_URL),
+                key,
+            })))
+        }
+        PowerKind::Openai => {
+            let key = key_of(run, Provider::Openai).await?;
+            Ok(Way::Session(Session::OpenAi(OpenAi {
+                base_url: base_url(openai::BASE_URL),
+                key,
+            })))
+        }
+        PowerKind::ClaudeApp => {
+            // The routine is the person's own: another person's id is as good as none.
+            let routine = match run.routine_id {
+                Some(id) => ClaudeRoutine::query()
+                    .filter(ClaudeRoutine::id.eq(id) & ClaudeRoutine::user_id.eq(run.user_id))
+                    .first()
+                    .await
+                    .map_err(|_| Trouble::Later)?,
+                None => None,
+            };
+            let routine = routine.ok_or(Trouble::No(Reason::NoRoutine))?;
+
+            Ok(Way::Routine(Routine {
+                base_url: base_url(routine::BASE_URL),
+                routine_id: routine.routine_id.clone(),
+                token: routine.token.as_str().to_owned(),
+            }))
+        }
+    }
+}
+
+async fn key_of(run: &Run, provider: Provider) -> Result<String, Trouble> {
+    let key = AiKey::of(run.user_id, provider)
+        .await
+        .map_err(|_| Trouble::Later)?
+        .ok_or(Trouble::No(Reason::NoKey))?;
+
+    Ok(key.secret.as_str().to_owned())
 }
 
 /// The address of a provider: `real`, or the stand-in server when this installation has one (local checks only).
