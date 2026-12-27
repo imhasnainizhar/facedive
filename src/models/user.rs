@@ -32,6 +32,15 @@ pub enum Accent {
     Pink,
 }
 
+/// What a person may be allowed to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    Agent,
+    Runs,
+    Memory,
+    Apps,
+}
+
 #[model]
 #[derive(Authenticatable)]
 pub struct User {
@@ -64,6 +73,14 @@ impl User {
     /// Whether limits (the monthly task cap, no AI) apply to this person. Ask this, never read `plan` directly.
     pub fn limits_on(&self) -> bool {
         laravel::config().section::<Facedive>().limits_on(self.plan)
+    }
+
+    /// Whether this person may use `feature` now: everyone in self-host, and Pro on the platform (BR-PLN-07). Ask again
+    /// when work that was queued or planned starts.
+    pub fn can(&self, feature: Feature) -> bool {
+        match feature {
+            Feature::Agent | Feature::Runs | Feature::Memory | Feature::Apps => !self.limits_on(),
+        }
     }
 
     pub async fn find_by_email(email: &str) -> laravel::Result<Option<User>> {

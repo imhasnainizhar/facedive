@@ -417,7 +417,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    {view === 'calendar' && agentOn && weekEnd >= today ? (
+                    {view === 'calendar' && agentOn && !needsPro && weekEnd >= today ? (
                         <PlanWeekButton owner={owner} onPlan={planWeek} />
                     ) : null}
                     {runsOn ? (
