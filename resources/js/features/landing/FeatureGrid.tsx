@@ -7,8 +7,6 @@ type Feature = {
     icon: IconName;
     title: string;
     text: string;
-    /** Not built yet: said so on the card. */
-    soon?: boolean;
     /** The grid area on wide screens, as row-start / column-start / row-end / column-end. */
     area: string;
     wide?: boolean;
@@ -38,7 +36,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'cpu',
         title: 'Any model',
         text: 'Choose the model that runs your agent, and change it any time.',
-        soon: true,
         area: 'min-[901px]:[grid-area:2/7/3/13]',
     },
     {
@@ -46,7 +43,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'plug',
         title: 'Works in Claude and ChatGPT',
         text: `Connect ${BRAND_NAME} and manage your week from a chat.`,
-        soon: true,
         area: 'min-[901px]:[grid-area:3/1/4/7]',
     },
     {
@@ -54,7 +50,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'hash',
         title: 'Slack',
         text: 'Capture tasks from a message and get your plan where you work.',
-        soon: true,
         area: 'min-[901px]:[grid-area:4/1/5/7]',
     },
     {
@@ -62,7 +57,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'sparkles',
         title: 'An agent that plans your week',
         text: 'It suggests time blocks. You accept, change or dismiss them.',
-        soon: true,
         area: 'min-[901px]:[grid-area:3/7/5/13]',
         wide: true,
         preview: 'chat',
@@ -72,7 +66,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'book',
         title: 'Memory you can edit',
         text: `${BRAND_NAME} remembers how you work. Read it, correct it, delete it.`,
-        soon: true,
         area: 'min-[901px]:[grid-area:5/1/7/7]',
         wide: true,
         preview: 'memory',
@@ -82,7 +75,6 @@ const FEATURES: readonly Feature[] = [
         icon: 'refresh',
         title: 'Google Calendar',
         text: 'Sync both ways, so events and tasks stay in step.',
-        soon: true,
         area: 'min-[901px]:[grid-area:5/7/6/13]',
     },
     {
@@ -119,14 +111,7 @@ export function FeatureGrid() {
                         <span className="mb-3 flex h-5 text-secondary">
                             <Icon name={feature.icon} size={20} />
                         </span>
-                        <h3 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-body font-semibold -tracking-[0.01em]">
-                            {feature.title}
-                            {feature.soon ? (
-                                <span className="rounded-tag border border-hairline px-1.5 text-small font-medium tracking-normal text-secondary">
-                                    Coming soon
-                                </span>
-                            ) : null}
-                        </h3>
+                        <h3 className="text-body font-semibold -tracking-[0.01em]">{feature.title}</h3>
                         <p className="mt-1 text-body text-secondary">{feature.text}</p>
                         {feature.preview === 'tasks' ? <TasksPreview /> : null}
                         {feature.preview === 'chat' ? <ChatPreview /> : null}
