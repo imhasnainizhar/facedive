@@ -1,4 +1,4 @@
-Rev: 27 | Updated: 2026-12-27
+Rev: 28 | Updated: 2026-12-27
 
 # Docs map
 
@@ -14,5 +14,6 @@ Rev: 27 | Updated: 2026-12-27
 | architecture/memory.md | memories, habits, the drafted week, why | 1 | building or changing memory |
 | architecture/billing.md | plans, Stripe, allowance, credits, prices, why | 1 | building or changing plans |
 | architecture/slack-and-google.md | Slack, Google Calendar, Drive: tables, sync, calls, why | 3 | building or changing these connections |
+| setup/slack-app.yaml | the settings of the Slack app to paste when making one | | switching Slack on |
 | architecture/agent-runs.md | what Claude and OpenAI allow, how runs start | 3 | building agent runs or the connector |
 | design-system/MASTER.md | tokens, components, look | 2 | touching the interface |
