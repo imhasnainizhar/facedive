@@ -4,7 +4,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use super::{EventPayload, TaskPayload};
+use super::{EventPayload, RememberedPayload, TaskPayload};
 use crate::models::{
     AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, ItemKind, NoticeCode, Provider, StoredPart, Task,
     TurnStatus, User,
@@ -113,6 +113,7 @@ impl ChangePayload {
 pub enum PartPayload {
     Text { text: String },
     Change { change: ChangePayload },
+    Memory { memory: RememberedPayload },
 }
 
 #[derive(Debug, Serialize)]
@@ -135,8 +136,8 @@ pub struct TurnPayload {
 }
 
 impl TurnPayload {
-    /// `changes` are the turn's changes as they are now; a part that names one that is missing is left out.
-    pub fn new(turn: &AiTurn, changes: &[ChangePayload]) -> Self {
+    /// `changes` and `memories` are the turn's as they are now; a part that names one that is missing is left out.
+    pub fn new(turn: &AiTurn, changes: &[ChangePayload], memories: &[RememberedPayload]) -> Self {
         let parts = turn
             .parts
             .iter()
@@ -146,6 +147,10 @@ impl TurnPayload {
                     .iter()
                     .find(|change| change.id == *change_id)
                     .map(|change| PartPayload::Change { change: change.clone() }),
+                StoredPart::Memory { memory_id } => memories
+                    .iter()
+                    .find(|memory| memory.id == *memory_id)
+                    .map(|memory| PartPayload::Memory { memory: memory.clone() }),
             })
             .collect();
 

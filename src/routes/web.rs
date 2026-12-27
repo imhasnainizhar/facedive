@@ -2,7 +2,8 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    agent, ai_settings, auth, done_tasks, events, pages, run_plans, run_settings, runs, settings, tasks,
+    agent, ai_settings, auth, done_tasks, events, memories, online, pages, run_plans, run_settings, runs, settings,
+    suggestions, tasks, week_draft,
 };
 use crate::http::middleware::agent_gate;
 
@@ -45,7 +46,7 @@ pub fn routes(route: &mut Router) {
         route.patch("/settings/account", settings::update_account);
     });
 
-    // Nothing about the agent or its runs exists on the platform: the gate answers 404 before anything else, signed in or not.
+    // Nothing about the agent, its runs or its memory exists on the platform: the gate answers 404 before anything else, signed in or not.
     route.middleware(agent_gate).group(|route| {
         route.middleware(Authenticate).group(|route| {
             route.post("/agent/turns", agent::store_turn);
@@ -81,6 +82,19 @@ pub fn routes(route: &mut Router) {
             route.get("/settings/runs", run_settings::show);
             route.post("/settings/runs/routines", run_settings::save_routine);
             route.delete("/settings/runs/routines/{id}", run_settings::remove_routine);
+
+            route.get("/settings/memory", memories::show);
+            route.patch("/settings/memory", memories::update_settings);
+            route.post("/memories", memories::store);
+            route.patch("/memories/{id}", memories::update);
+            route.delete("/memories/{id}", memories::destroy);
+            route.delete("/memories", memories::destroy_all);
+            route.post("/online", online::store);
+
+            route.post("/week-draft", week_draft::store);
+            route.get("/suggestions", suggestions::index);
+            route.post("/suggestions/accept", suggestions::accept);
+            route.post("/suggestions/dismiss", suggestions::dismiss);
         });
     });
 
