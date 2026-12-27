@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-27
+Rev: 4 | Updated: 2026-12-27
 
 # The connector: MCP server and sign-in for apps
 
@@ -55,6 +55,8 @@ GET /runs also answers `reported: Reported[]`, those whose next_at is in the day
 
 - **Taking is one locked update** (`FOR UPDATE SKIP LOCKED`), so two apps asking at once never get the same work. A lost answer is not given again: the run ends as handed over (BR-CON-19), because doing it twice is worse.
 - **The driver claims an `own_app` slot like any other** and only moves it on when time runs out. It calls no provider, so `own_app` has no Power implementation. Overlap, Run now, Again, cancel and missed work as for every run.
+- **Offered counts as started for edits**: the app gets the words as they were at its time, and a change holds for the runs after it. Cancelling the plan or that day withdraws an offer nobody took.
+- **Sending the same result again is answered as saved**; a different one is refused.
 - **Rejected: showing it as `waiting`**, which means the person must act.
 
 
