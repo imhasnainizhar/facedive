@@ -7,14 +7,18 @@ import { POWER_MARK, RUN_STATE, runWord } from '@/features/runs/state';
 import { eventForm, taskForm } from './form';
 import type { KindForm } from './form';
 import { TAG_TINT } from './tints';
-import type { Event, Run, Task } from '@/types';
+import { cleanName } from '@/lib/text';
+import type { Event, Reported, Run, Task } from '@/types';
 
 export { runKey } from '@/features/runs/state';
 
 export type ItemOf = { task: Task; event: Event };
 export type ItemKind = keyof ItemOf;
-/** What a block on the calendar can be: a run is shown beside the items but is not one (it is not edited or dragged). */
-export type CalendarKind = ItemKind | 'run';
+/**
+ * What a block on the calendar can be: a run, a reported schedule and a suggestion are shown beside the items but are
+ * not ones (they are not edited or dragged).
+ */
+export type CalendarKind = ItemKind | 'run' | 'reported' | 'suggestion';
 /** For a run `id` is its `runKey`. */
 export type ItemRef = { kind: CalendarKind; id: string };
 
@@ -63,7 +67,22 @@ export const RUN_KIND = {
     icon: (run: Run) => RUN_STATE[run.state].icon,
     /** An outline instead of a fill, dashed until the run has started. */
     look: (run: Run) =>
-        run.state === 'planned'
+        run.state === 'planned' || run.state === 'offered'
             ? 'border border-dashed border-white/30 bg-white/[.02]'
             : 'border border-white/20 bg-white/[.04]',
+};
+
+/** A time the agent proposes. Not kept yet: a dotted accent outline, a sign and words say so (BH-MEM-16). */
+export const SUGGESTION_KIND = {
+    spokenName: 'Suggestion, not added yet',
+    icon: 'sparkles',
+    look: 'border-2 border-dotted border-accent-text bg-page',
+} as const;
+
+/** A schedule an app reported. Its name comes first so a narrow block still shows it; the words then say whose it is. */
+export const REPORTED_KIND = {
+    words: ({ app, name }: Reported) =>
+        `${cleanName(name, 'A schedule without a name')}, reported by ${cleanName(app)}`,
+    icon: 'plug' as const,
+    look: 'border-[3px] border-double border-white/40 bg-transparent',
 };

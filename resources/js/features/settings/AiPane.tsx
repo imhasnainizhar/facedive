@@ -9,6 +9,7 @@ import { cx } from '@/components/ui/cx';
 import { PROVIDER_NAMES } from '@/features/agent/api';
 import { ModelPicker } from '@/features/agent/ModelPicker';
 import { loadModels, useModels } from '@/features/agent/models';
+import { useAsksForKeys } from '@/features/billing/access';
 import { settledFocus, useStatus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
 import type { Provider, ProviderState, SharedProps } from '@/types';
@@ -150,7 +151,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
             tabIndex={-1}
             className={cx(
                 ROW,
-                'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
             )}
         >
             <RowLabel id={labelId} name={name} note={note} />
@@ -234,7 +235,7 @@ function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
                         tabIndex={-1}
                         role="group"
                         aria-label={`Remove ${name} key?`}
-                        className="flex flex-col gap-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
+                        className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
                     >
                         <p className="flex-1 text-ui">
                             {`Remove this key? The agent stops using ${name} from your next message.`}
@@ -269,8 +270,9 @@ export function AiPane() {
     const [modelError, setModelError] = useState<string | null>(null);
     const list = useModels();
     const [said, say] = useStatus();
+    const keys = useAsksForKeys();
     const version = page.version ?? null;
-    const missing = ai === null;
+    const missing = keys && ai === null;
     const ready = ai === null ? null : isReady(ai);
     const agentReady = agent?.ready;
 
@@ -288,8 +290,8 @@ export function AiPane() {
     }, [missing, version, attempt]);
 
     useEffect(() => {
-        if (ready !== null && ready !== agentReady) router.replaceProp('agent.ready', ready);
-    }, [ready, agentReady]);
+        if (keys && ready !== null && ready !== agentReady) router.replaceProp('agent.ready', ready);
+    }, [keys, ready, agentReady]);
 
     function changed(change: KeyChange) {
         setAi((now) => (now === null ? now : withKeyChange(now, change)));
@@ -307,7 +309,7 @@ export function AiPane() {
         router.replaceProp('agent.model', result.body.model);
     }
 
-    if (ai === null) {
+    if (missing) {
         return (
             <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
                 {failure === null ? (
@@ -361,30 +363,40 @@ export function AiPane() {
                 <p className="pb-3 text-small text-secondary">The list of models could not be loaded.</p>
             ) : null}
 
-            <h3 className="mt-6 text-body font-semibold">API keys</h3>
-            <p className="mt-1 text-ui text-secondary">Bring your own keys. Facedive does not charge for AI here.</p>
-            <div className="mt-2 border-t border-hairline">
-                {KEYED.map(({ id, note }) => (
-                    <KeyRow
-                        key={id}
-                        provider={id}
-                        note={note}
-                        state={
-                            ai.providers.find((entry) => entry.id === id) ?? { id, connected: false, lastFour: null }
-                        }
-                        onChanged={changed}
-                        say={say}
-                    />
-                ))}
-                {ai.localServer ? (
-                    <div className={ROW}>
-                        <RowLabel name={PROVIDER_NAMES.local} note="Set up by whoever runs this installation" />
+            {keys && ai !== null ? (
+                <>
+                    <h3 className="mt-6 text-body font-semibold">API keys</h3>
+                    <p className="mt-1 text-ui text-secondary">
+                        Bring your own keys. Facedive does not charge for AI here.
+                    </p>
+                    <div className="mt-2 border-t border-hairline">
+                        {KEYED.map(({ id, note }) => (
+                            <KeyRow
+                                key={id}
+                                provider={id}
+                                note={note}
+                                state={
+                                    ai.providers.find((entry) => entry.id === id) ?? {
+                                        id,
+                                        connected: false,
+                                        lastFour: null,
+                                    }
+                                }
+                                onChanged={changed}
+                                say={say}
+                            />
+                        ))}
+                        {ai.localServer ? (
+                            <div className={ROW}>
+                                <RowLabel name={PROVIDER_NAMES.local} note="Set up by whoever runs this installation" />
+                            </div>
+                        ) : null}
                     </div>
-                ) : null}
-            </div>
-            <div role="status" aria-live="polite" className="sr-only">
-                {said}
-            </div>
+                    <div role="status" aria-live="polite" className="sr-only">
+                        {said}
+                    </div>
+                </>
+            ) : null}
             <p className="mt-5 text-ui text-secondary">
                 Chats, and the tasks and events the agent looks at, are sent to the provider you choose.
             </p>

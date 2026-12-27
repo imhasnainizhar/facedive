@@ -2,9 +2,10 @@
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde::Serialize;
 
-use super::{EventPayload, TaskPayload};
+use super::{EventPayload, RememberedPayload, TaskPayload};
 use crate::models::{
     AiChange, AiChat, AiTurn, ChangeAction, ChangeState, Event, ItemKind, NoticeCode, Provider, StoredPart, TurnStatus,
     User,
@@ -107,6 +108,7 @@ impl ChangePayload {
 pub enum PartPayload {
     Text { text: String },
     Change { change: ChangePayload },
+    Memory { memory: RememberedPayload },
 }
 
 #[derive(Debug, Serialize)]
@@ -125,12 +127,14 @@ pub struct TurnPayload {
     pub activity: Option<String>,
     pub parts: Vec<PartPayload>,
     pub notice: Option<NoticePayload>,
+    /// The first day of the draft, for POST /week-draft when it is tried again; `None` for any other turn.
+    pub draft_week: Option<Date>,
     pub created_at: Timestamp,
 }
 
 impl TurnPayload {
-    /// `changes` are the turn's changes as they are now; a part that names one that is missing is left out.
-    pub fn new(turn: &AiTurn, changes: &[ChangePayload]) -> Self {
+    /// `changes` and `memories` are the turn's as they are now; a part that names one that is missing is left out.
+    pub fn new(turn: &AiTurn, changes: &[ChangePayload], memories: &[RememberedPayload]) -> Self {
         let parts = turn
             .parts
             .iter()
@@ -140,6 +144,10 @@ impl TurnPayload {
                     .iter()
                     .find(|change| change.id == *change_id)
                     .map(|change| PartPayload::Change { change: change.clone() }),
+                StoredPart::Memory { memory_id } => memories
+                    .iter()
+                    .find(|memory| memory.id == *memory_id)
+                    .map(|memory| PartPayload::Memory { memory: memory.clone() }),
             })
             .collect();
 
@@ -154,6 +162,7 @@ impl TurnPayload {
                 code,
                 message: code.message(),
             }),
+            draft_week: turn.draft_first,
             created_at: turn.created_at,
         }
     }
@@ -167,11 +176,13 @@ pub struct ProviderStatePayload {
     pub last_four: Option<String>,
 }
 
-/// The shared prop `agent`: `ready` means at least one key or the local server.
+/// The shared prop `agent`: `ready` means at least one key or the local server, and without `learns` the browser does
+/// not report the hours online.
 #[derive(Debug, Serialize)]
 pub struct AgentStatePayload {
     pub ready: bool,
     pub model: Option<ModelPayload>,
+    pub learns: bool,
 }
 
 #[derive(Debug, Serialize)]

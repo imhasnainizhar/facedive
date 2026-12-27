@@ -63,7 +63,7 @@ pub async fn call(request: PendingRequest) -> Result<Reply, Trouble> {
 }
 
 /// Whether the connection was refused or the host not found, so the request cannot have reached the provider.
-fn never_left(error: &(dyn StdError + 'static)) -> bool {
+pub(crate) fn never_left(error: &(dyn StdError + 'static)) -> bool {
     let mut cause = Some(error);
     while let Some(error) = cause {
         let refused = error
