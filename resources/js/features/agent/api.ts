@@ -1,6 +1,7 @@
 // The agent routes of docs/architecture/agent.md. Every reply is checked before the rest of the page sees it.
 
 import { isEvent, isTask } from '../calendar/api';
+import { isRemembered } from '../memory/api';
 import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, send } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type { Change, Chat, Model, NoticeCode, Part, Provider, Turn } from '@/types';
@@ -72,6 +73,7 @@ export function isChange(value: unknown): value is Change {
 
 function isPart(value: unknown): value is Part {
     if (!isRecord(value)) return false;
+    if (value.kind === 'memory') return isRemembered(value.memory);
     return value.kind === 'text' ? isString(value.text) : value.kind === 'change' && isChange(value.change);
 }
 

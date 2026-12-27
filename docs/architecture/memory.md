@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-27
+Rev: 2 | Updated: 2026-12-27
 
 # Memory and the drafted week: contract, data and design
 
@@ -9,9 +9,9 @@ Serves rules/memory.md. Self-host only for now, behind the same gate as the agen
 |---|---|---|---|
 | memories | id, user_id, kind, text, happened_on date, source, turn_id, own bool, created_at, updated_at | kind in preference, episode; happened_on set exactly for an episode; text 1 to 300; source in chat, person; turn_id set null when the chat goes; user_id cascades | MEM-02, 05, 09 |
 | online_hours | user_id, day date, hours int | primary key (user_id, day); hours is a bit for each hour, 0 to 2^24-1 | MEM-03 |
-| suggestions | id, user_id, task_id null, title, due_on, start_minute, duration_minutes, tag, why, state, change_id null, created_at | state in open, accepted, dismissed; same limits as tasks; why 1 to 120; unique (user_id, task_id) where open; user_id and task_id cascade | MEM-16 to 21 |
+| suggestions | id, user_id, turn_id, task_id null, title, due_on, start_minute, duration_minutes, tag, why, state, change_id null, created_at | state in open, accepted, dismissed; same limits as tasks; why 1 to 120; unique (user_id, task_id) where open; user_id, turn_id and task_id cascade | MEM-16 to 21 |
 | users (added) | learns bool default true, uses_memory bool default true | | MEM-02, 14 |
-| ai_chats (added) | learned_until timestamptz | | MEM-12 |
+| ai_chats (added) | learned_until timestamptz, learning_until timestamptz (lease) | | MEM-12 |
 
 Habits are not stored; they are worked out from the last 56 days when needed.
 
@@ -41,3 +41,6 @@ A turn's parts gain `{ kind: 'memory'; memory: { id, text, forgotten: boolean } 
 - **Memories travel in the turn's `context`**, never in the instructions, so earlier turns replay identically. All preferences, episodes of the last 90 days and the habits, at most 6,000 characters.
 - **The draft is an agent turn with one more tool, `suggest_times`.** The server checks every suggestion (free, future, person's own unfinished task without a time) and sends refusals back to the model. The tool writes only `suggestions`; accepting goes through the planner and `ai_changes`.
 - **The scheduler of runs already gives us a tick**; the learning pass uses a second one, leased the same way.
+- **A suggestion belongs to the turn that made it**, so an accepted one is recorded in `ai_changes` under that turn and can be undone in its chat. Deleting the chat removes its open suggestions.
+- **The learning pass is leased by `learning_until`.** Only a killed server leads to a second try; a failed request moves `learned_until` on, because missing one memory is better than paying again and again.
+- **What was learned is stored only if `learned_until` has not moved meanwhile**, so a memory deleted during the request does not come back (MEM-12).

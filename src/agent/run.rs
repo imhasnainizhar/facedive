@@ -212,7 +212,7 @@ pub async fn shown_all(turns: &[AiTurn]) -> laravel::Result<Vec<TurnPayload>> {
 /// A change that no part names yet comes last: a tool can finish just as the turn is stopped, and what it did must be
 /// there to undo (BH-AGT-36).
 fn payload_of(turn: &AiTurn, changes: &[ChangePayload]) -> TurnPayload {
-    let mut payload = TurnPayload::new(turn, changes);
+    let mut payload = TurnPayload::new(turn, changes, &[]);
 
     payload.parts.extend(
         changes
