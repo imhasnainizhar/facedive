@@ -2,7 +2,6 @@
 //! What a failure means stays with each caller.
 
 use std::error::Error as StdError;
-use std::io::ErrorKind;
 use std::sync::LazyLock;
 
 use laravel::http::client::Client;
@@ -32,18 +31,8 @@ pub fn encode(value: &str) -> String {
         .collect()
 }
 
-/// Only a refused connection or an unknown host: a run is started again only when nothing else could have happened.
-pub fn never_left(error: &(dyn StdError + 'static)) -> bool {
-    causes(error).any(|cause| {
-        let refused = cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused);
-
-        refused || cause.to_string().starts_with("dns error")
-    })
-}
-
-/// Any failure while connecting, a time-out too: no Slack message was posted over a connection that never opened.
+/// Any failure while connecting, a TLS failure and a time-out too: nothing was sent over a connection that never
+/// opened. A time-out after that is not one of these.
 pub fn never_connected(error: &(dyn StdError + 'static)) -> bool {
     causes(error).any(|cause| {
         cause
