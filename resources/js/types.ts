@@ -1,4 +1,5 @@
 import type { PROVIDERS } from '@/features/agent/api';
+import type { POWERS, REASON_CODES, REPEATS, RUN_STATES } from '@/features/runs/api';
 
 // The contract's types (docs/architecture/interface-contract.md), word for word. Mirrored by src/http/payloads.rs.
 export type Tag = 'work' | 'personal' | 'admin' | 'health';
@@ -30,7 +31,15 @@ export type User = {
 export type Flash = { status: string | null };
 /** Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server. */
 export type AgentState = { ready: boolean; model: Model | null };
-export type SharedProps = { mode: Mode; user: User | null; agent: AgentState | null; flash: Flash };
+/** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved. */
+export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
+export type SharedProps = {
+    mode: Mode;
+    user: User | null;
+    agent: AgentState | null;
+    runs: RunsState | null;
+    flash: Flash;
+};
 
 // Props of the pages that take some beside the shared ones.
 export type RegisterProps = { signupOpen: boolean };
@@ -87,3 +96,46 @@ export type Turn = {
     createdAt: string;
 };
 export type ProviderState = { id: Provider; connected: boolean; lastFour: string | null };
+
+// Agent runs (docs/architecture/runs.md), word for word. Mirrored by src/http/payloads/runs.rs.
+export type Power = (typeof POWERS)[number];
+export type Repeats = (typeof REPEATS)[number];
+export type RunState = (typeof RUN_STATES)[number];
+export type ReasonCode = (typeof REASON_CODES)[number];
+/** `id` is null only for a coming slot. A cancelled day is never sent. */
+export type Run = {
+    id: string | null;
+    planId: string;
+    slotOn: string | null;
+    startsAt: string;
+    title: string;
+    power: Power;
+    state: RunState;
+    stopping: boolean;
+    reason: { code: ReasonCode; message: string } | null;
+};
+export type RunDetail = Run & {
+    instructions: string;
+    model: string | null;
+    result: string | null;
+    url: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    costCents: number | null;
+    spendLimitCents: number | null;
+};
+export type RunPlan = {
+    id: string;
+    title: string;
+    instructions: string;
+    power: Power;
+    model: string | null;
+    routineId: string | null;
+    spendLimitCents: number | null;
+    firstOn: string;
+    startMinute: number;
+    repeats: Repeats;
+    nextAt: string | null;
+};
+export type Routine = { id: string; name: string; routineId: string; lastFour: string };
+export type RunSettingsProps = { routines: Routine[] };
