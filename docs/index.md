@@ -5,7 +5,7 @@ Rev: 29 | Updated: 2026-12-27
 | Path | Holds | Rev | Read it when |
 |---|---|---|---|
 | ledger.md | the user's own words | | a rule is unclear |
-| ../rules/ | what must be true for people | 12 | building or testing any behaviour |
+| ../rules/ | what must be true for people | 13 | building or testing any behaviour |
 | architecture/data-model.md | tables, constraints, why | 4 | touching the database |
 | architecture/interface-contract.md | routes, props, types | 9 | touching a route or a page |
 | architecture/agent.md | the AI agent: routes, types, tables, tools, why | 7 | building or changing the agent |

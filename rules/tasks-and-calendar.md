@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 4 | Updated: 2026-12-26
 
 # Tasks and calendar
 
@@ -40,3 +40,8 @@ Rev: 3 | Updated: 2026-12-26
 - BH-CAL-08 At 390 pixels wide nothing is cut off, and the page does not scroll sideways except inside the week grid.
 - BH-CAL-09 On a phone the calendar shows one day at a time, with the seven days of the week above it to tap and the month and week in words. Previous, next and Today still work. `ASSUMED 2026-12-26`
 - BH-CAL-10 On a phone the list still shows a task's time, length and tag. `ASSUMED 2026-12-26`
+- BH-CAL-11 With a mouse or pen, a person can drag a task or an event of their own to another time or day of the shown week. It moves in steps of a quarter hour, keeps its length, and shows the new time while it moves. (U-46)
+- BH-CAL-12 Dragging the lower edge changes the length in steps of a quarter hour, down to 15 minutes. A task stops at midnight (BR-TSK-05). (U-46)
+- BH-CAL-13 A task without a time can be dragged from its day's row to a time, and is then 60 minutes long unless it had a length. (U-46) `ASSUMED 2026-12-27`
+- BH-CAL-14 After a drop a message offers Undo for 10 seconds. Escape while dragging puts the item back. A change that is refused puts it back too and says why; for an event changed in Google meanwhile, the newer version is shown. A press without moving still opens the item. (U-46) `ASSUMED 2026-12-27`
+- BH-CAL-15 Done tasks, agent runs, suggestions and Google events that can't be edited here don't move. On a touch screen a finger scrolls; times are changed in the item's panel, which also serves the keyboard. (U-46) `ASSUMED 2026-12-27`
