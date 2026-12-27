@@ -1,4 +1,4 @@
-Rev: 9 | Updated: 2026-12-27
+Rev: 10 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -40,7 +40,7 @@ Money is whole micro-dollars (1 dollar = 1,000,000), bigint.
 ```ts
 type PlanInfo = { plan: 'basic' | 'pro'; paymentsOpen: boolean; renewsAt: string | null; endsAt: string | null; paymentFailed: boolean; hasCustomer: boolean
                   allowance: { usedMicros: number; grantedMicros: number } | null; creditMicros: number; heldMicros: number
-                  purchases: { id: string; micros: number; boughtAt: string }[] }
+                  purchases: { id: string; micros: number; refundedMicros: number; boughtAt: string }[] }
 type Money = { state: 'ok' | 'low' | 'paused'; leftMicros: number } | null   // shared prop `money`, null in self-host and on Basic
 ```
 | Method and path | Body | Success | Failure |
