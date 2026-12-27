@@ -80,6 +80,7 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 | shared props `runs`, `connections` | sent as they are, so that old runs, routines and connections stay visible | as in self-host |
 | starting, changing or repeating work of the AI, a run, a draft or learning | 403 `pro_only` | allowed; 402 `no_money` when nothing is left |
 | reading old chats, memories, runs; deleting them; stopping a run; removing a routine or connection | allowed | allowed |
+| undoing or keeping a change to one's own tasks | allowed, except bringing back a run | allowed |
 | connecting an app, a new routine | 403 `pro_only` | allowed |
 | `/mcp` | an error that says Pro is needed; the connection stays | allowed |
 | a run planned for a day without Pro | failed, notice `needs_pro` | runs |
