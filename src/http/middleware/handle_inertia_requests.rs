@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::agent;
 use crate::config::facedive::Facedive;
+use crate::connect;
 use crate::http::payloads::UserPayload;
 use crate::models::User;
 use crate::runs;
@@ -16,7 +17,7 @@ impl inertia::Middleware for HandleInertiaRequests {
         config.encrypt_history(true)
     }
 
-    /// The shared props of the contract: `mode`, `user`, `agent`, `runs` and `flash`, on every page.
+    /// The shared props of the contract: `mode`, `user`, `agent`, `runs`, `connections` and `flash`, on every page.
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
         let mode = laravel::config().section::<Facedive>().mode;
@@ -25,9 +26,13 @@ impl inertia::Middleware for HandleInertiaRequests {
             .ok()
             .and_then(|session| session.get::<String>("status"));
 
-        let (agent, runs) = match &user {
-            Some(user) => (agent::shared(user).await?, runs::shared(user).await?),
-            None => (None, None),
+        let (agent, runs, connections) = match &user {
+            Some(user) => (
+                agent::shared(user).await?,
+                runs::shared(user).await?,
+                connect::shared(user).await?,
+            ),
+            None => (None, None, None),
         };
 
         Ok(props! {
@@ -35,6 +40,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             user => user.as_ref().map(UserPayload::from),
             agent,
             runs,
+            connections,
             flash => json!({ "status": status }),
         })
     }
