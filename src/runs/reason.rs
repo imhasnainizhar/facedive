@@ -25,6 +25,8 @@ pub enum Reason {
     StopUnconfirmed,
     NotPickedUp,
     AppFailed,
+    NeedsPro,
+    NoMoney,
     Other,
 }
 
@@ -73,7 +75,24 @@ impl Reason {
             Self::AppFailed => {
                 "Your app said that it could not do this work. Read what it sent back, then run it again."
             }
+            Self::NeedsPro => "This run did not start because agent runs are part of Pro.",
+            Self::NoMoney => {
+                "This run did not start because its spending limit is more than the AI usage and credit that are left. Buy credits or lower the limit, then run it again."
+            }
             Self::Other => "Something went wrong. Run it again.",
+        }
+    }
+
+    /// `message` for a run on Facedive's keys, whose person cannot look at the provider's pages.
+    pub fn message_on_facedives_keys(self) -> &'static str {
+        match self {
+            Self::UnknownStart => {
+                "We could not tell whether this run started, so it was not started again. It may have used some of your AI usage. Run it again if you still need the work."
+            }
+            Self::StopUnconfirmed => {
+                "The provider did not confirm that this run stopped. It may have kept working and used some of your AI usage."
+            }
+            _ => self.message(),
         }
     }
 }

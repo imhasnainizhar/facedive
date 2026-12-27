@@ -3,6 +3,7 @@
 
 pub mod clock;
 pub mod driver;
+pub mod money;
 pub mod plans;
 pub mod power;
 pub mod powers;
@@ -11,9 +12,9 @@ pub mod routines;
 
 use laravel::time::Timestamp;
 
-use crate::config::facedive::Facedive;
+use crate::agent::providers;
 use crate::http::payloads::{PowerStatePayload, RoutineNamePayload, RunsStatePayload};
-use crate::models::{AiKey, ClaudeRoutine, Connection, PowerKind, Provider, User};
+use crate::models::{ClaudeRoutine, Connection, PowerKind, Provider, User};
 
 /// What a run through an API key may spend unless the person sets another limit (BR-RUN-30).
 pub const DEFAULT_SPEND_LIMIT_CENTS: i32 = 200;
@@ -25,22 +26,18 @@ pub fn now() -> Timestamp {
     laravel::now().timestamp()
 }
 
-/// The shared prop `runs`: `None` on the platform, where runs are not shown (BR-RUN-29).
-pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
-    // Runs and the agent are shown together, in self-host only, until plans and the AI allowance exist.
-    if !laravel::config().section::<Facedive>().agent_on() {
-        return Ok(None);
-    }
-
+/// The shared prop `runs`, sent on every plan: old runs and routines stay visible.
+pub async fn shared(user: &User) -> laravel::Result<RunsStatePayload> {
+    let providers = providers::connected(user).await?;
     let routines = ClaudeRoutine::of(user).await?;
     let powers = vec![
         PowerStatePayload {
             id: PowerKind::Claude,
-            ready: AiKey::of(user.id, Provider::Anthropic).await?.is_some(),
+            ready: providers.contains(&Provider::Anthropic),
         },
         PowerStatePayload {
             id: PowerKind::Openai,
-            ready: AiKey::of(user.id, Provider::Openai).await?.is_some(),
+            ready: providers.contains(&Provider::Openai),
         },
         PowerStatePayload {
             id: PowerKind::ClaudeApp,
@@ -52,8 +49,8 @@ pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {
         },
     ];
 
-    Ok(Some(RunsStatePayload {
+    Ok(RunsStatePayload {
         powers,
         routines: routines.iter().map(RoutineNamePayload::from).collect(),
-    }))
+    })
 }

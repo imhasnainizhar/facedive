@@ -1,6 +1,6 @@
 // Settings > Connected apps (BH-CON-06, BH-CON-09, BH-CON-16): the address to paste, the apps that are connected, the
 // delete questions they asked, what they changed, and the schedules they reported.
-// Only mounted when the shared prop `connections` is not null.
+// Mounted when the shared prop `connections` is not null, and for a Basic person, who keeps what they had.
 
 import { usePage } from '@inertiajs/react';
 import { useId, useRef, useState } from 'react';
@@ -12,6 +12,8 @@ import { agentApi, notDeleted } from '@/features/agent/api';
 import { ChangeCard, changeWords } from '@/features/agent/ChangeCard';
 import { SayProvider, settledFocus, useStatus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
+import { useNeedsPro } from '@/features/billing/access';
+import { NeedsPro } from '@/features/billing/NeedsPro';
 import { isLocalAddress } from '@/features/connect/address';
 import { connectApi } from '@/features/connect/api';
 import { ago } from '@/features/connect/time';
@@ -225,7 +227,8 @@ function ChangeList({ changes, now, refused, problem, onUndo, onAnswer }: Change
     );
 }
 
-export function AppsPane() {
+export function AppsPane({ onPlan }: { onPlan: () => void }) {
+    const basic = useNeedsPro();
     const page = usePage<SharedProps>();
     const { apps, failure, retry, refused, problem, decide, recount, ended, more, loadingMore, moreFailure } =
         useApps();
@@ -270,7 +273,17 @@ export function AppsPane() {
         );
     }
 
-    if (apps === null) return <PaneLoading failure={failure} onRetry={retry} />;
+    const needs = basic ? (
+        <NeedsPro feature="apps" onSeePlan={onPlan} className="mt-3 border-t border-hairline pt-5" />
+    ) : null;
+
+    if (apps === null) {
+        return (
+            <PaneLoading failure={failure} onRetry={retry}>
+                {needs}
+            </PaneLoading>
+        );
+    }
 
     const decided = {
         refused,
@@ -285,9 +298,13 @@ export function AppsPane() {
     return (
         <SayProvider value={say}>
             <div ref={pane}>
-                <Address address={apps.address} say={say} />
-                <Steps />
-                <RepeatingTask say={say} />
+                {needs ?? (
+                    <>
+                        <Address address={apps.address} say={say} />
+                        <Steps />
+                        <RepeatingTask say={say} />
+                    </>
+                )}
 
                 {apps.asked.length === 0 ? null : (
                     <section aria-labelledby="apps-asked">
@@ -307,7 +324,7 @@ export function AppsPane() {
                     </h3>
                     {apps.connections.length === 0 ? (
                         <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                            No app is connected. Follow the steps above to add one.
+                            {basic ? 'No app is connected.' : 'No app is connected. Follow the steps above to add one.'}
                         </p>
                     ) : (
                         <ul className="mt-2 border-t border-hairline">
@@ -333,7 +350,9 @@ export function AppsPane() {
                     </h3>
                     {apps.changes.length === 0 ? (
                         <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                            Nothing yet. What connected apps add or change shows up here, newest first, with Undo.
+                            {basic
+                                ? 'Nothing yet.'
+                                : 'Nothing yet. What connected apps add or change shows up here, newest first, with Undo.'}
                         </p>
                     ) : (
                         <ChangeList changes={apps.changes} {...decided} />

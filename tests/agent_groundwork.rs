@@ -84,25 +84,18 @@ fn platform() -> Application {
     app::testing::configure().with_env("FACEDIVE_MODE", "platform").create()
 }
 
-const AGENT_PATHS: [&str; 4] = [
-    "/agent/chats",
-    "/agent/models",
-    "/settings/ai",
-    "/agent/turns/0198f5a0-0000-7000-8000-000000000000/events",
-];
-
 #[laravel::test(app = platform)]
-async fn the_agent_answers_404_on_the_platform_even_signed_in(app: Application) -> laravel::Result<()> {
+async fn basic_on_the_platform_reads_old_chats_but_cannot_start_the_agent(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
 
-    for path in AGENT_PATHS {
-        app.get(path).acting_as(&owner).await.assert_not_found();
-    }
-    app.post("/agent/turns")
+    app.get("/agent/chats").acting_as(&owner).await.assert_ok();
+    let refused = app
+        .post("/agent/turns")
         .acting_as(&owner)
         .json(json!({ "key": uuid7(), "message": "hi" }))
-        .await
-        .assert_not_found();
+        .await;
+    refused.assert_forbidden();
+    assert_eq!(refused.json()["code"], "pro_only");
 
     Ok(())
 }

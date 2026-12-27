@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx } from '@/components/ui';
+import { useNeedsPro } from '@/features/billing/access';
 import { GONE, googleVersion } from './api';
 import type { Outcome } from './api';
 import type { IsoDate } from './dates';
@@ -25,6 +26,7 @@ type Props = {
     onRefusedLate: (draft: Draft, title: string) => void;
     /** What stands under the form and saves on its own: a task's files. */
     below?: ReactNode;
+    onSeePlan: (draft: Draft) => void;
 };
 
 const LIMIT_NOTICE_FROM = 40;
@@ -120,13 +122,16 @@ export function PanelShell({ label, onClose, header, children }: ShellProps) {
     );
 }
 
-export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, below }: Props) {
+export function ItemPanel(props: Props) {
+    const { draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, onSeePlan, below } = props;
+    const needsPro = useNeedsPro();
     const { target } = draft;
     const creating = target.mode === 'create';
     const [kind, setKind] = useState<ItemKind>(draft.kind);
     const [edits, setEdits] = useState(draft.edits);
     const [errors, setErrors] = useState<FormErrors>({});
     const [refusal, setRefusal] = useState(draft.refusal);
+    const [code, setCode] = useState(draft.code ?? null);
     const [pending, setPending] = useState(false);
     const [key, setKey] = useState(draft.key);
     const [seen, setSeen] = useState(() => (target.mode === 'edit' && target.kind === 'event' ? target.item : null));
@@ -178,6 +183,7 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
         sending.current = true;
         setPending(true);
         setRefusal(null);
+        setCode(null);
         const sent: Draft = { key, target, kind, edits, refusal: null };
         const result = await onSubmit(sent, values, seen);
         const theirs = result.ok ? null : googleVersion(result);
@@ -199,7 +205,10 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
         setEdits(kept);
         if (theirs !== null) setSeen(theirs);
         if (result.ok) onClose();
-        else setRefusal(result.message);
+        else {
+            setRefusal(result.message);
+            setCode(result.code);
+        }
     }
 
     const showLimit = creating && counted && limit !== null && limit.used >= LIMIT_NOTICE_FROM;
@@ -290,6 +299,11 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                     <p role="alert" className="mt-4 px-2 text-ui text-danger">
                         {refusal}
                     </p>
+                ) : null}
+                {refusal !== null && code === 'task_limit' && needsPro ? (
+                    <div className="mt-2 px-2">
+                        <Button onClick={() => onSeePlan({ key, target, kind, edits, refusal, code })}>See Pro</Button>
+                    </div>
                 ) : null}
                 {showLimit && limit !== null ? (
                     <p className="mt-4 px-2 text-ui tabular-nums text-secondary">

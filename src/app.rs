@@ -4,6 +4,7 @@ use laravel::prelude::*;
 use laravel::{inertia, model};
 
 use crate::agent;
+use crate::billing;
 use crate::config::facedive::{BRAND, Facedive};
 use crate::config::integrations::Integrations;
 use crate::google;
@@ -58,8 +59,20 @@ pub fn configure() -> ApplicationBuilder {
                 .every(30.seconds(), memory::learn::tick)
                 .name("learning")
                 .when(|host| host.is_server());
+            ticks
+                .every(5.minutes(), billing::sync::tick)
+                .name("billing")
+                .when(|host| host.is_server());
+            ticks
+                .every(24.hours(), billing::sync::catch_up)
+                .name("billing-news")
+                .immediately()
+                .when(|host| host.is_server());
         })
-        .with_errors(|errors, _| agent::refusal::render(errors))
+        .with_errors(|errors, _| {
+            agent::refusal::render(errors);
+            billing::sync::render(errors);
+        })
         .with_views(|views, _| {
             views.share("brand", BRAND);
         })

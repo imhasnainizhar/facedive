@@ -3,9 +3,13 @@
 
 use laravel::prelude::*;
 
-use crate::http::handlers::slack;
+use crate::http::handlers::{billing, slack};
+use crate::http::middleware::billing_gate;
 
 pub fn routes(route: &mut Router) {
     route.post("/slack/command", slack::command);
     route.post("/slack/interact", slack::interact);
+    route
+        .post("/stripe/webhook", billing::receive_event)
+        .middleware(billing_gate);
 }

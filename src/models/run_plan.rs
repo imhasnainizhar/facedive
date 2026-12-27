@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use crate::models::User;
+use crate::models::{Provider, User};
 use crate::planner::parse_id;
 
 /// What powers a run (BR-RUN-07): the person's Anthropic key, their OpenAI key, a routine of their Claude app, or
@@ -22,7 +22,16 @@ pub enum PowerKind {
 impl PowerKind {
     /// Whether the run goes through an API key, and so has a model and a spending limit.
     pub fn uses_key(self) -> bool {
-        matches!(self, PowerKind::Claude | PowerKind::Openai)
+        self.provider().is_some()
+    }
+
+    /// Whose key the run goes through.
+    pub fn provider(self) -> Option<Provider> {
+        match self {
+            PowerKind::Claude => Some(Provider::Anthropic),
+            PowerKind::Openai => Some(Provider::Openai),
+            PowerKind::ClaudeApp | PowerKind::OwnApp => None,
+        }
     }
 }
 

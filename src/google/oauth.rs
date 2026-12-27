@@ -99,7 +99,7 @@ pub async fn finish(session: &Session, app: GoogleApp<'_>, user: &User, answer: 
         ("code", &code),
         ("redirect_uri", &kept.callback),
         ("client_id", app.client_id),
-        ("client_secret", app.client_secret.expose()),
+        ("client_secret", app.client_secret.as_str()),
         ("code_verifier", &kept.verifier),
     ])
     .await
@@ -140,7 +140,7 @@ pub async fn refresh(refresh_token: &str) -> Result<FreshAccess, Trouble> {
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
         ("client_id", app.client_id),
-        ("client_secret", app.client_secret.expose()),
+        ("client_secret", app.client_secret.as_str()),
     ])
     .await
     .map_err(|trouble| match trouble {

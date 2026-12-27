@@ -60,12 +60,16 @@ pub async fn update_account(
         form.timezone = Sometimes::Present(known);
     }
 
+    let zone_changed = form.timezone.present().is_some_and(|zone| *zone != user.timezone);
     let old_zone = user.timezone.clone();
 
     // Together, so no plan or all-day event keeps moments worked out for the zone the person has left.
     db::transaction(async |_| {
+        if zone_changed {
+            runs::plans::hold_all(&user).await?;
+        }
         update!(user { ..form }).await?;
-        if user.timezone != old_zone {
+        if zone_changed {
             runs::plans::rezone(&user).await?;
             google::link::rezone(&user, &old_zone).await?;
             slack::link::rezone(&user, &old_zone).await?;
