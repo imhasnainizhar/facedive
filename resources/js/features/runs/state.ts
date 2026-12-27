@@ -7,6 +7,7 @@ import type { Power, Run, RunsState, RunState } from '@/types';
 export const RUN_STATE: Record<RunState, { icon: IconName; word: string }> = {
     planned: { icon: 'history', word: 'Planned' },
     starting: { icon: 'refresh', word: 'Starting' },
+    offered: { icon: 'plug', word: 'Waiting for your app' },
     running: { icon: 'cpu', word: 'Running' },
     waiting: { icon: 'user', word: 'Needs you' },
     handed_over: { icon: 'arrow-up', word: 'Handed over' },
@@ -20,12 +21,16 @@ export const POWER_MARK: Record<Power, { letter: string; word: string }> = {
     claude: { letter: 'C', word: 'Claude' },
     openai: { letter: 'O', word: 'OpenAI' },
     claude_app: { letter: 'R', word: 'Claude app routine' },
+    own_app: { letter: 'A', word: 'Your own app' },
 };
 
 /** A run the server still follows: its state can change under the person's eyes. */
 export function isLive(state: RunState): boolean {
-    return state === 'starting' || state === 'running' || state === 'waiting';
+    return state === 'starting' || state === 'offered' || state === 'running' || state === 'waiting';
 }
+
+/** After this long without an answer the page says that a stop is not confirmed yet. */
+export const STOP_LATE_MS = 2 * 60_000;
 
 /** The word for a run: a stop asked for but not yet confirmed is its own word. */
 export function runWord({ state, stopping }: Pick<Run, 'state' | 'stopping'>): string {

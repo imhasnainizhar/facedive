@@ -47,3 +47,4 @@ the project uses them), constraint (scope, limits).
 | U-38 | "Merge step 2 into main" (the AI agent, before a test with a real AI; later steps each wait for their own yes) | working | done 2026-12-26 | |
 | U-39 | "start making next phases." (the go for step 3 and the phases after it, without waiting for a key; merges into main still each wait for their own yes) | working | active | |
 | U-40 | "i want as much possible as much things done before afternoon. i m going to sleep" (work on through the phases unattended; decide open points, mark them ASSUMED and list them at the end) | working | active | |
+| U-41 | "now draft roadmap for me here" (a roadmap in the chat) | working | done 2026-12-27 | |
