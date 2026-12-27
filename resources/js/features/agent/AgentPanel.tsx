@@ -6,8 +6,8 @@ import type { KeyboardEvent, RefObject } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
 import { MoneyLine, useMoneyRefresh } from '@/features/billing/MoneyLine';
-import { NeedsPro } from '@/features/billing/NeedsPro';
-import { useNeedsPro } from '@/features/billing/access';
+import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
+import { billingWall, useAsksForKeys, useNeedsPro } from '@/features/billing/access';
 import { ITEM_PANEL_FLAG, isComposing } from '../calendar/ItemPanel';
 import { AgentButton } from './AgentButton';
 import { announcementOf } from './announcement';
@@ -89,6 +89,9 @@ function Empty({ agent, inputRef }: EntryProps) {
 type NotReadyProps = { onSettings: () => void; linkRef: RefObject<HTMLAnchorElement | null> };
 
 function NotReady({ onSettings, linkRef }: NotReadyProps) {
+    // There is nothing for the person to add on the platform.
+    const keys = useAsksForKeys();
+    if (!keys) return <p className="text-ui">The agent is not available right now.</p>;
     return (
         <div className="flex flex-col items-start gap-1">
             <p className="text-ui">The agent needs a model to talk to: add a key or a local model.</p>
@@ -113,10 +116,13 @@ type BodyProps = EntryProps & {
     onView: (view: 'chat' | 'chats') => void;
     onSettings: () => void;
     linkRef: RefObject<HTMLAnchorElement | null>;
+    onPlan: () => void;
+    /** A person whose plan has no agent reads and deletes their old chats, and nothing more. */
+    readOnly: boolean;
 };
 
-function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef }: BodyProps) {
-    if (!ready) return <NotReady onSettings={onSettings} linkRef={linkRef} />;
+function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef, onPlan, readOnly }: BodyProps) {
+    if (!ready && !readOnly) return <NotReady onSettings={onSettings} linkRef={linkRef} />;
     if (view === 'chats') {
         return (
             <ChatList
@@ -127,17 +133,28 @@ function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef }: Bod
                     onView('chat');
                 }}
                 onDelete={agent.deleteChat}
-                onNew={() => {
-                    agent.newChat();
-                    onView('chat');
-                }}
+                onNew={
+                    readOnly
+                        ? undefined
+                        : () => {
+                              agent.newChat();
+                              onView('chat');
+                          }
+                }
             />
         );
     }
-    if (agent.turns.length === 0) return <Empty agent={agent} inputRef={inputRef} />;
+    if (agent.turns.length === 0) return readOnly ? null : <Empty agent={agent} inputRef={inputRef} />;
     const latest = agent.turns.at(-1);
     return agent.turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} latest={turn.id === latest?.id} agent={agent} />
+        <TurnView
+            key={turn.id}
+            turn={turn}
+            latest={turn.id === latest?.id}
+            agent={agent}
+            onPlan={onPlan}
+            readOnly={readOnly}
+        />
     ));
 }
 
@@ -146,7 +163,9 @@ type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void; onPlan
 function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
     const needsPro = useNeedsPro();
     const seePro = useRef<HTMLButtonElement>(null);
-    const [view, setView] = useState<'chat' | 'chats'>('chat');
+    const [view, setView] = useState<'chat' | 'chats'>(needsPro ? 'chats' : 'chat');
+    const oldChats = needsPro && agent.chats.length > 0;
+    const chatsButton = useRef<HTMLButtonElement>(null);
     const input = useRef<HTMLTextAreaElement>(null);
     const link = useRef<HTMLAnchorElement>(null);
     const body = useRef<HTMLDivElement>(null);
@@ -155,6 +174,10 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
     const [said, say] = useStatus();
     const inset = useKeyboardInset(true);
     const close = agent.close;
+    const wall = billingWall(agent.problemCode);
+    // The chat already says the money is gone, with its own button.
+    const saidNoMoney =
+        agent.problemCode === 'no_money' || (view === 'chat' && agent.turns.at(-1)?.notice?.code === 'no_money');
     useAnnouncement(agent.turns, say);
 
     // An answer that starts from outside the panel ("Plan my week") is shown, also from the list of chats.
@@ -170,9 +193,9 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
     }, [ready, needsPro]);
 
     useEffect(() => {
-        if (view === 'chat' && wasList.current) input.current?.focus();
+        if (view === 'chat' && wasList.current) (needsPro ? chatsButton.current : input.current)?.focus();
         wasList.current = view === 'chats';
-    }, [view]);
+    }, [view, needsPro]);
 
     // Escape closes the panel wherever the focus is, unless something on top of it takes the key first.
     useEffect(() => {
@@ -237,28 +260,29 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
                     <Icon name="sparkles" size={16} className="flex-none" />
                     <h2 className="flex-1 text-ui font-semibold">Agent</h2>
                     {ready ? (
-                        <>
-                            <button
-                                type="button"
-                                aria-label="New chat"
-                                className={ICON_BUTTON}
-                                onClick={() => {
-                                    agent.newChat();
-                                    setView('chat');
-                                }}
-                            >
-                                <Icon name="compose" size={16} />
-                            </button>
-                            <button
-                                type="button"
-                                aria-label="Chats"
-                                aria-pressed={view === 'chats'}
-                                className={ICON_BUTTON}
-                                onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
-                            >
-                                <Icon name="history" size={16} />
-                            </button>
-                        </>
+                        <button
+                            type="button"
+                            aria-label="New chat"
+                            className={ICON_BUTTON}
+                            onClick={() => {
+                                agent.newChat();
+                                setView('chat');
+                            }}
+                        >
+                            <Icon name="compose" size={16} />
+                        </button>
+                    ) : null}
+                    {ready || oldChats ? (
+                        <button
+                            ref={chatsButton}
+                            type="button"
+                            aria-label="Chats"
+                            aria-pressed={view === 'chats'}
+                            className={ICON_BUTTON}
+                            onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
+                        >
+                            <Icon name="history" size={16} />
+                        </button>
                     ) : null}
                     <button type="button" aria-label="Close agent" className={ICON_BUTTON} onClick={close}>
                         <Icon name="x" size={16} />
@@ -267,11 +291,12 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
                 <div
                     ref={body}
                     onScroll={onScroll}
-                    className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-3 pt-1"
+                    className={cx(
+                        'flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-3 pt-1',
+                        needsPro && !oldChats && 'hidden',
+                    )}
                 >
-                    {needsPro ? (
-                        <NeedsPro feature="agent" onSeePlan={onPlan} buttonRef={seePro} />
-                    ) : (
+                    {needsPro && !oldChats ? null : (
                         <Body
                             agent={agent}
                             ready={ready}
@@ -280,11 +305,19 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
                             onSettings={onSettings}
                             linkRef={link}
                             inputRef={input}
+                            onPlan={onPlan}
+                            readOnly={needsPro}
                         />
                     )}
                 </div>
-                {ready ? <MoneyLine onBuy={onPlan} /> : null}
-                {agent.problem === null ? null : (
+                {ready && !saidNoMoney ? <MoneyLine onBuy={onPlan} /> : null}
+                {agent.problem === null ? null : wall !== null ? (
+                    <PlanNotice
+                        wall={wall}
+                        onPlan={onPlan}
+                        className="mx-2.5 mb-2 flex-none rounded-row bg-hover px-2.5 py-2"
+                    />
+                ) : (
                     <p
                         role="alert"
                         className="mx-2.5 mb-2 flex-none break-words rounded-row bg-hover px-2.5 py-2 text-ui"
@@ -292,6 +325,14 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
                         {agent.problem}
                     </p>
                 )}
+                {needsPro ? (
+                    <NeedsPro
+                        feature="agent"
+                        onSeePlan={onPlan}
+                        buttonRef={seePro}
+                        className="flex-none px-3.5 pb-3 pt-1"
+                    />
+                ) : null}
                 {ready ? <Composer agent={agent} inputRef={input} /> : null}
                 <div role="status" aria-live="polite" className="sr-only">
                     {said}

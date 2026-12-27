@@ -1,8 +1,9 @@
 //! What powers a run: the trait every provider's adapter implements, what an adapter answers, and the choice of
 //! adapter for a run. Only `powers/` talks to a provider.
 
+use crate::agent::providers;
 use crate::config::facedive::Facedive;
-use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, Run};
+use crate::models::{ClaudeRoutine, PowerKind, Provider, Run};
 use crate::runs::powers::claude::{self, Claude};
 use crate::runs::powers::openai::{self, OpenAi};
 use crate::runs::powers::routine::{self, Routine};
@@ -150,7 +151,7 @@ pub async fn sees_session(run: &Run, key: &str) -> Result<bool, Trouble> {
     }
 }
 
-/// The adapter for a run, built from the person's key or routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
+/// The adapter for a run, built from the key it uses or the person's routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
 pub async fn choose(run: &Run) -> Result<Way, Trouble> {
     match run.power {
         PowerKind::Claude => Ok(Way::Session(Session::claude(key_of(run, Provider::Anthropic).await?))),
@@ -172,13 +173,18 @@ pub async fn choose(run: &Run) -> Result<Way, Trouble> {
     }
 }
 
+/// Whether this installation still lets a run use this model. A run in the person's own app has none to choose.
+pub fn offers(power: PowerKind, model: &str) -> bool {
+    power
+        .provider()
+        .is_none_or(|provider| providers::offers(provider, model))
+}
+
 async fn key_of(run: &Run, provider: Provider) -> Result<String, Trouble> {
-    let key = AiKey::of(run.user_id, provider)
+    providers::key_for(run.user_id, provider)
         .await
         .map_err(later)?
-        .ok_or(Trouble::No(Reason::NoKey))?;
-
-    Ok(key.secret.as_str().to_owned())
+        .ok_or(Trouble::No(Reason::NoKey))
 }
 
 /// The address of a provider: `real`, or the stand-in server when this installation has one (local checks only).

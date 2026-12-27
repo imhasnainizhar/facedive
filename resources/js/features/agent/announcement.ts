@@ -1,4 +1,5 @@
 import { asked, undoable } from './TurnView';
+import { billingWall } from '@/features/billing/access';
 import type { Turn } from '@/types';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -16,7 +17,7 @@ export function announcementOf(turn: Turn): string {
         words,
         made > 0 ? `${plural(made, 'change', 'changes')} made.` : '',
         waiting > 0 ? `${plural(waiting, 'question', 'questions')} about deleting.` : '',
-        turn.notice?.message ?? '',
+        billingWall(turn.notice?.code, 'turn')?.sentence ?? turn.notice?.message ?? '',
     ]
         .filter((each) => each !== '')
         .join(' ');
