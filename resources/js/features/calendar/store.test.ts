@@ -12,6 +12,7 @@ const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
     startMinute: null,
     durationMinutes: null,
     tag: null,
+    files: [],
     ...over,
     doneAt: over.doneAt ?? null,
 });

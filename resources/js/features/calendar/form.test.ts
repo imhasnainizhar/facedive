@@ -11,6 +11,7 @@ const TASK: Task = {
     durationMinutes: 60,
     tag: 'work',
     doneAt: null,
+    files: [],
 };
 
 describe('what a save sends', () => {
@@ -23,7 +24,16 @@ describe('what a save sends', () => {
     it('leaves an event in the repeated hour where it is when only its title changes', () => {
         // 00:30 UTC on 25 October 2026 is the first of two 01:30s in London; 01:30 UTC is the second.
         for (const startsAt of ['2026-10-25T00:30:00Z', '2026-10-25T01:30:00Z']) {
-            const event: Event = { id: 'e', title: 'Call', startsAt, endsAt: '2026-10-25T02:30:00Z', source: 'own' };
+            const event: Event = {
+                id: 'e',
+                title: 'Call',
+                startsAt,
+                endsAt: '2026-10-25T02:30:00Z',
+                source: 'own',
+                allDay: false,
+                editable: true,
+                link: null,
+            };
             const values = { ...eventForm.valuesOf(event, 'Europe/London'), title: 'Call Rob' };
 
             expect(eventForm.patch(event, values, 'Europe/London')).toEqual({ title: 'Call Rob' });
@@ -37,6 +47,9 @@ describe('what a save sends', () => {
             startsAt: '2026-10-25T01:30:00Z',
             endsAt: '2026-10-25T02:30:00Z',
             source: 'own',
+            allDay: false,
+            editable: true,
+            link: null,
         };
         const values = { ...eventForm.valuesOf(event, 'Europe/London'), durationMinutes: 30 };
 

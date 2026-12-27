@@ -4,24 +4,28 @@
 import { GONE, itemApi } from './api';
 import type { Failure, FieldsOf, ItemApi, Outcome, PatchOf } from './api';
 import { begin, isGone, learn, settle } from './changes';
-import type { Change, Overlay } from './changes';
+import type { Change, FileChange, Overlay } from './changes';
 import type { Draft } from './form';
 import { KINDS } from './kinds';
 import type { ItemKind, ItemOf } from './kinds';
 import { tick as nextTick } from './visits';
-import type { Limit } from '@/types';
+import { connectionsApi } from '@/features/connections/api';
+import type { ConnectionsApi, NewTaskFile } from '@/features/connections/api';
+import type { Event, Limit } from '@/types';
 
 export type StoreState = {
     changes: { readonly [K in ItemKind]: Overlay<ItemOf[K]> };
     limit: { value: Limit; at: number } | null;
     /** Panels that were closed while saving and then refused, oldest first. */
     unsaved: readonly Draft[];
+    files: readonly FileChange[];
 };
 
 export const EMPTY: StoreState = {
     changes: { task: { pending: [], known: new Map() }, event: { pending: [], known: new Map() } },
     limit: null,
     unsaved: [],
+    files: [],
 };
 
 const OK: Outcome = { ok: true, value: undefined };
@@ -37,7 +41,11 @@ type Body<T> = Change<T> extends infer C ? (C extends unknown ? Omit<C, 'seq' | 
 
 export type Store = ReturnType<typeof createStore>;
 
-export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi; tick?: () => number } = {}) {
+export function createStore({
+    api = itemApi,
+    fileApi = connectionsApi,
+    tick = nextTick,
+}: { api?: ItemApi; fileApi?: ConnectionsApi; tick?: () => number } = {}) {
     let state = EMPTY;
     let closed = false;
     let seqs = 0;
@@ -134,7 +142,64 @@ export function createStore({ api = itemApi, tick = nextTick }: { api?: ItemApi;
         setChanges(kind, learn<ItemOf[K]>(state.changes[kind], { id: realId(id), row, at: tick() }));
     }
 
+    /** After the item's earlier changes, so a file is added to a task the server already has. */
+    function fileRequest(given: string, send: (id: string) => Promise<Outcome>): Promise<Outcome> {
+        const id = realId(given);
+        const request = (last.get(id) ?? Promise.resolve(OK)).then(async () => {
+            if (closed) return OK;
+            const outcome = await send(realId(id));
+            return closed ? OK : outcome;
+        });
+        last.set(id, request);
+        return request;
+    }
+
+    const attach = (taskId: string, file: NewTaskFile) =>
+        fileRequest(taskId, async (id) => {
+            const added = await fileApi.attachFile(id, file);
+            if (!added.ok) return added;
+            set({ files: [...state.files, { taskId: id, at: tick(), added: added.value }] });
+            return OK;
+        });
+
+    const detach = (taskId: string, fileId: string) =>
+        fileRequest(taskId, async (id) => {
+            const removed = await fileApi.detachFile(id, fileId);
+            if (!removed.ok && removed.code !== GONE) return removed;
+            set({ files: [...state.files, { taskId: id, at: tick(), removed: fileId }] });
+            return OK;
+        });
+
+    /**
+     * The events of the days from `from` to `to`, as the server held them when it was asked at `askedAt`. What was
+     * settled or typed since then stays on top.
+     */
+    function refreshEvents(
+        rows: readonly Event[],
+        shown: readonly Event[],
+        { from, to, askedAt }: { from: number; to: number; askedAt: number },
+    ): void {
+        if (closed) return;
+        const found = new Set(rows.map((row) => row.id));
+        const older = (id: string) => (state.changes.event.known.get(id)?.at ?? 0) < askedAt;
+        const busy = (id: string) => state.changes.event.pending.some((change) => change.id === id);
+        const gone = shown.filter(
+            (event) =>
+                !found.has(event.id) &&
+                !busy(event.id) &&
+                Date.parse(event.startsAt) < to &&
+                Date.parse(event.endsAt) > from,
+        );
+        let next = state.changes.event;
+        for (const row of rows) if (older(row.id)) next = learn(next, { id: row.id, row, at: askedAt });
+        for (const { id } of gone) if (older(id)) next = learn<Event>(next, { id, row: null, at: askedAt });
+        setChanges('event', next);
+    }
+
     return {
+        attach,
+        detach,
+        refreshEvents,
         read: () => state,
         subscribe: (listener: () => void) => {
             listeners.add(listener);

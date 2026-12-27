@@ -30,7 +30,7 @@ pub async fn update(
 ) -> laravel::Result<Response> {
     let edited = tasks::edit(&user, &id, &input).await?;
 
-    Ok(shown(&edited.after))
+    shown(&edited.after).await
 }
 
 pub async fn destroy(
@@ -48,14 +48,14 @@ pub async fn restore(
 ) -> laravel::Result<Response> {
     let task = tasks::restore(&user, &id).await?;
 
-    Ok(shown(&task))
+    shown(&task).await
 }
 
-fn shown(task: &Task) -> Response {
-    Json(TaskEnvelope {
-        task: TaskPayload::from(task),
+async fn shown(task: &Task) -> laravel::Result<Response> {
+    Ok(Json(TaskEnvelope {
+        task: TaskPayload::of(task).await?,
     })
-    .into_response()
+    .into_response())
 }
 
 async fn created(user: &User, task: Task, status: StatusCode) -> laravel::Result<Response> {
@@ -64,7 +64,7 @@ async fn created(user: &User, task: Task, status: StatusCode) -> laravel::Result
     Ok((
         status,
         Json(TaskCreatedPayload {
-            task: TaskPayload::from(&task),
+            task: TaskPayload::of(&task).await?,
             limit,
         }),
     )

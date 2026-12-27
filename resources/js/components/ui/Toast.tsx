@@ -5,8 +5,8 @@ import { Icon } from './Icon';
 export type ToastInput = {
     message: string;
     action?: { label: string; onPress: () => void };
-    /** How long it stays; 5000 by default. */
-    durationMs?: number;
+    /** How long it stays; 5000 by default, and null stays until it is dismissed. */
+    durationMs?: number | null;
 };
 
 type ToastItem = ToastInput & { id: number };
@@ -41,7 +41,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
                 role="region"
                 aria-label="Notifications"
-                className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex flex-col items-center gap-2 px-4"
+                className="pointer-events-none fixed inset-x-0 bottom-2 z-50 flex max-h-[calc(100dvh-1rem)] flex-col items-center gap-2 overflow-y-auto px-4 py-2"
             >
                 {toasts.map((toast) => (
                     <ToastCard key={toast.id} toast={toast} onDismiss={dismiss} />
@@ -56,7 +56,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: num
     const { id, durationMs = DEFAULT_DURATION_MS } = toast;
 
     useEffect(() => {
-        if (held) return;
+        if (held || durationMs === null) return;
         const timer = window.setTimeout(() => onDismiss(id), durationMs);
         return () => window.clearTimeout(timer);
     }, [held, id, durationMs, onDismiss]);
@@ -68,7 +68,7 @@ function ToastCard({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: num
             onMouseLeave={() => setHeld(false)}
             onFocus={() => setHeld(true)}
             onBlur={() => setHeld(false)}
-            className="pointer-events-auto flex max-w-md items-center gap-3 rounded-panel bg-popover py-2 pl-4 pr-2 text-ui text-text shadow-float"
+            className="pointer-events-auto flex max-w-md shrink-0 items-center gap-3 rounded-panel bg-popover py-2 pl-4 pr-2 text-ui text-text shadow-float"
         >
             <span className="py-1">{toast.message}</span>
             {toast.action ? (

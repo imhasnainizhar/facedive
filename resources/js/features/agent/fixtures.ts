@@ -8,6 +8,7 @@ export const task = (over: Partial<Task> & Pick<Task, 'id'>): Task => ({
     durationMinutes: null,
     tag: null,
     doneAt: null,
+    files: [],
     ...over,
 });
 
