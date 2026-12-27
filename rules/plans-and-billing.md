@@ -9,7 +9,7 @@ Only on the platform. A self-host copy has none of this (BR-ACC-02, BR-ACC-03). 
 - BR-PLN-02 Pro is 30 US dollars a month: calendar, unlimited tasks, AI, agent runs, memory, MCP, Slack and Google Calendar.
 - BR-PLN-05 A person pays on the payment company's own page. Facedive never sees or keeps a card number.
 - BR-PLN-06 A person can cancel at any time. Pro lasts until the end of the month they paid for. (`NEEDS-REVIEW`: refund and withdrawal rights by country)
-- BR-PLN-07 When Pro ends, nothing the person made is deleted. Tasks, memories and results stay readable; the AI, agent runs, connected apps, Slack and Google stop, and work again when they return to Pro. A run planned for a day without Pro is shown as failed and says why. Saved routines and connections stay visible and can still be removed. `ASSUMED 2026-12-27`
+- BR-PLN-07 When Pro ends, nothing the person made is deleted. Tasks, memories and results stay readable; the AI, agent runs, connected apps, Slack and Google stop, and work again when they return to Pro. A run planned for a day without Pro is shown as failed and says why. A run already at work when Pro ends finishes, because its money was set aside at the start. Saved routines and connections stay visible and can still be removed. `ASSUMED 2026-12-27`
 - BR-PLN-08 When a payment fails, the person is told and Pro goes on while the payment company tries again, but the new month's AI allowance starts only once it is paid. `ASSUMED 2026-12-27`
 - BR-PLN-09 A person never has two paid subscriptions at once.
 
