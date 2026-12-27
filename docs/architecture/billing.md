@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-27
+Rev: 6 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -87,3 +87,11 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 
 - **Facedive's own keys** come from `FACEDIVE_ANTHROPIC_KEY`, `FACEDIVE_OPENAI_KEY` and `FACEDIVE_GOOGLE_KEY`, read on the platform only and never written to a log or a page. A provider without a key, and a model without a known price, are not offered (PLN-11, 15).
 - **The plan is asked again when work starts**, not only when it is planned: at the claim of a run, at the start of a turn and before each learning request.
+
+## After the review
+- **Renewal:** the past allowance stays usable until the new month's bill is paid or a try fails, 24 hours at most (PLN-24).
+- **Only `STRIPE_PRO_PRICE` gives Pro.** To change the price later, first move the running subscriptions to the new one in Stripe; otherwise everyone at the old price becomes Basic.
+- **Money back takes the same share of the credits** as was refunded of the total paid, tax included. A dispute in another currency counts by the payment's own amount.
+- **`owed_refunds`** keeps a refund of a second subscription that Stripe refused; it is tried again daily and blocks nobody. **`payment_checks`** keeps when a payment was last asked about, so that an older answer never wins and no call to Stripe is made under the wallet's lock.
+- Files: `billing/checkout.rs` opens the pages, `billing/refusal.rs` holds the refusals, `billing/stripe/{mod,shapes,webhook}.rs` talks to Stripe.
+- Limit: up to 100 subscriptions of one customer are read.
