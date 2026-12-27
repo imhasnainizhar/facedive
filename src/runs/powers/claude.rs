@@ -1,14 +1,15 @@
 //! Claude Managed Agents, with the person's own API key (docs/architecture/runs.md, "Provider calls").
 
-use laravel::http::client::{self, PendingRequest};
+use laravel::cache;
+use laravel::http::client::PendingRequest;
 use laravel::model::create;
+use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{Run, RunAgent};
-use crate::runs::power::{Power, Seen, Trouble};
-use crate::runs::powers::http::{
-    AGENT_INSTRUCTIONS, DEFAULT_SPEND_CENTS, Kind, MAX_PAGES, call, cents, encode, finished, partial, safe_id, work_of,
-};
+use crate::runs::power::{Power, Seen, Trouble, later};
+use crate::runs::powers::http::{self, Kind, MAX_PAGES, call, cents, encode, limit_of, safe_id, session_of};
+use crate::runs::powers::work::{AGENT_INSTRUCTIONS, finished, partial, work_of};
 use crate::runs::reason::Reason;
 
 pub const BASE_URL: &str = "https://api.anthropic.com";
@@ -25,11 +26,11 @@ pub struct Claude {
 
 impl Claude {
     fn get(&self, path: &str) -> PendingRequest {
-        self.headed(client::get(format!("{}{path}", self.base_url)))
+        self.headed(http::get(format!("{}{path}", self.base_url)))
     }
 
     fn post(&self, path: &str, body: Value) -> PendingRequest {
-        self.headed(client::post(format!("{}{path}", self.base_url))).json(body)
+        self.headed(http::post(format!("{}{path}", self.base_url))).json(body)
     }
 
     fn headed(&self, request: PendingRequest) -> PendingRequest {
@@ -42,21 +43,11 @@ impl Claude {
     /// The agent and environment of this person for this model, made when there are none.
     async fn agent_for(&self, run: &Run, model: &str) -> Result<RunAgent, Trouble> {
         let own = RunAgent::user_id.eq(run.user_id) & RunAgent::model.eq(model) & RunAgent::revision.eq(REVISION);
-        if let Some(found) = RunAgent::query()
-            .filter(own.clone())
-            .first()
-            .await
-            .map_err(|_| Trouble::Later)?
-        {
+        if let Some(found) = RunAgent::query().filter(own.clone()).first().await.map_err(later)? {
             return Ok(found);
         }
 
-        let environment = self.post(
-            "/v1/environments",
-            json!({ "name": "Facedive runs", "config": { "type": "cloud", "networking": { "type": "unrestricted" } } }),
-        );
-        let environment = safe_id(&call(environment).await?.into_body(Kind::Plain)?["id"])?;
-
+        let environment = self.environment_for(run).await?;
         let agent = self.post(
             "/v1/agents",
             json!({
@@ -83,17 +74,36 @@ impl Claude {
             }),
         )
         .await
-        .map_err(|_| Trouble::Later)
+        .map_err(later)
+    }
+
+    /// The environment of this person. A step can be cut off after making it and before the agent's row is stored, so it
+    /// is kept until then: the next try goes on with it instead of leaving another one behind.
+    async fn environment_for(&self, run: &Run) -> Result<String, Trouble> {
+        let kept = environment_key(run);
+        if let Some(id) = cache::get::<String>(&kept).await.map_err(later)? {
+            return Ok(id);
+        }
+
+        let environment = self.post(
+            "/v1/environments",
+            json!({ "name": "Facedive runs", "config": { "type": "cloud", "networking": { "type": "unrestricted" } } }),
+        );
+        let id = safe_id(&call(environment).await?.into_body(Kind::Plain)?["id"])?;
+        cache::put(&kept, &id, 1.hour()).await.map_err(later)?;
+
+        Ok(id)
     }
 
     /// Forgets the agent and environment, because the provider no longer knows them.
     async fn forget_agent(&self, run: &Run, model: &str) -> Result<(), Trouble> {
+        cache::forget(&environment_key(run)).await.map_err(later)?;
         RunAgent::query()
             .filter(RunAgent::user_id.eq(run.user_id) & RunAgent::model.eq(model))
             .delete()
             .await
             .map(|_| ())
-            .map_err(|_| Trouble::Later)
+            .map_err(later)
     }
 
     /// The type of the newest `session.status_idle` event: why the agent last stopped.
@@ -153,8 +163,8 @@ fn model_of(run: &Run) -> Result<&str, Trouble> {
     run.model.as_deref().ok_or(Trouble::No(Reason::Other))
 }
 
-fn session_of(run: &Run) -> Result<&str, Trouble> {
-    run.session_id.as_deref().ok_or(Trouble::No(Reason::Other))
+fn environment_key(run: &Run) -> String {
+    format!("run-environment:{}", run.user_id)
 }
 
 impl Power for Claude {
@@ -164,7 +174,7 @@ impl Power for Claude {
             .filter(RunAgent::user_id.eq(run.user_id) & RunAgent::model.eq(model) & RunAgent::revision.eq(REVISION))
             .first()
             .await
-            .map_err(|_| Trouble::Later)?
+            .map_err(later)?
         else {
             return Ok(None);
         };
@@ -203,7 +213,7 @@ impl Power for Claude {
 
     async fn prepare(&self, run: &Run) -> Result<String, Trouble> {
         let model = model_of(run)?;
-        let limit = run.spend_limit_cents.unwrap_or(DEFAULT_SPEND_CENTS);
+        let limit = limit_of(run)?;
 
         // A 404 on the agent or environment means they are gone, or the key is another account's: make them again, once.
         let mut forgiven = false;
@@ -274,13 +284,14 @@ impl Power for Claude {
         };
 
         match stop.as_deref() {
-            None if ended && run.stop_requested => Ok(Seen::Stopped {
+            None if ended && run.stop_requested_at.is_some() => Ok(Seen::Stopped {
                 result: None,
                 cost_cents,
             }),
             None if ended => failed(Reason::EndedEarly).await,
             None => Ok(Seen::Working),
-            Some("end_turn") if run.stop_requested => Ok(Seen::Stopped {
+            // An interrupted session ends its turn like one that finished.
+            Some("end_turn") if run.interrupts > 0 => Ok(Seen::Stopped {
                 result: partial(&self.written(id).await?),
                 cost_cents,
             }),
@@ -292,7 +303,7 @@ impl Power for Claude {
             Some("requires_action") => failed(Reason::EndedEarly).await,
             Some("budget_reached") => failed(Reason::Budget).await,
             Some("refusal") => failed(Reason::Declined).await,
-            Some("retries_exhausted") => failed(Reason::Unavailable).await,
+            Some("retries_exhausted") => failed(Reason::ProviderTrouble).await,
             Some(_) => Err(Trouble::Unknown),
         }
     }

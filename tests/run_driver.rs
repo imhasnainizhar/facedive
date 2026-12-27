@@ -4,13 +4,16 @@
 #[path = "common/fake_power.rs"]
 mod fake_power;
 
-use app::models::{PowerKind, Repeats, Run, RunPlan, RunState, User};
+use app::models::{AiKey, PowerKind, Provider, Repeats, Run, RunPlan, RunState, User};
 use app::runs::driver::{claim_due, follow, hand_over, lease_next};
 use app::runs::power::{Seen, Trouble};
+use app::runs::powers::claude::Claude;
+use app::runs::powers::routine::Routine;
 use app::runs::reason::Reason;
 use fake_power::{FakePower, Fate};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{AssertSqlSafe, DatabaseManager};
+use laravel::http::client;
 use laravel::model::{create, update};
 use laravel::str::uuid7;
 use laravel::task;
@@ -66,7 +69,6 @@ async fn step(run: Run, provider: &FakePower) -> laravel::Result<()> {
     }
 }
 
-/// Moves every run until none is due.
 async fn drive(provider: &FakePower) -> laravel::Result<()> {
     while let Some(run) = lease_next().await? {
         step(run, provider).await?;
@@ -397,13 +399,16 @@ async fn a_stop_pressed_during_a_step_keeps_its_own_moment(app: Application) -> 
         .acting_as(&owner)
         .await
         .assert_ok();
-    let asked_at = now_of(&run).await?.check_at;
+    let asked_at = now_of(&run).await?.stop_requested_at;
     app.travel(10.seconds());
     step(held, &provider).await?;
 
     let run = now_of(&run).await?;
-    assert!(run.stop_requested);
-    assert_eq!(run.check_at, asked_at, "the two minutes of a stop count from the press");
+    assert!(run.stop_requested_at.is_some());
+    assert_eq!(
+        run.stop_requested_at, asked_at,
+        "the two minutes of a stop count from the press"
+    );
 
     Ok(())
 }
@@ -496,6 +501,126 @@ async fn a_run_is_stopped_after_an_hour_and_says_so(app: Application) -> laravel
     let run = now_of(&run).await?;
     assert_eq!((run.state, run.reason), (RunState::Stopped, Some(Reason::TimeLimit)));
     assert_eq!(run.result.as_deref(), Some("Half a summary."));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_the_provider_refuses_does_not_end_a_run_whose_work_was_sent(app: Application) -> laravel::Result<()> {
+    for (case, fate) in [("working", None), ("answer lost", Some(Fate::AnswerLost))] {
+        let provider = FakePower::default();
+        let (owner, run) = due_run(&app, PowerKind::Claude).await?;
+        step(lease_next().await?.or_abort(404)?, &provider).await?;
+        provider.now().fates.extend(fate);
+        drive(&provider).await?;
+
+        let http = client::fake().with("api.anthropic.com/*", 401);
+        let refused = Claude {
+            base_url: "https://api.anthropic.com".to_owned(),
+            key: "sk-ant-replaced".to_owned(),
+        };
+        for _ in 0..5 * 12 {
+            app.travel(5.seconds());
+            while let Some(run) = lease_next().await? {
+                follow(run, &refused).await?;
+            }
+        }
+        drop(http);
+        assert!(now_of(&run).await?.state.is_live(), "{case}: nobody watches the run");
+
+        // The person saves a key that works.
+        provider.sees(done());
+        work_for(1, &app, &provider).await?;
+        assert_eq!(now_of(&run).await?.state, RunState::Done, "{case}");
+        assert_eq!(provider.now().work, ["session_0"], "{case}");
+
+        owner.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_pressed_just_before_the_work_leaves_keeps_it_from_leaving(app: Application) -> laravel::Result<()> {
+    for power in [PowerKind::Claude, PowerKind::ClaudeApp] {
+        let provider = FakePower::default();
+        let (owner, run) = due_run(&app, power).await?;
+        if power.uses_key() {
+            step(lease_next().await?.or_abort(404)?, &provider).await?;
+        }
+
+        let held = lease_next().await?.or_abort(404)?;
+        app.post(format!("/runs/{}/stop", run.id))
+            .acting_as(&owner)
+            .await
+            .assert_ok();
+        step(held, &provider).await?;
+        drive(&provider).await?;
+
+        assert_eq!(provider.now().work.len(), 0, "{power:?}");
+        assert_eq!(provider.now().fired, 0, "{power:?}");
+        assert_eq!(now_of(&run).await?.state, RunState::Stopped, "{power:?}");
+
+        owner.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_routine_told_to_slow_down_is_fired_again_and_one_in_doubt_is_not(app: Application) -> laravel::Result<()> {
+    let routine = Routine {
+        base_url: "https://api.anthropic.com".to_owned(),
+        routine_id: "trig_01AbC".to_owned(),
+        token: "token".to_owned(),
+    };
+
+    for (first, state, fired) in [(429, RunState::HandedOver, 2), (500, RunState::Failed, 1)] {
+        let (owner, run) = due_run(&app, PowerKind::ClaudeApp).await?;
+        let answers = client::sequence().push(first).when_empty(json!({}));
+        let http = client::fake().with("api.anthropic.com/*", answers);
+
+        for _ in 0..12 {
+            while let Some(run) = lease_next().await? {
+                hand_over(run, async |run| routine.fire(run).await).await?;
+            }
+            app.travel(5.seconds());
+        }
+
+        http.assert_sent_count(fired);
+        assert_eq!(now_of(&run).await?.state, state, "{first}");
+
+        owner.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_stays_until_the_run_that_uses_it_has_ended(app: Application) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    let (owner, _) = due_run(&app, PowerKind::Claude).await?;
+    drive(&provider).await?;
+    for of in [Provider::Anthropic, Provider::Openai] {
+        create!(AiKey {
+            user: &owner,
+            provider: of,
+            secret: "sk-1234",
+            last_four: "1234"
+        })
+        .await?;
+    }
+    let remove = async |name: &str| app.delete(format!("/settings/ai/keys/{name}")).acting_as(&owner).await;
+
+    let refused = remove("anthropic").await;
+    refused.assert_status(409);
+    assert!(refused.text().contains("Summarise my week"), "{}", refused.text());
+    assert!(AiKey::of(owner.id, Provider::Anthropic).await?.is_some());
+    remove("openai").await.assert_ok();
+
+    provider.sees(done());
+    work_for(1, &app, &provider).await?;
+    remove("anthropic").await.assert_ok();
 
     Ok(())
 }
