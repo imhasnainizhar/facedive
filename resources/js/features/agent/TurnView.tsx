@@ -18,7 +18,7 @@ type Props = {
     agent: Pick<Agent, 'undo' | 'undoAll' | 'answer' | 'retry' | 'newChat' | 'sending' | 'refused'>;
 };
 
-const NOT_RETRIED: readonly NoticeCode[] = ['too_long', 'step_limit', 'length_limit'];
+const NOT_RETRIED: readonly NoticeCode[] = ['too_long', 'step_limit', 'length_limit', 'no_money'];
 
 /** The changes of a turn that Undo all would undo. */
 export function undoable(turn: Turn): Change[] {

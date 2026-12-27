@@ -4,6 +4,7 @@
 
 import { usePage } from '@inertiajs/react';
 import { useEffect, useSyncExternalStore } from 'react';
+import { useNeedsPro } from '../billing/access';
 import { newKey } from '../calendar/form';
 import type { ItemKind, ItemOf } from '../calendar/kinds';
 import { storeOf } from '../calendar/store';
@@ -472,6 +473,10 @@ export function createAgent({ api = agentApi, calendar, key = newKey, follow = f
                 set({ isOpen: true });
                 void start();
             },
+            /** Opens the panel and asks the server nothing: for a person whose plan has no agent. */
+            show: () => {
+                if (!closed) set({ isOpen: true });
+            },
             close: () => {
                 if (!closed) set({ isOpen: false });
             },
@@ -516,7 +521,8 @@ export function useAgent(): Agent {
     const owner = props.user?.id ?? null;
     const store = owner === null ? IDLE : agentOf(owner);
     const state = useSyncExternalStore(store.subscribe, store.read, () => EMPTY);
-    const ready = props.agent?.ready === true;
+    const needsPro = useNeedsPro();
+    const ready = !needsPro && props.agent?.ready === true;
 
     useEffect(() => {
         if (ready) void store.start();

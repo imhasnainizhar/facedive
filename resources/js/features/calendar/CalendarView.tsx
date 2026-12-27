@@ -4,6 +4,9 @@ import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
 import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
+import { NeedsPro } from '@/features/billing/NeedsPro';
+import { useNeedsPro } from '@/features/billing/access';
+import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
@@ -133,6 +136,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
+    const needsPro = useNeedsPro();
+    const [askedForRun, setAskedForRun] = useState(false);
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
     const openedRun = useOpenRun();
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
@@ -186,6 +191,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function newRun(date: IsoDate) {
+        if (needsPro) {
+            setAskedForRun(true);
+            return;
+        }
         close();
         newRunAt(date, suggestedRunMinute(date, now));
     }
@@ -319,7 +328,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    {runsOn ? (
+                    {runsOn || needsPro ? (
                         <div className="ml-1.5">
                             <Menu
                                 label="New"
@@ -425,6 +434,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
             </div>
 
             {runsOn ? <RunPanel /> : null}
+
+            <Dialog open={askedForRun} onClose={() => setAskedForRun(false)} title="Agent run">
+                <NeedsPro feature="runs" onSeePlan={() => router.visit('/settings/plan')} className="px-5 pb-5" />
+            </Dialog>
 
             {draft === null ? null : (
                 <ItemPanel

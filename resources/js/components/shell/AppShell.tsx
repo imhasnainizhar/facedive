@@ -6,6 +6,7 @@ import type { IconName } from '@/components/ui';
 import { BRAND_NAME } from '@/brand';
 import { AgentDock } from '@/features/agent/AgentPanel';
 import { agentOf } from '@/features/agent/store';
+import { useNeedsPro } from '@/features/billing/access';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import type { SettingsSection } from '@/features/settings/SettingsDialog';
 import type { SharedProps } from '@/types';
@@ -110,6 +111,8 @@ function Sidebar({ current, name, onSettings, onAgent }: SidebarProps) {
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
     const { user, agent } = usePage<SharedProps>().props;
+    const needsPro = useNeedsPro();
+    const hasAgent = agent !== null || needsPro;
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);
@@ -148,15 +151,18 @@ export function AppShell({ current, title, icon, children }: Props) {
         if (current !== 'settings') setSettings('appearance');
     }
 
-    function openAiSettings() {
+    function openSection(section: SettingsSection) {
         setMenuOpen(false);
-        if (current !== 'settings') setSettings('ai');
-        else router.visit('/settings/ai');
+        if (current !== 'settings') setSettings(section);
+        else router.visit(`/settings/${section}`);
     }
 
     function openAgent() {
         setMenuOpen(false);
-        if (user !== null) agentOf(user.id).actions.open();
+        if (user === null) return;
+        const { actions } = agentOf(user.id);
+        if (needsPro) actions.show();
+        else actions.open();
     }
 
     // A new name or time zone changes what the page behind shows, so its props are asked for again.
@@ -179,7 +185,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                     current={current}
                     name={user?.name ?? 'Your'}
                     onSettings={openSettings}
-                    onAgent={agent === null ? null : openAgent}
+                    onAgent={hasAgent ? openAgent : null}
                 />
             </div>
             {menuOpen ? (
@@ -210,7 +216,14 @@ export function AppShell({ current, title, icon, children }: Props) {
                 <main ref={page} className="min-h-0 flex-1 overflow-y-auto">
                     {children}
                 </main>
-                {agent === null ? null : <AgentDock ready={agent.ready} onSettings={openAiSettings} behind={page} />}
+                {hasAgent ? (
+                    <AgentDock
+                        ready={agent?.ready === true}
+                        onSettings={() => openSection('ai')}
+                        onPlan={() => openSection('plan')}
+                        behind={page}
+                    />
+                ) : null}
             </div>
             {settings === null ? null : (
                 <SettingsDialog section={settings} onSection={setSettings} onClose={closeSettings} />

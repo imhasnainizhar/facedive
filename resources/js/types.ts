@@ -17,7 +17,7 @@ export type Event = { id: string; title: string; startsAt: string; endsAt: strin
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
-// Shared props on every page: `mode`, `user` and `flash`.
+// Shared props on every page.
 export type Mode = 'platform' | 'self-host';
 export type Plan = 'basic' | 'pro';
 export type User = {
@@ -33,11 +33,14 @@ export type Flash = { status: string | null };
 export type AgentState = { ready: boolean; model: Model | null };
 /** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved. */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
+/** What is left for AI. Null in self-host and on Basic. `low` from 80 percent of the allowance; `paused` at nothing left. */
+export type Money = { state: 'ok' | 'low' | 'paused'; leftMicros: number } | null;
 export type SharedProps = {
     mode: Mode;
     user: User | null;
     agent: AgentState | null;
     runs: RunsState | null;
+    money: Money;
     flash: Flash;
 };
 
@@ -68,6 +71,7 @@ export type NoticeCode =
     | 'too_long'
     | 'model_gone'
     | 'no_key'
+    | 'no_money'
     | 'step_limit'
     | 'length_limit'
     | 'interrupted'
@@ -139,3 +143,18 @@ export type RunPlan = {
 };
 export type Routine = { id: string; name: string; routineId: string; lastFour: string };
 export type RunSettingsProps = { routines: Routine[] };
+
+// Plans and billing (docs/architecture/billing.md), word for word. Mirrored by src/http/payloads/billing.rs. Money is
+// whole micro-dollars.
+export type PlanInfo = {
+    plan: Plan;
+    paymentsOpen: boolean;
+    renewsAt: string | null;
+    endsAt: string | null;
+    paymentFailed: boolean;
+    allowance: { usedMicros: number; grantedMicros: number } | null;
+    creditMicros: number;
+    heldMicros: number;
+    purchases: { id: string; micros: number; boughtAt: string }[];
+};
+export type PlanSettingsProps = { planSettings: PlanInfo };
