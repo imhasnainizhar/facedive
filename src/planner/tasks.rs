@@ -15,8 +15,13 @@ use laravel::validation::{InvalidInput, Sometimes, Validate};
 use crate::models::{Tag, Task, TaskCreation, TaskStatus, User};
 use crate::planner::{self, Edited, MONTHLY_LIMIT, OUTSIDE_CALENDAR};
 
+// `#[validate]` takes only literals: keep those of `NewTask` and `EditTask` equal to these.
+pub const MAX_TITLE: usize = 200;
+pub const LAST_START: i16 = 1435;
+pub const MIN_LENGTH: i16 = 5;
+pub const MINUTES_PER_DAY: i16 = 1440;
+
 const DEFAULT_LENGTH: i16 = 60;
-const MINUTES_PER_DAY: i16 = 1440;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -216,11 +221,7 @@ impl Slot {
 /// One transaction holding a lock on the person, so two requests cannot both take the last place (BR-TSK-08).
 async fn create_once(user: &User, input: &NewTask, slot: Slot) -> laravel::Result<Creation> {
     db::transaction(async |_| {
-        User::query()
-            .filter(User::id.eq(user.id))
-            .lock_for_update()
-            .value(User::id)
-            .await?;
+        User::hold(user.id).await?;
 
         if let Some(repeated) = repeat_of(user, input.key).await? {
             return Ok(repeated);

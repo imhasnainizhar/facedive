@@ -21,6 +21,7 @@ use crate::http::payloads::{
     FailedProviderPayload, KeyChangedPayload, ModelPayload, ModelsPayload, ProviderStatePayload,
 };
 use crate::models::{AiKey, Provider, Run, User};
+use crate::runs::power;
 use catalog::{AskError, ProviderModel};
 
 /// The provider a turn talks to, built for this person only: their own key for a hosted provider, or the
@@ -76,7 +77,8 @@ pub async fn states(user: &User) -> laravel::Result<Vec<ProviderStatePayload>> {
 }
 
 /// Checks the key with the provider and saves it only if it is accepted (BR-AGT-28). A first key chooses a default
-/// model. 422 when refused or empty; 502 when the provider cannot be reached.
+/// model. 422 when refused or empty; 502 when the provider cannot be reached; 409 `key_in_use` when a working run needs
+/// the old key, because the new one cannot see its session (BR-RUN-32).
 pub async fn save_key(user: &mut User, provider: Provider, key: &str) -> laravel::Result<KeyChangedPayload> {
     let key = key.trim();
     if key.is_empty() {
@@ -86,13 +88,27 @@ pub async fn save_key(user: &mut User, provider: Provider, key: &str) -> laravel
     let list = match catalog::ask_hosted(provider, key).await {
         Ok(list) => list,
         Err(AskError::Refused) => invalid!(key => format!("{} did not accept this key.", provider.label())),
-        Err(AskError::Unreachable) => {
-            return Err(laravel::abort_with(
-                502,
-                format!("{} could not be reached. Your key was not changed.", provider.label()),
-            ));
-        }
+        Err(AskError::Unreachable) => return Err(not_reached(provider)),
     };
+    for run in Run::live_with_key(user, provider).await? {
+        // Without a session nothing was sent yet: the next step makes one with whatever key is saved.
+        if run.session_id.is_none() {
+            continue;
+        }
+        match power::sees_session(&run, key).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(refusal::conflict(
+                    "key_in_use",
+                    format!(
+                        "The run \"{}\" is using the key you have now, and the new key cannot see that run. Stop it or wait until it has ended, then replace the key.",
+                        run.title
+                    ),
+                ));
+            }
+            Err(_) => return Err(not_reached(provider)),
+        }
+    }
 
     let last_four: String = key.chars().skip(key.chars().count().saturating_sub(4)).collect();
     let saved = AiKey::update_or_create(
@@ -133,7 +149,7 @@ pub async fn remove_key(user: &mut User, provider: Provider) -> laravel::Result<
 
     db::transaction(async |_| {
         // Looked up as late as possible: a run can start while the other providers are asked for a default model.
-        if let Some(run) = Run::live_with_key(user, provider).await? {
+        if let Some(run) = Run::live_with_key(user, provider).await?.first() {
             return Err(refusal::conflict(
                 "key_in_use",
                 format!(
@@ -188,6 +204,13 @@ pub async fn set_default(user: &mut User, provider: Provider, id: &str) -> larav
         id: id.to_owned(),
         name,
     })
+}
+
+fn not_reached(provider: Provider) -> laravel::Error {
+    laravel::abort_with(
+        502,
+        format!("{} could not be reached. Your key was not changed.", provider.label()),
+    )
 }
 
 fn no_key() -> laravel::Error {

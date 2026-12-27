@@ -8,19 +8,21 @@ use serde::{Deserialize, Serialize};
 use crate::models::User;
 use crate::planner::parse_id;
 
-/// What powers a run (BR-RUN-07): the person's Anthropic key, their OpenAI key, or a routine of their Claude app.
+/// What powers a run (BR-RUN-07): the person's Anthropic key, their OpenAI key, a routine of their Claude app, or
+/// their own app, which comes for the work through the connector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum PowerKind {
     Claude,
     Openai,
     ClaudeApp,
+    OwnApp,
 }
 
 impl PowerKind {
     /// Whether the run goes through an API key, and so has a model and a spending limit.
     pub fn uses_key(self) -> bool {
-        self != PowerKind::ClaudeApp
+        matches!(self, PowerKind::Claude | PowerKind::Openai)
     }
 }
 

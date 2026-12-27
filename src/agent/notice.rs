@@ -19,6 +19,7 @@ pub fn activity_of(tool: &str) -> &'static str {
         "add_event" => "Adding an event",
         "edit_event" => "Changing an event",
         "ask_to_delete" => "Preparing a question for you",
+        "suggest_times" => "Suggesting times",
         _ => THINKING,
     }
 }
