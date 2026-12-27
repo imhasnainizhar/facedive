@@ -105,7 +105,7 @@ async fn send_due(user_id: Uuid) -> laravel::Result<()> {
     };
 
     let own = SlackLink::query().filter(SlackLink::user_id.eq(user_id));
-    let lost = match sent {
+    match sent {
         Ok(_) => return Ok(()),
         Err(Trouble::Later) => {
             update!(own.filter(SlackLink::plan_next_at.eq(claim.next_at)) {
@@ -118,10 +118,11 @@ async fn send_due(user_id: Uuid) -> laravel::Result<()> {
             tracing::warn!("Slack did not say whether a plan arrived; it is not sent again");
             return Ok(());
         }
-        Err(Trouble::TokenLost) => SlackLink::query().filter(SlackLink::workspace_id.eq(workspace.id)),
-        Err(Trouble::Refused) => own,
-    };
-    update!(lost {
+        // The member may have connected again while this was on its way.
+        Err(Trouble::TokenLost) => return link::mark_lost(&workspace).await,
+        Err(Trouble::Refused) => {}
+    }
+    update!(own {
         trouble: Some(ConnectionTrouble::AccessLost)
     })
     .await?;

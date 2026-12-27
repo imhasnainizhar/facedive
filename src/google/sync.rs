@@ -5,12 +5,12 @@
 mod pull;
 mod push;
 
-use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::task;
 use laravel::time::Timestamp;
+use laravel::{cache, db};
 use tokio::sync::Semaphore;
 
 use super::calendar::Calendar;
@@ -24,6 +24,8 @@ const STEP_SECONDS: i64 = 120;
 const LEASE_SECONDS: i64 = 150;
 /// How often a calendar is read when nobody has Facedive open.
 const IDLE_SYNC_MINUTES: i64 = 15;
+/// A 403 for a reason we do not know is said to be trouble once it has lasted this long.
+const REFUSED_HOURS: i64 = 24;
 /// No step comes sooner than this after Google did not answer, whoever wakes the account.
 const PAUSE_MINUTES: i64 = 1;
 const RENEW_MINUTES: i64 = 5;
@@ -150,7 +152,10 @@ pub async fn step(mut account: GoogleAccount) -> laravel::Result<()> {
     };
 
     let end = match outcome {
-        Ok(()) => End::Synced,
+        Ok(()) => {
+            cache::forget(&refused_since(account.user_id)).await?;
+            End::Synced
+        }
         Err(Halt::Trouble(Trouble::AccessLost | Trouble::Unauthorized)) => End::AccessLost,
         Err(Halt::Trouble(Trouble::Unavailable)) => {
             tracing::error!("the Google Calendar API is not enabled for GOOGLE_CLIENT_ID");
@@ -160,13 +165,31 @@ pub async fn step(mut account: GoogleAccount) -> laravel::Result<()> {
             if let Trouble::Refused(status) = trouble {
                 tracing::error!(status, "Google refused to give a calendar");
             }
-            End::NoAnswer
+            if trouble == Trouble::Refused(403) && is_lasting(account.user_id).await? {
+                End::Unavailable
+            } else {
+                End::NoAnswer
+            }
         }
         Err(Halt::LeaseLost) => return Ok(()),
         Err(Halt::Failed(error)) => return Err(error),
     };
 
     finish(&account, end).await
+}
+
+fn refused_since(user_id: Uuid) -> String {
+    format!("google:refused:{user_id}")
+}
+
+/// Notes the first refusal since the last sync that worked, and tells whether it is a day old (BR-EXT-03).
+async fn is_lasting(user_id: Uuid) -> laravel::Result<bool> {
+    let key = refused_since(user_id);
+    let now = now();
+    cache::add(&key, now, 30.days()).await?;
+    let since: Option<Timestamp> = cache::get(&key).await?;
+
+    Ok(since.is_some_and(|since| since + REFUSED_HOURS.hours() <= now))
 }
 
 /// A token that Google stops accepting before its time is renewed once.

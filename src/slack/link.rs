@@ -220,7 +220,7 @@ async fn check(workspace: SlackWorkspace) -> laravel::Result<()> {
 }
 
 /// Marks everyone of the workspace, unless it has been given another token since `workspace` was read.
-async fn mark_lost(workspace: &SlackWorkspace) -> laravel::Result<()> {
+pub(super) async fn mark_lost(workspace: &SlackWorkspace) -> laravel::Result<()> {
     db::transaction(async |_| {
         let unchanged = SlackWorkspace::query()
             .filter(SlackWorkspace::id.eq(workspace.id) & SlackWorkspace::token.eq(&workspace.token))
