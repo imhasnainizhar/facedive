@@ -1,23 +1,29 @@
-use laravel::http::{Next, middleware};
+use laravel::http::{Middleware, Next, middleware};
 use laravel::prelude::*;
 
+use crate::agent::refusal;
 use crate::config::facedive::Facedive;
+use crate::models::{Feature, User};
 
-/// Nothing about the agent exists on the platform, so every one of its routes answers the same 404 as an unknown path
-/// (BR-AGT-34).
-#[middleware]
-pub async fn agent_gate(request: Request, next: Next) -> laravel::Result<Response> {
-    if !laravel::config().section::<Facedive>().agent_on() {
-        return Err(laravel::abort(404));
+/// Lets through only people who may use this feature; a Basic person gets 403 `pro_only` (BR-PLN-07).
+pub struct Needs(pub Feature);
+
+impl Middleware for Needs {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let user = request.user::<User>().await?.or_abort(401)?;
+        if !user.can(self.0) {
+            return Err(refusal::pro_only());
+        }
+
+        Ok(next.run(request).await)
     }
-
-    Ok(next.run(request).await)
 }
 
-/// The connector's addresses answer 404 on the platform, signed in or not (BR-CON-01).
+/// On the platform the AI uses Facedive's keys and nobody enters one, so the addresses of keys answer the same 404 as
+/// an unknown path.
 #[middleware]
-pub async fn connect_gate(request: Request, next: Next) -> laravel::Result<Response> {
-    if !laravel::config().section::<Facedive>().connector_on() {
+pub async fn own_keys_gate(request: Request, next: Next) -> laravel::Result<Response> {
+    if laravel::config().section::<Facedive>().pays_for_ai() {
         return Err(laravel::abort(404));
     }
 

@@ -8,9 +8,10 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
 use super::{Snapshot, has_live_run, no_app, still_running};
+use crate::agent::refusal;
 use crate::models::{Connection, PowerKind, Repeats, Run, RunPlan, User};
-use crate::runs::driver;
-use crate::runs::now;
+use crate::runs::reason::Reason;
+use crate::runs::{driver, money, now, power};
 
 pub enum Started {
     Started(Run),
@@ -29,8 +30,9 @@ impl Started {
 }
 
 /// Run now. 409 `still_running` while an earlier run of the plan is going, `no_app` for a run in the person's own app
-/// while none is connected (BR-CON-24). For a plan that does not repeat and has not
-/// started, this is the planned run itself: its slot is used up and it does not run again at its time (BR-RUN-12).
+/// while none is connected (BR-CON-24), `model_gone`; 402 `no_money` when its spending limit does not fit in what is left
+/// (BR-PLN-14). For a plan that does not repeat and has not started, this is the planned run itself: its slot is used up
+/// and it does not run again at its time (BR-RUN-12).
 pub async fn start_now(user: &User, id: &str, key: Uuid) -> laravel::Result<Started> {
     let plan = RunPlan::find_live(user, id).await?;
 
@@ -86,6 +88,9 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
         if snapshot.power == PowerKind::OwnApp && Connection::live_of(user).await?.is_empty() {
             return Err(no_app());
         }
+        if !power::offers(snapshot.power, snapshot.model.as_deref().unwrap_or_default()) {
+            return Err(refusal::conflict("model_gone", Reason::ModelGone.message()));
+        }
         // The run takes the plan's own slot, which has no row yet. It keeps the key too, so a retry finds it.
         let slot = match (&earlier, plan.repeats) {
             (None, Repeats::Never) => plan.next_on,
@@ -106,6 +111,9 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             ..snapshot
         })
         .await?;
+        if !money::hold(&run).await? {
+            return Err(refusal::no_money());
+        }
         if slot.is_some() {
             update!(plan {
                 next_on: None::<Date>,

@@ -461,18 +461,23 @@ pub async fn restore_day(user: &User, id: &str, day: &str) -> laravel::Result<Ru
     .await
 }
 
+/// Locks the person's plans until the transaction ends. Whoever changes the person's row and their plans together takes
+/// this first: a claim holds a plan and waits for the wallet, and a change of the subscription holds the wallet and
+/// waits for the person's row.
+pub async fn hold_all(user: &User) -> laravel::Result<Vec<RunPlan>> {
+    RunPlan::query()
+        .filter(RunPlan::user_id.eq(user.id) & RunPlan::deleted_at.is_null())
+        .order_by(RunPlan::id)
+        .lock_for_update()
+        .get()
+        .await
+}
+
 /// Works `next_at` of the person's plans out again after a change of time zone; a slot already claimed stays claimed,
 /// and a coming slot whose new time has already passed keeps its old moment (BR-RUN-11).
 pub async fn rezone(user: &User) -> laravel::Result<()> {
     db::transaction(async |_| {
-        let plans = RunPlan::query()
-            .filter(RunPlan::user_id.eq(user.id) & RunPlan::deleted_at.is_null())
-            .order_by(RunPlan::id)
-            .lock_for_update()
-            .get()
-            .await?;
-
-        for mut plan in plans {
+        for mut plan in hold_all(user).await? {
             let held = held_slot(&plan);
             settle_next(user, &mut plan, held).await?;
         }

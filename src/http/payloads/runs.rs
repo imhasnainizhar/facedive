@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::agent::meter;
 use crate::http::payloads::ReportedPayload;
 use crate::models::{ClaudeRoutine, PowerKind, Repeats, Run, RunPlan, RunState};
 use crate::runs::plans::Entry;
@@ -16,12 +17,15 @@ pub struct ReasonPayload {
     pub message: &'static str,
 }
 
-impl From<Reason> for ReasonPayload {
-    fn from(code: Reason) -> Self {
-        Self {
-            code,
-            message: code.message(),
-        }
+impl ReasonPayload {
+    fn of(power: PowerKind, code: Reason) -> Self {
+        let message = if meter::is_on() && power.uses_key() {
+            code.message_on_facedives_keys()
+        } else {
+            code.message()
+        };
+
+        Self { code, message }
     }
 }
 
@@ -51,7 +55,7 @@ impl From<&Run> for RunPayload {
             power: run.power,
             state: run.state,
             stopping: run.stop_requested_at.is_some() && run.state.is_live(),
-            reason: run.reason.map(ReasonPayload::from),
+            reason: run.reason.map(|reason| ReasonPayload::of(run.power, reason)),
         }
     }
 }
