@@ -1,4 +1,4 @@
-Rev: 4 | Updated: 2026-12-27
+Rev: 5 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 
@@ -16,7 +16,7 @@ Drive:   Google's picker in the browser ─► name, kind and link ─► POST /
 | `src/google/oauth.rs` | connect, refresh, revoke: Google's token for one person |
 | `src/google/calendar.rs` | the calls to Calendar and their shapes |
 | `src/google/sync.rs` | push, pull, what wins |
-| `src/slack/{oauth,signature,command,plan}.rs` | connect, trust, adding tasks, the daily plan |
+| `src/slack/{oauth,signature,command,parse,link,plan}.rs` | connect, trust, adding tasks, reading day and time, one person's connection, the daily plan |
 | `src/planner/files.rs` | files attached to a task |
 
 ## Configuration
@@ -64,6 +64,8 @@ type Integrations = { google: { ready: boolean; email: string | null; trouble: b
 - **Slack's own support in the framework covers only buttons**, so signature, command and shortcut are ours: `v0=` HMAC-SHA256 over `v0:{timestamp}:{raw body}`, 5 minutes, constant time.
 - **Slack scopes: `commands`, `chat:write`.** The plan goes to the person's id with `chat.postMessage`. Tokens are taken as lasting; a Slack app with token rotation on is refused at connecting, with a sentence.
 - **The Slack person is the one Slack itself names in the answer to connecting**, never a name typed in. The last link of a workspace to go also revokes its token.
+- **Each workspace is asked about once a day with `auth.test`**, so a connection that Slack ended shows as lost without waiting for the next plan. `cache::add` keeps it to once a day. A token that can no longer be read counts as lost too; it never breaks the page.
+- **Up to 8 plans are sent at once**, so one slow workspace does not hold up the rest.
 - **A command's receipt is Slack's trigger id**, written with the task in one transaction.
 - **Every change after an event's first reads Google's copy first**, so what was changed there meanwhile wins (GOO-03). Our own writes leave a hash in the event's private property `facedive`; it tells them apart from a change made in Google.
 - **Sentences for the person (`told`) wait in the cache for 30 days.** Losing the cache loses them, never an event.
