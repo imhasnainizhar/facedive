@@ -29,6 +29,8 @@ export const EMPTY: StoreState = {
 };
 
 const OK: Outcome = { ok: true, value: undefined };
+/** Not sent, because a change it was made on top of was refused. That refusal has already said why. */
+export const NOT_SENT: Outcome = { ok: false, message: '', code: 'not_sent' };
 
 /** A create can only find its item gone when an earlier try with the same key had made it. */
 function deletedSince(failure: Failure): Failure {
@@ -52,6 +54,8 @@ export function createStore({
     const listeners = new Set<() => void>();
     /** The last request per item. The next one waits for it, so the server sees changes in the order they were made. */
     const last = new Map<string, Promise<Outcome>>();
+    /** Item requests with no answer yet, and the item each is for. */
+    const unanswered = new Map<Promise<Outcome>, string>();
     /** The key a new item was sent with, to the id the server gave it. */
     const realIds = new Map<string, string>();
 
@@ -91,6 +95,8 @@ export function createStore({
             return closed ? OK : outcome;
         });
         last.set(id, request);
+        unanswered.set(request, id);
+        void request.then(() => unanswered.delete(request));
         return request;
     }
 
@@ -99,9 +105,14 @@ export function createStore({
         id: string,
         patch: PatchOf[K],
         seen?: Partial<EventFields>,
+        /** Made on the item as shown, unanswered changes and all, so it is not sent if one of those is refused. */
+        asShown = false,
     ): Promise<Outcome> {
         if (Object.keys(patch).length === 0) return Promise.resolve(OK);
+        const under = asShown ? [...unanswered].filter(([, of]) => realId(of) === realId(id)) : [];
         return run(kind, id, { type: 'patch', patch: KINDS[kind].form.drawnPatch(patch) }, async (real) => {
+            const before = await Promise.all(under.map(([request]) => request));
+            if (before.some((outcome) => !outcome.ok)) return { outcome: NOT_SENT };
             const saved = await api[kind].update(real, patch, seen);
             if (saved.ok) return { outcome: OK, row: saved.value.item };
             const theirs = googleVersion(saved);

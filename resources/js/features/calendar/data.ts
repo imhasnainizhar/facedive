@@ -47,6 +47,7 @@ export type CalendarData = Pick<
     | 'refreshTasks'
     | 'isSaving'
     | 'isClosed'
+    | 'realId'
 > & {
     tasks: readonly Task[];
     events: readonly ItemOf['event'][];

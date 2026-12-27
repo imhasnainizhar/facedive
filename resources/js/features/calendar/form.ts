@@ -145,7 +145,8 @@ function eventFieldsOf(values: FormValues, timeZone: string): EventFields {
     };
 }
 
-function changed<T extends object>(was: T, now: T): Partial<T> {
+/** The fields of `now` that differ from `was`. */
+export function changed<T extends object>(was: T, now: T): Partial<T> {
     const patch: Partial<T> = {};
     for (const key in now) if (now[key] !== was[key]) patch[key] = now[key];
     return patch;
