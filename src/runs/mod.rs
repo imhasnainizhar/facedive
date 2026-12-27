@@ -8,20 +8,9 @@ pub mod power;
 pub mod powers;
 pub mod reason;
 
-use laravel::prelude::*;
-
 use crate::config::facedive::Facedive;
 use crate::http::payloads::{PowerStatePayload, RoutineNamePayload, RunsStatePayload};
 use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, User};
-
-#[derive(Debug, thiserror::Error)]
-#[error("this part of agent runs is not built yet")]
-struct NotBuilt;
-
-/// What a stub answers until its slice is built.
-pub(crate) fn not_built<T>() -> laravel::Result<T> {
-    Err(laravel::Error::new(StatusCode::NOT_IMPLEMENTED, NotBuilt))
-}
 
 /// The shared prop `runs`: `None` on the platform, where runs are not shown (BR-RUN-29).
 pub async fn shared(user: &User) -> laravel::Result<Option<RunsStatePayload>> {

@@ -480,6 +480,22 @@ async fn a_busy_provider_is_later_a_lost_answer_is_unknown_and_the_routine_never
 }
 
 #[laravel::test]
+async fn a_5xx_on_the_work_is_unknown_and_a_429_is_later(_app: Application) -> laravel::Result<()> {
+    let owner = person("UTC").await?;
+    let claude_run = run_of(&owner, PowerKind::Claude, Some("sesn_1")).await?;
+    let openai_run = run_of(&owner, PowerKind::Openai, Some("sesn_1")).await?;
+
+    for (status, says) in [(429, Trouble::Later), (500, Trouble::Unknown), (529, Trouble::Unknown)] {
+        let _http = client::fake().with("api.anthropic.com/*", client::response().status(status).json(json!({})));
+        assert_eq!(claude().send(&claude_run).await, Err(says), "claude {status}");
+        let _http = client::fake().with("api.openai.com/*", client::response().status(status).json(json!({})));
+        assert_eq!(openai().send(&openai_run).await, Err(says), "openai {status}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_dropped_connection_is_unknown_and_a_refused_one_is_later(_app: Application) -> laravel::Result<()> {
     let owner = person("UTC").await?;
     let run = run_of(&owner, PowerKind::Openai, Some("sess_1")).await?;

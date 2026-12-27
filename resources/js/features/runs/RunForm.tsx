@@ -1,6 +1,6 @@
 // Plan a run, or change a planned one: the form inside the run panel.
 
-import { usePage } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, SelectControl, cx, useToast } from '@/components/ui';
@@ -145,6 +145,15 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
             open.current = false;
         };
     }, [opened]);
+
+    // A key or routine is added in the settings tab this form sent the person to: ask for `runs` again when they return.
+    useEffect(() => {
+        function refresh() {
+            if (document.visibilityState === 'visible') router.reload({ only: ['runs'] });
+        }
+        document.addEventListener('visibilitychange', refresh);
+        return () => document.removeEventListener('visibilitychange', refresh);
+    }, []);
 
     function change(patch: Partial<RunValues>) {
         setValues((now) => ({ ...now, ...patch }));

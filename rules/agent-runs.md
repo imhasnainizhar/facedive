@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-26
+Rev: 4 | Updated: 2026-12-27
 
 # Agent runs on the calendar
 
@@ -8,8 +8,8 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 - BR-RUN-01 A person can put an agent run on the calendar: a title, what to do, which agent does it, a start time, and whether it repeats.
 - BR-RUN-09 A title has 1 to 200 characters and the instructions 1 to 10,000, after surrounding spaces are removed. `ASSUMED 2026-12-26`
 - BR-RUN-10 A run repeats never, every day, every weekday (Monday to Friday) or every week on the same day. `ASSUMED 2026-12-26`
-- BR-RUN-11 A run's time follows the person's clock, as a task's does. When clocks change, a run set in the skipped hour starts at the first minute after it, and a run set in the repeated hour starts once, the first time. `ASSUMED 2026-12-26`
-- BR-RUN-12 A new start time must be in the future. A person can also press Run now.
+- BR-RUN-11 A run's time follows the person's clock, as a task's does. When clocks change, a run set in the skipped hour starts at the first minute after it, and a run set in the repeated hour starts once, the first time. When a person changes time zone and a coming run's new time has already passed, that one run keeps its old moment. `ASSUMED 2026-12-27`
+- BR-RUN-12 A new start time must be in the future. A person can also press Run now. For a run that does not repeat, that starts the planned run itself, so it does not run again at its time. `ASSUMED 2026-12-27`
 - BR-RUN-13 A person can change a planned run. For a repeating run the change holds for every run that has not started; past runs keep what they were.
 - BR-RUN-05 A person can cancel a planned run and stop a running one. For a repeating run they can cancel one day or all coming ones.
 - BR-RUN-14 Saving the same run twice by accident, such as a double click, never plans two.
@@ -18,6 +18,8 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 - BR-RUN-02 The run starts by itself at its time, with nobody signed in. A run that could not start is shown as failed with the reason, never silently skipped.
 - NF-RUN-15 A run starts within 30 seconds of its time while the server is working. `ASSUMED 2026-12-26`
 - BR-RUN-03 One slot starts one run. A retry never starts a second. When nobody can tell whether a run started, it is not started again; it is shown as failed and says so.
+- BR-RUN-31 A run that has started is followed until its end is known. Trouble in asking, such as a refused key, never ends it early; when its end can no longer be found out, it says that it may still be working and costing money. `ASSUMED 2026-12-27`
+- BR-RUN-32 A key or routine that a working run is using cannot be removed until that run has ended or been stopped; Facedive says which run it is. `ASSUMED 2026-12-27`
 - BR-RUN-16 If the server was off at the start time, the run still starts when it is back within one hour. After that it is shown as failed: "Facedive was not running at this time". `ASSUMED 2026-12-26`
 - BR-RUN-17 If the earlier run of a repeating run is still going, the next one does not start and says why. `ASSUMED 2026-12-26`
 - BR-RUN-18 A run that takes longer than one hour is stopped and says so. `ASSUMED 2026-12-26`
@@ -32,7 +34,7 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 ## What powers a run
 - BR-RUN-07 A person chooses what powers a run: an API key (the platform's, paid from allowance and credits, or their own in self-host), their ChatGPT plan, or a runner they set up once in their own Claude or ChatGPT app. Each choice is offered only where its provider allows it. (U-30, U-31) The ChatGPT plan is `DEFERRED 2026-12-27` until the code is public and OpenAI's terms allow it; a ChatGPT runner until the connector exists.
 - BR-RUN-23 Facedive never uses a person's Claude plan by itself. A Claude plan is used only by a routine the person made in their own Claude app.
-- BR-RUN-24 A routine's token is kept like an AI key: never shown again in full, unreadable from a copy of the database alone, never in logs, removable at any time.
+- BR-RUN-24 A routine's token is kept like an AI key: never shown again in full, unreadable from a copy of the database alone, never in logs, removable at any time, except as in BR-RUN-32.
 - BH-RUN-25 Work started in the person's own app shows as handed over, with a link. Facedive does not claim that it finished, because it cannot see that.
 - BH-RUN-26 A choice that needs something first, such as a key, says so and leads to where it is set.
 - BR-RUN-27 Before the first run is planned, the person is told that runs work on their own, use their provider account and can cost money.
