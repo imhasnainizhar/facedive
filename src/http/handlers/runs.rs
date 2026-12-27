@@ -5,10 +5,10 @@ use laravel::time::civil::Date;
 use laravel::validation::invalid;
 
 use crate::connect::work;
-use crate::http::payloads::{RunEnvelope, RunPayload, RunsEnvelope};
+use crate::http::payloads::{RunDetailPayload, RunEnvelope, RunPayload, RunsEnvelope};
 use crate::models::{Run, User};
 use crate::planner::{self, OUTSIDE_CALENDAR};
-use crate::runs::driver;
+use crate::runs::driver::{self, own_app};
 use crate::runs::plans::{self, RunKey};
 
 #[laravel::query]
@@ -50,13 +50,13 @@ pub async fn index(
 pub async fn show(Params(id): Params<String>, Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let run = Run::find_own(&user, &id).await?;
 
-    Ok(Json(RunEnvelope::from(&run)).into_response())
+    Ok(Json(detail_of(&run).await?).into_response())
 }
 
 pub async fn stop(Params(id): Params<String>, Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
     let run = driver::request_stop(&user, &id).await?;
 
-    Ok(Json(RunEnvelope::from(&run)).into_response())
+    Ok(Json(detail_of(&run).await?).into_response())
 }
 
 pub async fn again(
@@ -66,5 +66,11 @@ pub async fn again(
 ) -> laravel::Result<Response> {
     let (run, status) = plans::again(&user, &id, input.key).await?.into_parts();
 
-    Ok((status, Json(RunEnvelope::from(&run))).into_response())
+    Ok((status, Json(detail_of(&run).await?)).into_response())
+}
+
+pub(super) async fn detail_of(run: &Run) -> laravel::Result<RunEnvelope> {
+    Ok(RunEnvelope {
+        run: RunDetailPayload::new(run, own_app::app_gone(run).await?),
+    })
 }

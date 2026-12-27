@@ -1,69 +1,19 @@
 //! Runs done by the person's own app and the schedules it reports, through the addresses the browser and the app call.
 
 use app::connect::grants;
-use app::models::{ConnectToken, Connection, Run, RunState, TokenKind, User};
-use app::runs::driver::{claim_due, tick};
+use app::models::{Run, RunState, User};
+use app::runs::driver::{claim_due, own_app, tick};
 use app::runs::reason::Reason;
-use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager};
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::str::{Uuid, uuid7};
 use laravel::task;
-use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 mod common;
 
-use common::person;
-
-/// An app the person allowed, and the bearer token it holds.
-async fn app_of(owner: &User, name: &str) -> laravel::Result<(Connection, String)> {
-    let connection = create!(Connection {
-        user: owner,
-        client_id: "https://claude.ai/oauth/client.json",
-        name,
-        redirect_host: "claude.ai",
-        scope: "planner",
-    })
-    .await?;
-    let token = format!("token-{}", connection.id);
-    create!(ConnectToken {
-        connection_id: connection.id,
-        kind: TokenKind::Access,
-        token_hash: hex::encode(Sha256::digest(&token)),
-        // Longer than a real one, so that a test may let hours pass.
-        expires_at: "2028-01-01T00:00:00Z".parse::<Timestamp>()?,
-    })
-    .await?;
-
-    Ok((connection, token))
-}
-
-async fn call(app: &Application, token: &str, name: &str, arguments: Value) -> TestResponse {
-    app.post("/mcp")
-        .token(token)
-        .header("accept", "application/json, text/event-stream")
-        .json(json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments }
-        }))
-        .await
-}
-
-/// What a tool answered: its text read as JSON, and whether it was a refusal.
-async fn tool(app: &Application, token: &str, name: &str, arguments: Value) -> (Value, bool) {
-    let response = call(app, token, name, arguments).await;
-    response.assert_successful();
-    let result = response.json()["result"].clone();
-    let text = result["content"][0]["text"].as_str().expect("a text answer").to_owned();
-
-    (
-        serde_json::from_str(&text).unwrap_or(Value::String(text)),
-        result["isError"] == true,
-    )
-}
+use common::{app_of, in_own_database, person, rpc, tool};
 
 async fn take(app: &Application, token: &str) -> Value {
     let (work, refused) = tool(app, token, "take_due_work", json!({})).await;
@@ -208,7 +158,6 @@ async fn a_stopped_run_ends_at_once_and_takes_no_result(app: Application) -> lar
     let after = only_run(&owner).await?;
     assert_eq!((after.state, after.result), (RunState::Stopped, None));
 
-    // Stopping work that still waits takes the offer back.
     let again = app
         .post(format!("/runs/{}/again", run.id))
         .acting_as(&owner)
@@ -272,7 +221,7 @@ async fn cancelling_takes_back_only_work_no_app_has_taken(app: Application) -> l
 }
 
 #[laravel::test]
-async fn undo_offers_cancelled_work_again_within_the_hour_but_not_work_the_person_stopped(
+async fn undo_offers_cancelled_work_again_within_two_hours_but_not_work_the_person_stopped(
     app: Application,
 ) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
@@ -302,7 +251,7 @@ async fn undo_offers_cancelled_work_again_within_the_hour_but_not_work_the_perso
     for path in &paths {
         app.delete(path).acting_as(&owner).await.assert_no_content();
     }
-    app.travel(1.hour());
+    app.travel(2.hours());
     for path in &paths[..2] {
         app.post(format!("{path}/restore"))
             .acting_as(&owner)
@@ -321,6 +270,95 @@ async fn undo_offers_cancelled_work_again_within_the_hour_but_not_work_the_perso
     }
     given.sort_unstable();
     assert_eq!(given, ["Cancelled today", "Cancelled whole"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn undo_offers_cancelled_work_until_the_offer_would_have_ended(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+    eight_on_monday(&app);
+    let whole = plan_at_nine(&app, &owner, "Cancelled whole", "never").await;
+    let one_day = plan_at_nine(&app, &owner, "Cancelled today", "daily").await;
+    let paths = [
+        format!("/run-plans/{whole}"),
+        format!("/run-plans/{one_day}/days/2027-01-04"),
+    ];
+    app.travel(1.hour());
+    claim_due().await?;
+    let cancel = async || {
+        for path in &paths {
+            app.delete(path).acting_as(&owner).await.assert_no_content();
+        }
+    };
+
+    cancel().await;
+    app.travel_to("2027-01-04T10:59:00Z".parse::<Timestamp>()?);
+    for path in &paths {
+        app.post(format!("{path}/restore")).acting_as(&owner).await.assert_ok();
+    }
+    assert_eq!(monday(&app, &owner).await["runs"][0]["state"], "offered");
+    assert_eq!(monday(&app, &owner).await["runs"][1]["state"], "offered");
+
+    cancel().await;
+    app.travel(1.minute());
+    for path in &paths {
+        app.post(format!("{path}/restore"))
+            .acting_as(&owner)
+            .await
+            .assert_status(409)
+            .assert_json_path("code", "time_passed");
+    }
+    assert_eq!(take(&app, &token).await, json!({ "result": "Nothing is due." }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn disconnecting_an_app_hands_its_unfinished_work_over_at_once(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (connection, token) = app_of(&owner, "Claude").await?;
+    let run = offered(&app, &owner).await?;
+    let opened = async || {
+        let shown = app.get(format!("/runs/{}", run.id)).acting_as(&owner).await;
+        shown.json()["run"].clone()
+    };
+    take(&app, &token).await;
+
+    let page = app.get("/settings/apps").acting_as(&owner).await;
+    assert_eq!(
+        page.assert_inertia().page().props["appSettings"]["connections"][0]["workUnderWay"],
+        1
+    );
+    let before = opened().await;
+    assert_eq!(
+        (&before["state"], &before["appGone"]),
+        (&json!("running"), &json!(false))
+    );
+
+    grants::end(&owner, &connection.id.to_string()).await?;
+
+    let after = opened().await;
+    assert_eq!(
+        (&after["state"], &after["appGone"]),
+        (&json!("handed_over"), &json!(true))
+    );
+    assert!(after["finishedAt"].is_string(), "{after}");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_app_that_is_disconnected_while_it_asks_takes_nothing(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (connection, _) = app_of(&owner, "Claude").await?;
+    offered(&app, &owner).await?;
+
+    grants::end(&owner, &connection.id.to_string()).await?;
+
+    assert!(own_app::take_offered(&owner, connection.id).await?.is_none());
+    assert_eq!(only_run(&owner).await?.state, RunState::Offered);
 
     Ok(())
 }
@@ -346,9 +384,16 @@ async fn work_is_reached_only_by_the_app_that_took_it(app: Application) -> larav
     }
 
     grants::end(&owner, &connection.id.to_string()).await?;
-    call(&app, &token, "finish_work", result).await.assert_unauthorized();
+    rpc(
+        &app,
+        &token,
+        "tools/call",
+        json!({ "name": "finish_work", "arguments": result }),
+    )
+    .await
+    .assert_unauthorized();
     let after = only_run(&owner).await?;
-    assert_eq!((after.state, after.result), (RunState::Running, None));
+    assert_eq!((after.state, after.result), (RunState::HandedOver, None));
 
     Ok(())
 }
@@ -507,45 +552,55 @@ async fn a_report_replaces_the_apps_list_and_goes_with_its_connection(app: Appli
     Ok(())
 }
 
-fn own_database() -> String {
-    format!("facedive_connect_work_{}", std::process::id())
-}
+#[laravel::test]
+async fn a_new_report_keeps_the_id_of_a_schedule_with_the_same_name(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "ChatGPT").await?;
+    let report = async |schedules: Value| {
+        let (answer, refused) = tool(&app, &token, "report_schedules", json!({ "schedules": schedules })).await;
+        assert!(!refused, "{answer}");
+        let page = app.get("/settings/apps").acting_as(&owner).await;
+        let listed = page.assert_inertia().page().props["appSettings"]["reported"].clone();
 
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
+        listed.as_array().expect("a list").clone()
+    };
 
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
+    let first = report(json!([
+        { "name": "Digest", "runs_when": "at 9" },
+        { "name": "Digest", "runs_when": "at 17" },
+        { "name": "Inbox", "runs_when": "at 9", "next_at": "2027-01-04T09:00:00Z" },
+        { "name": "Old", "runs_when": "never" },
+    ]))
+    .await;
+    let second = report(json!([
+        { "name": "Inbox", "runs_when": "at 10", "next_at": "2027-01-04T10:00:00Z" },
+        { "name": "Digest", "runs_when": "at 9" },
+        { "name": "Digest", "runs_when": "at 17" },
+        { "name": "New", "runs_when": "daily" },
+    ]))
+    .await;
+
+    let (ids, names) = (
+        |rows: &[Value]| -> Vec<Value> { rows[..3].iter().map(|row| row["id"].clone()).collect() },
+        |rows: &[Value]| -> Vec<Value> { rows.iter().map(|row| row["name"].clone()).collect() },
+    );
+    assert_eq!(names(&second), ["Digest", "Digest", "Inbox", "New"]);
+    assert_eq!(ids(&second), ids(&first));
+    assert_eq!(
+        (&second[2]["runsWhen"], &second[2]["nextAt"]),
+        (&json!("at 10"), &json!("2027-01-04T10:00:00Z"))
+    );
+
+    Ok(())
 }
 
 fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "self-host"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+    common::overlapping("connect_work")
 }
 
-/// The shared test database runs a whole test on one connection, where two calls cannot overlap, so this test gets a
-/// database of its own.
 #[laravel::test(app = overlapping)]
 async fn apps_asking_at_once_never_get_the_same_work(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
+    let outcome = in_own_database(&app, "connect_work", async || {
         let owner = person("owner@example.com").await?;
         let (_, claude) = app_of(&owner, "Claude").await?;
         let (_, chatgpt) = app_of(&owner, "ChatGPT").await?;
@@ -565,14 +620,9 @@ async fn apps_asking_at_once_never_get_the_same_work(app: Application) -> larave
             take(&app, &chatgpt)
         );
 
-        Ok::<_, laravel::Error>([a, b, c, d, e, f])
-    }
+        Ok([a, b, c, d, e, f])
+    })
     .await;
-
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
-        .statement()
-        .await?;
 
     let answers = outcome?;
     let mut given: Vec<&str> = answers.iter().filter_map(|work| work["title"].as_str()).collect();
