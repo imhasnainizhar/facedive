@@ -2,6 +2,7 @@
 // the agent's routes (`agentApi.undoChange`, `agentApi.answerChange`), which serve changes of either source.
 
 import { isChange } from '@/features/agent/api';
+import { isListedReport } from '@/features/runs/api';
 import { isRecord, isString, send } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
 import type { AppChange, AppSettingsProps, Connection } from '@/types';
@@ -28,7 +29,7 @@ export function isAppChange(value: unknown): value is AppChange {
 /** The props `appSettings` of the page, or null when the page is not what the contract says. */
 export function parseAppSettings(body: unknown): AppSettingsProps | null {
     if (!isRecord(body) || !isRecord(body.props) || !isRecord(body.props.appSettings)) return null;
-    const { address, connections, asked, changes, more } = body.props.appSettings;
+    const { address, connections, asked, changes, more, reported } = body.props.appSettings;
     if (
         !isString(address) ||
         !Array.isArray(connections) ||
@@ -37,11 +38,13 @@ export function parseAppSettings(body: unknown): AppSettingsProps | null {
         !asked.every(isAppChange) ||
         !Array.isArray(changes) ||
         !changes.every(isAppChange) ||
-        !(more === null || isString(more))
+        !(more === null || isString(more)) ||
+        !Array.isArray(reported) ||
+        !reported.every(isListedReport)
     ) {
         return null;
     }
-    return { address, connections, asked, changes, more };
+    return { address, connections, asked, changes, more, reported };
 }
 
 export type ConnectApi = {

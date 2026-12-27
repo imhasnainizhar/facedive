@@ -33,6 +33,8 @@ const CHECKBOX =
     'pointer-events-auto size-5 -mx-[3px] focus-visible:outline-text! focus-visible:outline-offset-[-1px]! pointer-coarse:-mx-[15px]';
 
 function describe(item: DayItem, date: IsoDate): string {
+    // A reported schedule has a time but no length.
+    if (item.reported !== undefined) return `${item.reported}, ${shortDate(date)}, ${clock(item.startMinute)}`;
     const whole = item.startMinute === 0 && item.endMinute === MINUTES_PER_DAY;
     const when = whole ? 'all day' : `${clock(item.startMinute)} to ${clock(item.endMinute)}`;
     return `${item.kindName}: ${item.title}${item.done ? ', done' : ''}, ${shortDate(date)}, ${when}`;
@@ -102,7 +104,7 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
                         {item.icon === null ? null : (
                             <Icon name={item.icon} size={11} className="mr-1 hidden align-[-1px] @max-[96px]:inline" />
                         )}
-                        {item.title}
+                        {item.reported ?? item.title}
                     </div>
                     {showTime ? (
                         <div
@@ -163,7 +165,7 @@ function menuRows(items: readonly DayItem[], onOpen: ItemActions['onOpen']): Men
     return items.map((item) => {
         const time = item.startMinute > 0 ? `${clock(item.startMinute)} ` : '';
         const note = item.run === undefined ? (item.done ? ' (done)' : '') : ` (${runWord(item.run)})`;
-        const words = `${time}${item.title}${note}`;
+        const words = `${time}${item.reported ?? item.title}${note}`;
         const count = (seen.get(words) ?? 0) + 1;
         seen.set(words, count);
         const icon = item.icon ?? (item.done ? 'check' : null);

@@ -1,5 +1,5 @@
 // Settings > Connected apps (BH-CON-06, BH-CON-09, BH-CON-16): the address to paste, the apps that are connected, the
-// delete questions they asked, and what they changed. Only mounted when the shared prop `connections` is not null.
+// delete questions they asked, what they changed, and the schedules they reported. Only mounted when the shared prop `connections` is not null.
 
 import { router, usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -17,6 +17,7 @@ import { connectApi, parseAppSettings } from '@/features/connect/api';
 import { cleanName } from '@/features/connect/consent';
 import { appendPage, settle } from '@/features/connect/list';
 import { ago } from '@/features/connect/time';
+import { RepeatingTask, ReportedSchedules } from './AppsWork';
 import type { AppChange, AppSettingsProps, Change, Connection, SharedProps } from '@/types';
 
 const FOCUSABLE =
@@ -290,6 +291,14 @@ export function AppsPane() {
         setProblem(result.message);
     }
 
+    // Disconnecting an app removes what it reported (BR-CON-23).
+    async function reportedAgain() {
+        const fresh = await connectApi.loadApps(version);
+        if (!fresh.ok) return;
+        const { reported } = fresh.value;
+        setApps((current) => (current === null ? current : { ...current, reported }));
+    }
+
     async function more() {
         if (apps === null || apps.more === null || loadingMore) return;
         setLoadingMore(true);
@@ -354,6 +363,7 @@ export function AppsPane() {
         <SayProvider value={say}>
             <Address address={apps.address} say={say} />
             <Steps />
+            <RepeatingTask say={say} />
 
             {apps.asked.length === 0 ? null : (
                 <section aria-labelledby="apps-asked">
@@ -383,7 +393,7 @@ export function AppsPane() {
                                 connection={connection}
                                 now={now}
                                 say={say}
-                                onEnded={(id) =>
+                                onEnded={(id) => {
                                     setApps((current) =>
                                         current === null
                                             ? current
@@ -391,13 +401,16 @@ export function AppsPane() {
                                                   ...current,
                                                   connections: current.connections.filter((c) => c.id !== id),
                                               },
-                                    )
-                                }
+                                    );
+                                    void reportedAgain();
+                                }}
                             />
                         ))}
                     </ul>
                 )}
             </section>
+
+            <ReportedSchedules schedules={apps.reported} now={now} timeZone={page.props.user?.timezone ?? 'UTC'} />
 
             <section aria-labelledby="apps-changes">
                 <h3 id="apps-changes" className={SECTION_HEADING}>
