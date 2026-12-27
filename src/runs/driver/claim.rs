@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{LATE_MINUTES, time_limit_of};
+use super::{LATE_MINUTES, opening, time_limit_of};
 use crate::models::{Run, RunPlan, RunState, User};
 use crate::planner;
 use crate::runs::clock::{self, Schedule, Slot};
@@ -80,20 +80,24 @@ async fn take(plan: &RunPlan, slot: Slot, now: Timestamp) -> laravel::Result<boo
         }
     };
 
+    let (state, check_at) = match refused {
+        Some(_) => (RunState::Failed, None),
+        None => {
+            let (state, check_at) = opening(plan.power, slot.at);
+            (state, Some(check_at))
+        }
+    };
+
     let stored = db::transaction(async |_| {
         create!(Run {
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: Some(slot.on),
             starts_at: slot.at,
-            state: if refused.is_some() {
-                RunState::Failed
-            } else {
-                RunState::Starting
-            },
+            state,
             reason: refused,
             finished_at: refused.map(|_| now),
-            check_at: refused.is_none().then_some(now),
+            check_at,
             ..Snapshot::from(plan)
         })
         .await
