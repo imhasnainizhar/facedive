@@ -119,6 +119,7 @@ export type RunDetail = Run & {
     model: string | null;
     result: string | null;
     url: string | null;
+    stopRequestedAt: string | null;
     startedAt: string | null;
     finishedAt: string | null;
     costCents: number | null;

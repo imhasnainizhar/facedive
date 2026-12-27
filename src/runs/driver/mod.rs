@@ -13,28 +13,38 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 use crate::config::facedive::Facedive;
-use crate::models::{Run, RunState, User};
+use crate::models::{PowerKind, Run, RunState, User};
 use crate::runs::now;
 use crate::runs::power::{self, Way};
 
 /// How late a slot may still start (BR-RUN-16).
-const LATE_MINUTES: i64 = 60;
+pub(super) const LATE_MINUTES: i64 = 60;
 /// How long the start is tried, and how long we ask whether the work arrived (BR-RUN-03).
 const START_MINUTES: i64 = 10;
 /// How long a run may take (BR-RUN-18).
 const TIME_LIMIT_MINUTES: i64 = 60;
-/// How long the provider may take to confirm a stop (BR-RUN-31).
-const STOP_MINUTES: i64 = 2;
+/// How long a stop is asked for until the provider confirms it (BR-RUN-31).
+const STOP_MINUTES: i64 = 60;
+/// How long a stop may take before it is asked for less often, and the page says that it is not confirmed yet.
+const PROMPT_STOP_MINUTES: i64 = 2;
 
 const STEP_SECONDS: i64 = 55;
 
 /// How many runs this process moves at once.
 static WORKERS: Semaphore = Semaphore::const_new(8);
-/// How many of them may be runs whose work was sent, so a provider that hangs never holds up every start (NF-RUN-15).
+/// How many of them may be runs whose work was sent, so providers that hang never hold up every start (NF-RUN-15).
 static FOLLOWING: Semaphore = Semaphore::const_new(5);
+/// How many of those may be at one provider, so one that hangs does not hold up the runs at another (BH-RUN-19).
+static AT_CLAUDE: Semaphore = Semaphore::const_new(3);
+static AT_OPENAI: Semaphore = Semaphore::const_new(3);
+/// Held while a run is chosen, so a place that is seen free is still free when it is taken.
+static CHOOSING: Mutex<()> = Mutex::const_new(());
+
+/// The places of a followed run: one among all, one at its provider.
+type Places = (SemaphorePermit<'static>, SemaphorePermit<'static>);
 
 /// One tick: claims the plans whose `next_at` has passed, then moves every live run whose `check_at` has passed. The
 /// steps run in the background, so a slow provider does not hold up the next claim.
@@ -56,9 +66,9 @@ pub async fn tick() -> laravel::Result<()> {
         task::background(async move {
             let _worker = worker;
             let mut next = Some(turn);
-            while let Some((run, following)) = next {
+            while let Some((run, places)) = next {
                 task::timeout(STEP_SECONDS.seconds(), step(run)).await??;
-                drop(following);
+                drop(places);
                 next = next_turn().await?;
             }
 
@@ -69,18 +79,35 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
-/// The run that has waited longest, with its place among the followed ones when it needs one. Without a free place, only
-/// a run that has yet to start.
-async fn next_turn() -> laravel::Result<Option<(Run, Option<SemaphorePermit<'static>>)>> {
-    let Ok(place) = FOLLOWING.try_acquire() else {
-        return Ok(step::lease_next_start().await?.map(|run| (run, None)));
+/// The run that has waited longest, with its places when it is a followed one. A run at a provider without a free place
+/// is passed over.
+async fn next_turn() -> laravel::Result<Option<(Run, Option<Places>)>> {
+    let _choosing = CHOOSING.lock().await;
+
+    let followable: Vec<PowerKind> = [PowerKind::Claude, PowerKind::Openai]
+        .into_iter()
+        .filter(|power| {
+            let at = places_at(*power).map_or(0, Semaphore::available_permits);
+            at.min(FOLLOWING.available_permits()) > 0
+        })
+        .collect();
+    let Some(run) = step::lease_among(&followable).await? else {
+        return Ok(None);
     };
+    let places = places_at(run.power)
+        .filter(|_| run.sent_at.is_some())
+        .and_then(|at| FOLLOWING.try_acquire().ok().zip(at.try_acquire().ok()));
 
-    Ok(lease_next().await?.map(|run| {
-        let place = run.sent_at.is_some().then_some(place);
+    Ok(Some((run, places)))
+}
 
-        (run, place)
-    }))
+/// `None` for the Claude app, whose routines are not followed.
+fn places_at(power: PowerKind) -> Option<&'static Semaphore> {
+    match power {
+        PowerKind::Claude => Some(&AT_CLAUDE),
+        PowerKind::Openai => Some(&AT_OPENAI),
+        PowerKind::ClaudeApp => None,
+    }
 }
 
 async fn step(run: Run) -> laravel::Result<()> {
