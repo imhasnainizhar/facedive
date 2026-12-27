@@ -7,4 +7,4 @@ mod propose;
 
 pub use answer::{SuggestionIds, SuggestionRange, accept, dismiss, open_between};
 pub use draft::{Draft, DraftWeek, draft_of, draft_week};
-pub use propose::{MAX_PROPOSED, ProposedTime, suggest_times};
+pub use propose::{MAX_PROPOSED, ProposedTime, replace_earlier, suggest_times};
