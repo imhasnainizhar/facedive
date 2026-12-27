@@ -9,11 +9,12 @@ use laravel::time::civil::Date;
 use laravel::time::tz::TimeZone;
 use serde_json::json;
 
-use super::{CLIENT, Trouble, address, call, escape};
+use super::{Trouble, address, call, escape};
 use crate::config::integrations::Integrations;
 use crate::models::{
     ConnectionTrouble, Event, Repeats, SlackLink, SlackReceipt, SlackWorkspace, Task, TaskStatus, User,
 };
+use crate::outbound::client;
 use crate::planner;
 use crate::runs::clock::{self, Schedule};
 
@@ -84,7 +85,7 @@ async fn send_due(user_id: Uuid) -> laravel::Result<()> {
     let message = message(user, *day).await?;
 
     let sent = call(
-        CLIENT
+        client()
             .post(address("/api/chat.postMessage"))
             .token(workspace.token.as_str())
             .json(json!({

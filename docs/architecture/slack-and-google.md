@@ -1,4 +1,4 @@
-Rev: 3 | Updated: 2026-12-27
+Rev: 4 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 

@@ -1,18 +1,18 @@
 //! From our waiting changes to Google.
 
 use laravel::db;
-use laravel::model::update;
 use laravel::prelude::*;
-use laravel::str::{Uuid, uuid7};
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::tz::TimeZone;
 use serde_json::json;
 
-use super::{Halt, drop_event, fence, now, take, tell, zone_of};
+use super::{Halt, fence, now, tell, zone_of};
 use crate::google::Trouble;
 use crate::google::calendar::{Calendar, GoogleEvent, Shown, Written, differences, print, print_of};
 use crate::google::notices::Notice;
-use crate::models::{Event, EventSource, GoogleAccount, PendingPush};
+use crate::models::{Event, GoogleAccount, PendingPush};
+use crate::planner::synced;
 
 /// How long a change waits after its first, second, third and every later try.
 const WAIT_MINUTES: [i64; 4] = [1, 5, 15, 60];
@@ -53,7 +53,7 @@ pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result
             }
             // Google looked at nothing, so this try does not count: it is done again with the new token.
             Err(halt @ Halt::Trouble(Trouble::Unauthorized)) => {
-                update!(Event::query().filter(Event::id.eq(event.id)) { push_tries: 0 }).await?;
+                synced::forget_tries(event.id).await?;
                 return Err(halt);
             }
             other => other?,
@@ -98,18 +98,7 @@ async fn adopt(account: &GoogleAccount) -> Result<(), Halt> {
             return Ok(None);
         }
 
-        update!(Event::query().filter(
-            Event::user_id.eq(account.user_id)
-                & Event::source.eq(EventSource::Own)
-                & Event::deleted_at.is_null()
-                & Event::google_etag.is_null()
-                & Event::push.is_null()
-                & Event::ends_at.gt(today.timestamp())
-        ) {
-            push: Some(PendingPush::Create),
-            push_tries: 0,
-        })
-        .await?;
+        synced::queue_unsent(account.user_id, today.timestamp()).await?;
 
         Ok(Some(()))
     })
@@ -142,14 +131,7 @@ async fn begin(account: &GoogleAccount, id: Uuid) -> Result<Option<(Event, bool)
             return Ok(Some(None));
         };
         let never_sent = event.google_id.is_none();
-        let google_id = event.google_id.clone().unwrap_or_else(|| event.id.simple().to_string());
-
-        update!(event {
-            google_id: Some(google_id),
-            push_tries: event.push_tries.saturating_add(1),
-            copied: event.source == EventSource::Own,
-        })
-        .await?;
+        synced::note_try(&mut event).await?;
 
         Ok(Some(Some((event, never_sent))))
     })
@@ -265,47 +247,25 @@ async fn store(account: &GoogleAccount, was: &Event, sent: Sent) -> Result<Optio
 
         let notice = match &sent {
             Sent::Stored(there, shown) => {
-                update!(event {
-                    google_etag: Some(there.etag.clone()),
-                    google_link: shown.link.clone(),
-                    editable: shown.editable,
-                })
-                .await?;
-                if untouched {
-                    update!(event {
-                        push: None,
-                        push_tries: 0
-                    })
-                    .await?;
-                }
+                synced::record_sent(&mut event, &there.etag, shown, untouched).await?;
                 None
             }
             _ if !untouched => None,
             Sent::Googles(there, shown, notice) => {
-                take(&mut event, shown, &there.etag).await?;
+                synced::follow(&mut event, shown, &there.etag).await?;
                 *notice
             }
             Sent::Deleted => {
-                update!(event {
-                    push: None,
-                    push_tries: 0,
-                    google_etag: None::<String>
-                })
-                .await?;
+                synced::record_deleted(&mut event).await?;
                 None
             }
             Sent::Vanished => {
                 let told = was.push != Some(PendingPush::Delete);
-                drop_event(event).await?;
+                synced::follow_deletion(event).await?;
                 told.then_some(Notice::DeletedThere)
             }
             Sent::Spent => {
-                update!(event {
-                    google_id: Some(uuid7().simple().to_string()),
-                    google_etag: None::<String>,
-                    push_tries: 0,
-                })
-                .await?;
+                synced::replace_google_id(&mut event).await?;
                 None
             }
         };

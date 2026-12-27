@@ -11,9 +11,10 @@ use laravel::time::Weekday;
 use laravel::time::civil::{Date, DateTime};
 use serde::Deserialize;
 
-use super::{CLIENT, escape, link};
+use super::{escape, link};
 use crate::config::integrations::Integrations;
 use crate::models::{SlackReceipt, User};
+use crate::outbound::client;
 use crate::planner;
 use crate::planner::tasks::{self, Creation, NewTask};
 
@@ -154,7 +155,7 @@ impl Reply {
             return Ok(());
         }
 
-        CLIENT
+        client()
             .post(&self.url)
             .redact_url()
             .json(private(&self.text))

@@ -6,20 +6,13 @@ pub mod oauth;
 pub mod plan;
 pub mod signature;
 
-use std::error::Error as StdError;
-use std::sync::LazyLock;
-
-use laravel::http::client::reqwest::{self, redirect::Policy};
-use laravel::http::client::{Client, Error as HttpError, PendingRequest};
+use laravel::http::client::{Error as HttpError, PendingRequest};
 use laravel::prelude::*;
 use laravel::slack::IntoMarkdown;
 use serde_json::Value;
 
 use crate::config::integrations::Integrations;
-
-/// Follows no redirect: a token goes to Slack and nowhere else.
-static CLIENT: LazyLock<Client> =
-    LazyLock::new(|| Client::new().configure_transport(|transport| transport.redirect(Policy::none())));
+use crate::outbound::{self, never_connected};
 
 /// Why a call to Slack did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +32,7 @@ fn address(path: &str) -> String {
     let config = laravel::config();
     let stand_in = config.section::<Integrations>().slack_stand_in();
 
-    format!("{}{path}", stand_in.unwrap_or("https://slack.com"))
+    outbound::address(stand_in, "https://slack.com", path)
 }
 
 /// Slack answers a refusal with 200 and `ok: false`.
@@ -71,21 +64,6 @@ async fn call(request: PendingRequest) -> Result<Value, Trouble> {
             Err(Trouble::Refused)
         }
     }
-}
-
-fn never_connected(error: &(dyn StdError + 'static)) -> bool {
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if error
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(reqwest::Error::is_connect)
-        {
-            return true;
-        }
-        cause = error.source();
-    }
-
-    false
 }
 
 /// Text that Slack shows as it is: a title such as `<!channel>` calls nobody.
