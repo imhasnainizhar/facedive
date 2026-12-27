@@ -332,13 +332,14 @@ fn stopped(run: &Run) -> (RunState, Option<Reason>) {
 }
 
 /// `seconds` after this step began, less a second. Counted from its end, the moment would fall just behind the tick that
-/// should look, and the run would wait for the one after it. Only for a run whose lease this step still holds.
+/// should look, and the run would wait for the one after it. After a slow step it is still a second away, so the provider
+/// is not asked again at once. Only for a run whose lease this step still holds.
 fn next_look(run: &Run, seconds: i64) -> Timestamp {
     let began = run
         .lease_until
         .map_or_else(now, |until| until - LEASE_SECONDS.seconds());
 
-    began + (seconds - 1).seconds()
+    (began + (seconds - 1).seconds()).max(now() + 1.second())
 }
 
 fn pace(run: &Run, now: Timestamp) -> i64 {

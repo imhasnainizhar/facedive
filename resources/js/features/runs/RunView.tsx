@@ -1,5 +1,6 @@
 // An open run: what it is, how it went, and the buttons its state allows.
 
+import { usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx, useToast } from '@/components/ui';
@@ -8,11 +9,12 @@ import { clock, shortDate } from '../calendar/dates';
 import { wallAt } from '../calendar/zone';
 import { runsApi } from './api';
 import type { Failure, Outcome } from './api';
+import { SetUpLink, useRunsOnReturn } from './notReady';
 import { REPEAT_LABEL, actionKey, dollars } from './runForm';
 import { sameSession, sessionNow } from './session';
-import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, runWord } from './state';
+import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, isReady, runWord } from './state';
 import { closeRun, openRun, refreshRuns, useRunRevision } from './store';
-import type { Run, RunDetail, RunPlan } from '@/types';
+import type { Run, RunDetail, RunPlan, SharedProps } from '@/types';
 
 const UNDO_MS = 10_000;
 
@@ -112,6 +114,16 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const plan = loaded?.plan ?? null;
     const live = isLive(run.state);
     const own = run.power === 'own_app';
+    const { runs } = usePage<SharedProps>().props;
+    // Nobody could take another run for the person's own app (BR-CON-24).
+    const noApp = own && !isReady(runs, 'own_app');
+    const startable = run.state === 'planned';
+    const rerunnable =
+        run.state === 'done' ||
+        run.state === 'failed' ||
+        run.state === 'stopped' ||
+        (own && run.state === 'handed_over');
+    useRunsOnReturn();
     const link = webAddress(detail?.url ?? null);
     const repeats = plan !== null && plan.repeats !== 'never';
     const model = detail?.model ?? plan?.model ?? null;
@@ -371,26 +383,31 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 </p>
             ) : null}
 
+            {noApp && (startable || rerunnable) ? (
+                <p className="px-2 text-ui text-secondary">
+                    Connect an app first. <SetUpLink href="/settings/apps" label="Settings > Connected apps" />
+                </p>
+            ) : null}
+
             <div className="flex flex-wrap gap-2">
                 {live && run.id !== null ? (
                     <Button variant="primary" loading={busy === 'stop' || run.stopping} onClick={stop}>
                         {run.stopping ? 'Stopping' : 'Stop'}
                     </Button>
                 ) : null}
-                {run.state === 'planned' ? (
+                {startable ? (
                     <>
-                        <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
-                            Run now
-                        </Button>
+                        {noApp ? null : (
+                            <Button variant="primary" loading={busy === 'start'} onClick={runNow}>
+                                Run now
+                            </Button>
+                        )}
                         <Button disabled={plan === null} onClick={() => plan !== null && onEdit(plan)}>
                             Edit
                         </Button>
                     </>
                 ) : null}
-                {run.state === 'done' ||
-                run.state === 'failed' ||
-                run.state === 'stopped' ||
-                (own && run.state === 'handed_over') ? (
+                {rerunnable && !noApp ? (
                     <Button
                         variant={run.state === 'failed' ? 'primary' : 'quiet'}
                         loading={busy === 'again'}
