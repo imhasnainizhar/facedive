@@ -22,7 +22,12 @@ export type ItemActions = {
     onToggle: (id: string) => void;
 };
 
-type ItemProps<T extends DayItem> = ItemActions & { item: T; date: IsoDate };
+type ItemProps<T extends DayItem> = ItemActions & {
+    item: T;
+    date: IsoDate;
+    lifted?: boolean;
+    movable?: boolean;
+};
 
 // The ring is around the item, on the page: the accent on a tag's tint is under 3:1 (NF-CAL-07).
 const SURFACE =
@@ -32,11 +37,18 @@ const OPEN_AREA = 'absolute inset-0 rounded-[inherit] outline-none';
 const CHECKBOX =
     'pointer-events-auto size-5 -mx-[3px] focus-visible:outline-text! focus-visible:outline-offset-[-1px]! pointer-coarse:-mx-[15px]';
 
+export const isWholeDay = ({ startMinute, endMinute }: DayItem) => startMinute === 0 && endMinute === MINUTES_PER_DAY;
+
+/** Where an item sits in the hours, in pixels. */
+export function verticalOf({ startMinute, endMinute }: DayItem): { top: number; height: number } {
+    const height = (Math.max(endMinute - startMinute, MIN_DRAWN_MINUTES) / 60) * HOUR_PX - 2;
+    return { top: (startMinute / 60) * HOUR_PX + 1, height };
+}
+
 function describe(item: DayItem, date: IsoDate): string {
     // A reported schedule has a time but no length.
     if (item.reported !== undefined) return `${item.reported}, ${shortDate(date)}, ${clock(item.startMinute)}`;
-    const whole = item.startMinute === 0 && item.endMinute === MINUTES_PER_DAY;
-    const when = whole ? 'all day' : `${clock(item.startMinute)} to ${clock(item.endMinute)}`;
+    const when = isWholeDay(item) ? 'all day' : `${clock(item.startMinute)} to ${clock(item.endMinute)}`;
     return `${item.kindName}: ${item.title}${item.done ? ', done' : ''}, ${shortDate(date)}, ${when}`;
 }
 
@@ -44,8 +56,17 @@ function isSelected(item: ItemRef, selected: ItemRef | null): boolean {
     return selected !== null && selected.kind === item.kind && selected.id === item.id;
 }
 
-export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Placed & { besideMore: boolean }>) {
-    const height = (Math.max(item.endMinute - item.startMinute, MIN_DRAWN_MINUTES) / 60) * HOUR_PX - 2;
+export function Block({
+    item,
+    date,
+    selected,
+    onOpen,
+    onToggle,
+    lifted,
+    movable,
+    resizable,
+}: ItemProps<Placed & { besideMore: boolean }> & { resizable: boolean }) {
+    const { top, height } = verticalOf(item);
     const padding = height < LINE_PX + 6 ? 0 : 3;
     const fits = Math.max(1, Math.floor((height - 2 * padding) / LINE_PX));
     // Side by side, a long title would wrap in a narrow lane for a dozen lines; the hover title has all of it.
@@ -53,7 +74,7 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
     const showTime = fits >= 3;
     const room = item.besideMore ? '(100% - var(--more-width))' : '100%';
     const style: CSSProperties & Record<`--${string}`, number> = {
-        top: (item.startMinute / 60) * HOUR_PX + 1,
+        top,
         height,
         left: `calc(${room} * ${item.lane / item.lanes} + 2px)`,
         width: `calc(${room} / ${item.lanes} - 4px)`,
@@ -64,11 +85,13 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
 
     return (
         <div
+            data-grab={item.key}
             className={cx(
-                'absolute z-[1] overflow-hidden @container',
+                'group absolute z-[1] overflow-hidden @container',
                 SURFACE,
                 item.look,
                 isSelected(item, selected) && 'ring-[1.5px] ring-white/40',
+                lifted && 'opacity-40',
             )}
             style={style}
         >
@@ -77,7 +100,7 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
                 aria-label={describe(item, date)}
                 title={describe(item, date)}
                 onClick={() => onOpen(item)}
-                className={OPEN_AREA}
+                className={cx(OPEN_AREA, movable && 'cursor-grab')}
             />
             <div className="pointer-events-none flex items-start gap-1.5 px-1.5 @max-[96px]:px-1">
                 <span className="contents @max-[96px]:hidden">
@@ -120,18 +143,31 @@ export function Block({ item, date, selected, onOpen, onToggle }: ItemProps<Plac
                     ) : null}
                 </div>
             </div>
+            {resizable ? (
+                // A press without a drag opens the item, so a short block loses nothing to its edge.
+                <div
+                    data-edge
+                    aria-hidden="true"
+                    onClick={() => onOpen(item)}
+                    className="absolute inset-x-0 bottom-0 z-[3] h-1.5 cursor-ns-resize"
+                >
+                    <span className="mx-auto mt-0.5 block h-0.5 w-4 rounded-full bg-secondary opacity-0 group-hover:opacity-100" />
+                </div>
+            ) : null}
         </div>
     );
 }
 
-export function AllDayChip({ item, date, selected, onOpen, onToggle }: ItemProps<DayItem>) {
+export function AllDayChip({ item, date, selected, onOpen, onToggle, lifted, movable }: ItemProps<DayItem>) {
     return (
         <li
+            data-grab={item.key}
             className={cx(
                 'relative flex h-6 items-center gap-1.5 px-1.5 pointer-coarse:h-11',
                 SURFACE,
                 item.look,
                 isSelected(item, selected) && 'ring-[1.5px] ring-white/40',
+                lifted && 'opacity-40',
             )}
         >
             <button
@@ -139,7 +175,7 @@ export function AllDayChip({ item, date, selected, onOpen, onToggle }: ItemProps
                 aria-label={describe(item, date)}
                 title={describe(item, date)}
                 onClick={() => onOpen(item)}
-                className={OPEN_AREA}
+                className={cx(OPEN_AREA, movable && 'cursor-grab')}
             />
             {item.icon === null ? (
                 <TaskCheckbox

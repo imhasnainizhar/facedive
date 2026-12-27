@@ -19,6 +19,7 @@ export function TaskCheckbox({
             type="button"
             aria-label={`${done ? 'Mark not done' : 'Mark done'}: ${title}`}
             aria-pressed={done}
+            data-no-grab
             onClick={(event) => {
                 event.stopPropagation();
                 onToggle();

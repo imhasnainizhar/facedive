@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import { UNDO_MS } from '@/components/ui/Toast';
 import { agentOf } from '@/features/agent/store';
 import { TaskFiles } from '@/features/connections/TaskFiles';
 import RunPanel from '@/features/runs/RunPanel';
@@ -19,6 +20,7 @@ import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { useGoogleSync } from './useGoogleSync';
 import { useLookAgain } from './useLookAgain';
+import { useDropSave } from './useDropSave';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
@@ -37,7 +39,6 @@ import type { CalendarProps, Event, Reported, Run, SharedProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
-const UNDO_MS = 10_000;
 const PHONE = '(width < 48rem)';
 
 function watchPhone(changed: () => void) {
@@ -142,6 +143,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const { weekStart } = props;
     const data = useCalendarData(props, owner);
     const toast = useToast();
+    const drop = useDropSave(data, timeZone);
     const now = useNow(timeZone);
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
@@ -550,6 +552,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             }
                             onOpen={openItem}
                             onToggle={toggle}
+                            timeZone={timeZone}
+                            find={data.find}
+                            onDrop={drop}
                         />
                     </>
                 ) : (
