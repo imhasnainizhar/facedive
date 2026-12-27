@@ -170,9 +170,11 @@ export type PlanInfo = {
     renewsAt: string | null;
     endsAt: string | null;
     paymentFailed: boolean;
+    hasCustomer: boolean;
     allowance: { usedMicros: number; grantedMicros: number } | null;
     creditMicros: number;
     heldMicros: number;
+    leftMicros: number;
     purchases: { id: string; micros: number; boughtAt: string }[];
 };
 export type PlanSettingsProps = { planSettings: PlanInfo };
