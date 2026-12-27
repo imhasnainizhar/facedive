@@ -49,3 +49,4 @@ the project uses them), constraint (scope, limits).
 | U-40 | "i want as much possible as much things done before afternoon. i m going to sleep" (work on through the phases unattended; decide open points, mark them ASSUMED and list them at the end) | working | active | |
 | U-41 | "now draft roadmap for me here" (a roadmap in the chat) | working | done 2026-12-27 | |
 | U-42 | "next time use smaller models for smaller tasks and simpler tasks like sonnet for straight coding and non complex tasks" (applies from the next agent on; those already running finish as they are) | working | active | |
+| U-43 | "use sonnet for working" (all agent work runs on sonnet, complex work too; widens U-42) | working | active | |
