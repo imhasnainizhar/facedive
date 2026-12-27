@@ -4,17 +4,18 @@
 
 import type { IconName } from '@/components/ui';
 import { POWER_MARK, RUN_STATE, runWord } from '@/features/runs/state';
+import { cleanName } from '@/features/connect/consent';
 import { eventForm, taskForm } from './form';
 import type { KindForm } from './form';
 import { TAG_TINT } from './tints';
-import type { Event, Run, Task } from '@/types';
+import type { Event, Reported, Run, Task } from '@/types';
 
 export { runKey } from '@/features/runs/state';
 
 export type ItemOf = { task: Task; event: Event };
 export type ItemKind = keyof ItemOf;
-/** What a block on the calendar can be: a run is shown beside the items but is not one (it is not edited or dragged). */
-export type CalendarKind = ItemKind | 'run';
+/** What a block on the calendar can be: a run and a reported schedule are shown beside the items but are not ones. */
+export type CalendarKind = ItemKind | 'run' | 'reported';
 /** For a run `id` is its `runKey`. */
 export type ItemRef = { kind: CalendarKind; id: string };
 
@@ -63,7 +64,16 @@ export const RUN_KIND = {
     icon: (run: Run) => RUN_STATE[run.state].icon,
     /** An outline instead of a fill, dashed until the run has started. */
     look: (run: Run) =>
-        run.state === 'planned'
+        run.state === 'planned' || run.state === 'offered'
             ? 'border border-dashed border-white/30 bg-white/[.02]'
             : 'border border-white/20 bg-white/[.04]',
+};
+
+/** A schedule an app reported. The words say whose it is, and they come first so a narrow block still shows them. */
+export const REPORTED_KIND = {
+    words: ({ app, name }: Reported) =>
+        `Reported by ${cleanName(app)}: ${cleanName(name, 'A schedule without a name')}`,
+    icon: 'plug' as const,
+    /** A double outline and no fill: unlike an item, and unlike a run. */
+    look: 'border-[3px] border-double border-white/40 bg-transparent',
 };
