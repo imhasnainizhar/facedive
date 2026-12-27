@@ -31,7 +31,7 @@ export type User = {
 export type Flash = { status: string | null };
 /** Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server. */
 export type AgentState = { ready: boolean; model: Model | null };
-/** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved. */
+/** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved, or an app is connected. */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
 /** Null on the platform: connected apps are not shown there. `waiting` counts the delete questions apps asked. */
 export type ConnectionsState = { waiting: number };
@@ -141,6 +141,10 @@ export type RunPlan = {
     nextAt: string | null;
 };
 export type Routine = { id: string; name: string; routineId: string; lastFour: string };
+/** A schedule as an app reported it (BR-RUN-08): shown, never run or changed here. */
+export type Reported = { id: string; app: string; name: string; runsWhen: string; nextAt: string; seenAt: string };
+/** As Settings lists every reported schedule, one without a next time included. */
+export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
 export type RunSettingsProps = { routines: Routine[] };
 
 // Connected apps (docs/architecture/connector.md), word for word. Mirrored by src/http/payloads/connect.rs.
@@ -154,4 +158,5 @@ export type AppSettingsProps = {
     asked: AppChange[];
     changes: AppChange[];
     more: string | null;
+    reported: ListedReport[];
 };

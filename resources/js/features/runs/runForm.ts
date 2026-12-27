@@ -16,8 +16,13 @@ export const DEFAULT_LIMIT_CENTS = 200;
 export const MIN_LIMIT_CENTS = 10;
 export const MAX_LIMIT_CENTS = 5000;
 
-/** The provider whose models a power can use; the routine of the Claude app has none. */
-export const PROVIDER_OF: Record<Power, Provider | null> = { claude: 'anthropic', openai: 'openai', claude_app: null };
+/** The provider whose models a power can use; a routine and the person's own app have none. */
+export const PROVIDER_OF: Record<Power, Provider | null> = {
+    claude: 'anthropic',
+    openai: 'openai',
+    claude_app: null,
+    own_app: null,
+};
 
 export const REPEAT_LABEL: Record<Repeats, string> = {
     never: 'Does not repeat',
@@ -112,7 +117,7 @@ export function runErrors(values: RunValues, { checkTime, now, timeZone }: TimeC
         errors.instructions = `Keep the instructions under ${INSTRUCTIONS_MAX + 1} characters.`;
     if (values.power === 'claude_app') {
         if (values.routineId === '') errors.routineId = 'Choose a routine.';
-    } else {
+    } else if (values.power !== 'own_app') {
         if (values.model.trim() === '') errors.model = 'Choose a model.';
         const limit = limitError(values.spendDollars);
         if (limit !== null) errors.spend = limit;
@@ -152,6 +157,7 @@ export function newPlanOf(key: string, values: RunValues): NewPlan {
         repeats: values.repeats,
     };
     if (values.power === 'claude_app') return { ...base, power: values.power, routineId: values.routineId };
+    if (values.power === 'own_app') return { ...base, power: values.power };
     return {
         ...base,
         power: values.power,
@@ -168,8 +174,10 @@ export function changesOf(plan: RunPlan, values: RunValues): PlanChanges {
     if (title !== plan.title) changes.title = title;
     if (instructions !== plan.instructions) changes.instructions = instructions;
     if (values.power !== plan.power) changes.power = values.power;
-    if (values.power === 'claude_app') {
-        if (values.routineId !== plan.routineId) changes.routineId = values.routineId;
+    if (PROVIDER_OF[values.power] === null) {
+        if (values.power === 'claude_app') {
+            if (values.routineId !== plan.routineId) changes.routineId = values.routineId;
+        } else if (plan.routineId !== null) changes.routineId = null;
         if (plan.model !== null) changes.model = null;
         if (plan.spendLimitCents !== null) changes.spendLimitCents = null;
     } else {
