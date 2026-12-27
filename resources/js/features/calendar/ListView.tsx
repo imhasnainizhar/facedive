@@ -1,13 +1,19 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Button, Icon, cx } from '@/components/ui';
+import { RunMark } from '@/features/runs/RunBlock';
+import { runWord } from '@/features/runs/state';
 import { TaskCheckbox } from './Checkbox';
 import { clock, durationLabel, shortDate } from './dates';
-import type { GroupKey, TaskGroup } from './groups';
+import type { GroupKey, RunRow, TaskGroup } from './groups';
+import { runKey } from './kinds';
 import { TagChip } from './tints';
-import type { Task } from '@/types';
+import type { Run, Task } from '@/types';
 
 type Props = {
     groups: readonly TaskGroup[];
+    /** The runs of the days on screen; null where runs are not offered. */
+    runs: readonly RunRow[] | null;
+    onOpenRun: (run: Run) => void;
     onOpen: (task: Task) => void;
     onToggle: (id: string) => void;
     onAdd: (group: TaskGroup) => void;
@@ -65,10 +71,75 @@ function Row({ task, onOpen, onToggle }: { task: Task } & Pick<Props, 'onOpen' |
     );
 }
 
-export function ListView({ groups, onOpen, onToggle, onAdd, onMoreDone, loadingDone }: Props) {
-    const [closed, setClosed] = useState<ReadonlySet<GroupKey>>(new Set());
+const RUNS = 'runs';
+type Key = GroupKey | typeof RUNS;
 
-    function toggle(key: GroupKey) {
+function GroupHead({
+    label,
+    count,
+    open,
+    onToggle,
+}: {
+    label: string;
+    count: number;
+    open: boolean;
+    onToggle: () => void;
+}) {
+    return (
+        <div className="flex h-8 items-center gap-1">
+            <button
+                type="button"
+                aria-expanded={open}
+                aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`}
+                onClick={onToggle}
+                className="grid size-6 place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:size-11"
+            >
+                <Icon
+                    name="chevron-right"
+                    size={14}
+                    className={cx('transition-transform duration-100', open && 'rotate-90')}
+                />
+            </button>
+            <h2 className="text-ui font-semibold">{label}</h2>
+            <span className="ml-1 text-ui tabular-nums text-secondary">{count}</span>
+        </div>
+    );
+}
+
+function RunListRow({ row: { run, date, minute }, onOpen }: { row: RunRow; onOpen: Props['onOpenRun'] }) {
+    const word = runWord(run);
+    return (
+        <li className="flex items-center rounded-row pl-1 hover:bg-hover">
+            <button
+                type="button"
+                onClick={() => onOpen(run)}
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
+            >
+                <span className="flex min-w-0 items-center gap-2 md:flex-1">
+                    <RunMark run={run} size={14} />
+                    <span title={run.title} className="line-clamp-2 min-w-0 wrap-anywhere text-text">
+                        {run.title}
+                    </span>
+                </span>
+                <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary md:hidden">
+                    <span>{shortDate(date)}</span>
+                    <span>{clock(minute)}</span>
+                    <span>{word}</span>
+                </span>
+                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
+                    {shortDate(date)}
+                </span>
+                <span className="hidden w-12 shrink-0 tabular-nums text-secondary md:block">{clock(minute)}</span>
+                <span className="hidden w-28 shrink-0 whitespace-nowrap text-secondary md:block">{word}</span>
+            </button>
+        </li>
+    );
+}
+
+export function ListView({ groups, runs, onOpenRun, onOpen, onToggle, onAdd, onMoreDone, loadingDone }: Props) {
+    const [closed, setClosed] = useState<ReadonlySet<Key>>(new Set());
+
+    function toggle(key: Key) {
         setClosed((now) => {
             const next = new Set(now);
             if (next.has(key)) next.delete(key);
@@ -77,59 +148,68 @@ export function ListView({ groups, onOpen, onToggle, onAdd, onMoreDone, loadingD
         });
     }
 
+    const runsOpen = !closed.has(RUNS);
+    // Beside the tasks, above the done ones, which can be long.
+    const runsGroup =
+        runs === null || runs.length === 0 ? null : (
+            <section key={RUNS} aria-label="Runs">
+                <GroupHead label="Runs" count={runs.length} open={runsOpen} onToggle={() => toggle(RUNS)} />
+                {runsOpen ? (
+                    <ul className="flex flex-col">
+                        {runs.map((row) => (
+                            <RunListRow key={runKey(row.run)} row={row} onOpen={onOpenRun} />
+                        ))}
+                    </ul>
+                ) : null}
+            </section>
+        );
+
     return (
         <div className="mt-3 flex flex-col gap-3.5 pb-8">
             {groups.map((group) => {
                 const open = !closed.has(group.key);
                 return (
-                    <section key={group.key} aria-label={group.label}>
-                        <div className="flex h-8 items-center gap-1">
-                            <button
-                                type="button"
-                                aria-expanded={open}
-                                aria-label={`${open ? 'Collapse' : 'Expand'} ${group.label}`}
-                                onClick={() => toggle(group.key)}
-                                className="grid size-6 place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:size-11"
-                            >
-                                <Icon
-                                    name="chevron-right"
-                                    size={14}
-                                    className={cx('transition-transform duration-100', open && 'rotate-90')}
-                                />
-                            </button>
-                            <h2 className="text-ui font-semibold">{group.label}</h2>
-                            <span className="ml-1 text-ui tabular-nums text-secondary">{group.tasks.length}</span>
-                        </div>
-                        {open ? (
-                            <div className="flex flex-col">
-                                <ul className="flex flex-col">
-                                    {group.tasks.map((task) => (
-                                        <Row key={task.id} task={task} onOpen={onOpen} onToggle={onToggle} />
-                                    ))}
-                                </ul>
-                                {group.key === 'done' ? (
-                                    onMoreDone === null ? null : (
-                                        <div className="pl-1 pt-1">
-                                            <Button variant="text" loading={loadingDone} onClick={onMoreDone}>
-                                                Show more
-                                            </Button>
-                                        </div>
-                                    )
-                                ) : (
-                                    <button
-                                        type="button"
-                                        onClick={() => onAdd(group)}
-                                        className="flex h-[34px] w-full items-center gap-2 rounded-row px-2 text-left text-ui text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:min-h-11"
-                                    >
-                                        <Icon name="plus" size={16} />
-                                        New
-                                    </button>
-                                )}
-                            </div>
-                        ) : null}
-                    </section>
+                    <Fragment key={group.key}>
+                        {group.key === 'done' ? runsGroup : null}
+                        <section aria-label={group.label}>
+                            <GroupHead
+                                label={group.label}
+                                count={group.tasks.length}
+                                open={open}
+                                onToggle={() => toggle(group.key)}
+                            />
+                            {open ? (
+                                <div className="flex flex-col">
+                                    <ul className="flex flex-col">
+                                        {group.tasks.map((task) => (
+                                            <Row key={task.id} task={task} onOpen={onOpen} onToggle={onToggle} />
+                                        ))}
+                                    </ul>
+                                    {group.key === 'done' ? (
+                                        onMoreDone === null ? null : (
+                                            <div className="pl-1 pt-1">
+                                                <Button variant="text" loading={loadingDone} onClick={onMoreDone}>
+                                                    Show more
+                                                </Button>
+                                            </div>
+                                        )
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => onAdd(group)}
+                                            className="flex h-[34px] w-full items-center gap-2 rounded-row px-2 text-left text-ui text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:min-h-11"
+                                        >
+                                            <Icon name="plus" size={16} />
+                                            New
+                                        </button>
+                                    )}
+                                </div>
+                            ) : null}
+                        </section>
+                    </Fragment>
                 );
             })}
+            {groups.some(({ key }) => key === 'done') ? null : runsGroup}
         </div>
     );
 }

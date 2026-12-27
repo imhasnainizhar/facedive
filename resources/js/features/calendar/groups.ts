@@ -1,6 +1,8 @@
-import { addDays, weekStartOf } from './dates';
+import { addDays, DEFAULT_START_MINUTE, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
-import type { Task } from '@/types';
+import { wallAt } from './zone';
+import type { Wall } from './zone';
+import type { Run, Task } from '@/types';
 
 export type GroupKey = 'overdue' | 'today' | 'week' | 'later' | 'none' | 'done';
 
@@ -91,4 +93,30 @@ export function groupTasks(tasks: readonly Task[], today: IsoDate): TaskGroup[] 
             tasks: sorted(key, buckets[key]),
             seed: { dueOn: seeds[key] },
         }));
+}
+
+/** A run in the list: when it starts on the person's own clock. */
+export type RunRow = { run: Run; date: IsoDate; minute: number };
+
+/** The runs that start on `days`, in the order they start. */
+export function runRows(runs: readonly Run[], days: readonly IsoDate[], timeZone: string): RunRow[] {
+    return runs
+        .flatMap((run) => {
+            const startsAt = Date.parse(run.startsAt);
+            if (Number.isNaN(startsAt)) return [];
+            const { date, minute } = wallAt(startsAt, timeZone);
+            return days.includes(date) ? [{ run, date, minute, startsAt }] : [];
+        })
+        .sort((a, b) => a.startsAt - b.startsAt)
+        .map(({ run, date, minute }) => ({ run, date, minute }));
+}
+
+const SOON_MINUTES = 5;
+const SLOT_MINUTES = 15;
+const LAST_SLOT = 1440 - SLOT_MINUTES;
+
+/** Where a new run starts when nothing says: the next quarter hour from now on today, 09:00 on another day. */
+export function suggestedRunMinute(date: IsoDate, now: Wall | null): number {
+    if (now === null || now.date !== date) return DEFAULT_START_MINUTE;
+    return Math.min(LAST_SLOT, Math.ceil((now.minute + SOON_MINUTES) / SLOT_MINUTES) * SLOT_MINUTES);
 }

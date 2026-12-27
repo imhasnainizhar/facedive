@@ -1,0 +1,205 @@
+// The runs for the days on screen, kept fresh by polling (docs/architecture/runs.md, "The calendar polls"), and which
+// run or new plan the side panel shows. One store for the page; the calendar says which days it shows.
+
+import { useEffect, useSyncExternalStore } from 'react';
+import { runsApi } from './api';
+import type { RunsApi } from './api';
+import { isLive } from './state';
+import type { Run } from '@/types';
+
+/** While a run is live or a planned one is due: a running run changes on screen within 10 seconds (BH-RUN-19). */
+export const LIVE_POLL_MS = 5_000;
+/** The longest wait between two polls of a quiet page. */
+export const QUIET_POLL_MS = 60_000;
+
+export type Days = { from: string; to: string };
+/** Where a new run is planned: a day and a minute of it. */
+export type NewRun = { date: string; minute: number };
+
+type State = { runs: readonly Run[]; open: Run | null; fresh: NewRun | null };
+
+const EMPTY: State = { runs: [], open: null, fresh: null };
+
+const sameRun = (a: Run, b: Run) =>
+    (a.id !== null && a.id === b.id) || (a.slotOn !== null && a.planId === b.planId && a.slotOn === b.slotOn);
+
+function unchanged(a: readonly Run[], b: readonly Run[]): boolean {
+    return a.length === b.length && a.every((run, index) => JSON.stringify(run) === JSON.stringify(b[index]));
+}
+
+export type RunsStore = ReturnType<typeof createRunsStore>;
+
+export function createRunsStore({
+    api = runsApi,
+    visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
+}: { api?: Pick<RunsApi, 'listRuns'>; visible?: () => boolean } = {}) {
+    let state = EMPTY;
+    let owner: string | null = null;
+    let days: Days | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let asked = 0;
+    let applied = 0;
+    const listeners = new Set<() => void>();
+
+    function set(next: Partial<State>) {
+        state = { ...state, ...next };
+        for (const listener of listeners) listener();
+    }
+
+    function stopTimer() {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+    }
+
+    /** How long to wait for the next poll: 5 seconds while something is live or due, else until the next start. */
+    function wait(): number {
+        const now = Date.now();
+        let next = QUIET_POLL_MS;
+        for (const run of state.runs) {
+            if (isLive(run.state)) return LIVE_POLL_MS;
+            if (run.state !== 'planned') continue;
+            const start = Date.parse(run.startsAt);
+            if (start <= now) return LIVE_POLL_MS;
+            next = Math.min(next, start - now);
+        }
+        return next;
+    }
+
+    function plan() {
+        stopTimer();
+        if (days === null || !visible()) return;
+        timer = setTimeout(() => void load(), wait());
+    }
+
+    function receive(runs: readonly Run[]) {
+        const found =
+            state.open === null ? undefined : runs.find((run) => state.open !== null && sameRun(run, state.open));
+        const open = found ?? state.open;
+        if (unchanged(state.runs, runs)) {
+            if (open !== state.open) set({ open });
+            return;
+        }
+        set({ runs, open });
+    }
+
+    async function load(): Promise<void> {
+        const wanted = days;
+        if (wanted === null) return;
+        stopTimer();
+        const mine = ++asked;
+        const result = await api.listRuns(wanted.from, wanted.to);
+        // An older reply never overwrites a newer one, and a reply for days no longer shown is not for this page.
+        if (result.ok && days === wanted && mine > applied) {
+            applied = mine;
+            receive(result.value);
+        }
+        // A failed poll keeps what is shown and tries again; only the newest request sets the next poll.
+        if (mine === asked) plan();
+    }
+
+    function reset() {
+        stopTimer();
+        days = null;
+        asked += 1;
+        state = EMPTY;
+        for (const listener of listeners) listener();
+    }
+
+    return {
+        read: () => state,
+        subscribe: (listener: () => void) => {
+            listeners.add(listener);
+            return () => void listeners.delete(listener);
+        },
+        ownerOf: () => owner,
+        /** The calendar shows these days for this person: load them now and keep them fresh. */
+        watch(person: string, shown: Days) {
+            if (owner !== person) {
+                owner = person;
+                reset();
+            }
+            days = days !== null && days.from === shown.from && days.to === shown.to ? days : shown;
+            void load();
+        },
+        /** The calendar is gone: poll no more. What was loaded stays for the next look. */
+        unwatch() {
+            days = null;
+            asked += 1;
+            stopTimer();
+        },
+        /** Something changed that the person did: ask now instead of at the next poll. */
+        refresh: (): Promise<void> => load(),
+        /** The tab was hidden or shown: a hidden one polls no more, a shown one asks at once. */
+        visibilityChanged() {
+            if (days === null) return;
+            if (visible()) void load();
+            else stopTimer();
+        },
+        open: (run: Run) => set({ open: run, fresh: null }),
+        newAt: (date: string, minute: number) => set({ fresh: { date, minute }, open: null }),
+        close: () => set({ open: null, fresh: null }),
+        clear: () => {
+            owner = null;
+            reset();
+        },
+    };
+}
+
+const store = createRunsStore();
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => store.visibilityChanged());
+}
+
+const none: readonly Run[] = EMPTY.runs;
+
+/** The runs for the days the calendar shows. */
+export function useRuns(): readonly Run[] {
+    return useSyncExternalStore(
+        store.subscribe,
+        () => store.read().runs,
+        () => none,
+    );
+}
+
+/** For the calendar: shows `days` for `owner` (null: none, runs are not offered) and returns their runs. */
+export function useRunDays(owner: string, days: Days | null): readonly Run[] {
+    const from = days?.from;
+    const to = days?.to;
+    useEffect(() => {
+        if (from === undefined || to === undefined) return;
+        store.watch(owner, { from, to });
+        return () => store.unwatch();
+    }, [owner, from, to]);
+    const runs = useRuns();
+    return store.ownerOf() === owner ? runs : none;
+}
+
+/** Ask for the runs now, after a change. */
+export const refreshRuns = (): Promise<void> => store.refresh();
+/** Open a run in the side panel; a coming slot (`id` null) opens its plan. */
+export const openRun = (run: Run): void => store.open(run);
+/** Close whatever the run panel shows: the open run or the form for a new one. */
+export const closeRun = (): void => store.close();
+/** Open the form for a new run at this day and minute. */
+export const newRunAt = (date: string, minute: number): void => store.newAt(date, minute);
+/** The signed-in person is gone: nothing of theirs stays. */
+export const closeRuns = (): void => store.clear();
+
+/** The run or plan open in the side panel, as the latest poll has it; null when none. */
+export function useOpenRun(): Run | null {
+    return useSyncExternalStore(
+        store.subscribe,
+        () => store.read().open,
+        () => null,
+    );
+}
+
+/** Where the form for a new run opens; null when it is closed. */
+export function useNewRun(): NewRun | null {
+    return useSyncExternalStore(
+        store.subscribe,
+        () => store.read().fresh,
+        () => null,
+    );
+}
