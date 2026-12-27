@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
 use super::held_slot;
@@ -25,8 +24,7 @@ pub enum Entry {
 /// The runs of `from..=to` (the person's local days) by start: stored ones, and the slots coming from their plans.
 pub async fn list(user: &User, from: Date, to: Date) -> laravel::Result<Vec<Entry>> {
     let zone = planner::zone(user);
-    let first = clock::moment(from, 0, &zone)?;
-    let end = clock::moment(to.checked_add(1.days())?, 0, &zone)?;
+    let (first, end) = clock::span(from, to, &zone)?;
 
     let stored = Run::query()
         .filter(

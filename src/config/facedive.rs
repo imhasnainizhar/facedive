@@ -199,6 +199,12 @@ impl Facedive {
         self.mode == Mode::SelfHost
     }
 
+    /// The connector, its sign-in and its settings exist only in self-host until plans exist; on the platform every
+    /// address answers 404 (BR-CON-01).
+    pub fn connector_on(&self) -> bool {
+        self.mode == Mode::SelfHost
+    }
+
     /// Settings that depend on two variables, which the section's own fields cannot check one by one.
     pub fn check_env(env: &Env) {
         if env.get::<String>("FACEDIVE_MODE").as_deref() == Some("platform") {

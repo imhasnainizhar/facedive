@@ -7,12 +7,10 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
-use super::Snapshot;
-use crate::agent::refusal::conflict;
-use crate::models::{Repeats, Run, RunPlan, RunState, User};
+use super::{Snapshot, has_live_run, no_app, still_running};
+use crate::models::{Connection, PowerKind, Repeats, Run, RunPlan, User};
+use crate::runs::driver;
 use crate::runs::now;
-
-const STILL_RUNNING: &str = "An earlier run of this plan is still going. Try again when it has ended.";
 
 pub enum Started {
     Started(Run),
@@ -30,7 +28,8 @@ impl Started {
     }
 }
 
-/// Run now. 409 `still_running` while an earlier run of the plan is going. For a plan that does not repeat and has not
+/// Run now. 409 `still_running` while an earlier run of the plan is going, `no_app` for a run in the person's own app
+/// while none is connected (BR-CON-24). For a plan that does not repeat and has not
 /// started, this is the planned run itself: its slot is used up and it does not run again at its time (BR-RUN-12).
 pub async fn start_now(user: &User, id: &str, key: Uuid) -> laravel::Result<Started> {
     let plan = RunPlan::find_live(user, id).await?;
@@ -38,7 +37,7 @@ pub async fn start_now(user: &User, id: &str, key: Uuid) -> laravel::Result<Star
     launch(user, plan.id, key, None).await
 }
 
-/// Starts a new run from a run that has ended. 409 `still_running` while an earlier run of the plan is going.
+/// Starts a new run from a run that has ended. Refused as Run now is.
 pub async fn again(user: &User, run_id: &str, key: Uuid) -> laravel::Result<Started> {
     let run = Run::find_own(user, run_id).await?;
 
@@ -74,12 +73,8 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             return Err(laravel::abort(404));
         }
 
-        let going = Run::query()
-            .filter(Run::plan_id.eq(plan.id) & Run::state.is_in(RunState::LIVE))
-            .exists()
-            .await?;
-        if going {
-            return Err(conflict("still_running", STILL_RUNNING));
+        if has_live_run(&plan).await? {
+            return Err(still_running());
         }
 
         // Again takes the plan as it is now, so a fix made in the plan is what runs; a cancelled plan has only the run.
@@ -87,20 +82,27 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             (Some(run), Some(_)) => Snapshot::from(run),
             _ => Snapshot::from(&plan),
         };
-        // The run takes the plan's own slot, which has no row yet, so it takes the place of the key (a slot has no key).
+        // Nobody could take it.
+        if snapshot.power == PowerKind::OwnApp && Connection::live_of(user).await?.is_empty() {
+            return Err(no_app());
+        }
+        // The run takes the plan's own slot, which has no row yet. It keeps the key too, so a retry finds it.
         let slot = match (&earlier, plan.repeats) {
             (None, Repeats::Never) => plan.next_on,
             _ => None,
         };
 
+        let starts_at = now();
+        let (state, check_at) = driver::opening(snapshot.power, starts_at);
+
         let run = create!(Run {
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: slot,
-            idempotency_key: slot.is_none().then_some(key),
-            starts_at: now(),
-            state: RunState::Starting,
-            check_at: now(),
+            idempotency_key: Some(key),
+            starts_at,
+            state,
+            check_at,
             ..snapshot
         })
         .await?;
