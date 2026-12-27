@@ -19,6 +19,8 @@ pub struct AiChat {
     pub provider: Provider,
     pub model: String,
     pub model_name: String,
+    /// Turns up to this moment were read for memories.
+    pub learned_until: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
