@@ -9,6 +9,7 @@ import { wallAt } from '../calendar/zone';
 import { runsApi } from './api';
 import type { Failure, Outcome } from './api';
 import { REPEAT_LABEL, actionKey, dollars } from './runForm';
+import { sameSession, sessionNow } from './session';
 import { POWER_MARK, RUN_STATE, isLive, runWord } from './state';
 import { closeRun, openRun, refreshRuns } from './store';
 import type { Run, RunDetail, RunPlan } from '@/types';
@@ -98,20 +99,24 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const limit = detail?.spendLimitCents ?? plan?.spendLimitCents ?? null;
     const word = runWord(run);
 
-    async function act(name: string, work: () => Promise<Outcome<unknown>>, then?: () => void) {
+    async function act<T>(name: string, work: () => Promise<Outcome<T>>, then?: (value: T) => void) {
         if (working.current) return;
         working.current = true;
         setBusy(name);
         setProblem(null);
+        const session = sessionNow();
         const result = await work();
         working.current = false;
+        // Someone else is signed in now: this reply changes nothing and shows nothing.
+        if (!sameSession(session)) return;
         setBusy(null);
         if (!result.ok) return setProblem(result.message);
-        then?.();
+        then?.(result.value);
         void refreshRuns();
     }
 
     function undoable(message: string, undo: () => Promise<Outcome<unknown>>) {
+        const session = sessionNow();
         toast.show({
             message,
             durationMs: UNDO_MS,
@@ -119,6 +124,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                 label: 'Undo',
                 onPress: () =>
                     void undo().then((result) => {
+                        if (!sameSession(session)) return;
                         if (!result.ok) toast.show({ message: result.message });
                         void refreshRuns();
                     }),
@@ -131,34 +137,27 @@ export function RunView({ run, timeZone, onEdit }: Props) {
         if (id !== null) void act('stop', () => runsApi.stopRun(id));
     }
 
-    function runNow() {
-        if (working.current) return;
-        working.current = true;
-        setBusy('start');
-        setProblem(null);
-        void runsApi.startPlan(run.planId, startKey.current.current()).then((result) => {
-            working.current = false;
-            setBusy(null);
-            if (!result.ok) return setProblem(result.message);
-            startKey.current.spent();
-            openRun(result.value);
-            void refreshRuns();
-        });
-    }
+    const runNow = () =>
+        void act(
+            'start',
+            () => runsApi.startPlan(run.planId, startKey.current.current()),
+            (started) => {
+                startKey.current.spent();
+                openRun(started);
+            },
+        );
 
     function runAgain() {
-        if (working.current || run.id === null) return;
-        working.current = true;
-        setBusy('again');
-        setProblem(null);
-        void runsApi.againRun(run.id, againKey.current.current()).then((result) => {
-            working.current = false;
-            setBusy(null);
-            if (!result.ok) return setProblem(result.message);
-            againKey.current.spent();
-            openRun(result.value);
-            void refreshRuns();
-        });
+        const { id } = run;
+        if (id === null) return;
+        void act(
+            'again',
+            () => runsApi.againRun(id, againKey.current.current()),
+            (started) => {
+                againKey.current.spent();
+                openRun(started);
+            },
+        );
     }
 
     const cancelDay = () => {

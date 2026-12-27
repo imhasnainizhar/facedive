@@ -10,6 +10,8 @@ import { PROVIDER_NAMES } from '../agent/api';
 import { ModelPicker } from '../agent/ModelPicker';
 import { useModels } from '../agent/models';
 import { POWERS, REPEATS, mayBeStored, runsApi } from './api';
+import { sameSession, sessionNow } from './session';
+import { isReady } from './state';
 import { refreshRuns } from './store';
 import {
     COUNTER_FROM,
@@ -34,7 +36,6 @@ type Props = {
     /** The day and minute a new run starts at, until the person changes them. */
     seed: { date: string; minute: number };
     timeZone: string;
-    /** The plan was saved. */
     onSaved: (plan: RunPlan) => void;
 };
 
@@ -110,7 +111,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
     const [values, setValues] = useState<RunValues>(() => {
         if (restored !== undefined) return restored.values;
         if (target.mode === 'edit') return valuesOfPlan(target.plan);
-        return emptyValues(seed, runs?.powers.find((power) => power.ready)?.id ?? 'claude');
+        return emptyValues(seed, POWERS.find((each) => isReady(runs, each)) ?? 'claude');
     });
     const [errors, setErrors] = useState<RunErrors>({});
     const [refusal, setRefusal] = useState<string | null>(null);
@@ -129,7 +130,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
     const instructionsError = errors.instructions;
     const power = values.power;
     const provider = PROVIDER_OF[power];
-    const ready = (id: Power) => runs?.powers.some((each) => each.id === id && each.ready) === true;
+    const ready = (id: Power) => isReady(runs, id);
     const routines = runs?.routines ?? [];
     const words = lengthOf(values.instructions);
     const repeating = !creating && target.plan.repeats !== 'never';
@@ -186,17 +187,26 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
         setPending(true);
         setRefusal(null);
         const sent = values;
-        const saved = await savePlan(runsApi, target, sent, key.current.current(), { now: Date.now(), timeZone });
-        if (saved.kind === 'invalid') {
+        const session = sessionNow();
+        const saved = await savePlan(runsApi, target, sent, key.current.current(), {
+            now: Date.now(),
+            timeZone,
+            retry: key.current.unsure(),
+        });
+        // Someone else is signed in now: this reply changes nothing and shows nothing.
+        if (!sameSession(session)) return;
+        const settle = () => {
             sending.current = false;
             setPending(false);
+        };
+        if (saved.kind === 'invalid') {
+            settle();
             setErrors(saved.errors);
             focusFirst(saved.errors);
             return;
         }
         if (saved.kind === 'unchanged') {
-            sending.current = false;
-            setPending(false);
+            settle();
             if (target.mode === 'edit') onSaved(target.plan);
             return;
         }
@@ -208,16 +218,16 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
             onSaved(outcome.value);
             return;
         }
+        // A reply that may have been lost keeps its key, and the same press again is the same request.
+        key.current.answered(mayBeStored(outcome));
         // The panel was closed while this was on its way: what was typed is kept for the next time it opens.
         if (!open.current) {
-            keepForm(target, { values: sent, key: key.current });
+            keepForm(target, { values: sent, key: key.current }, session);
             toast.show({ message: `Could not save \u201c${sent.title.trim()}\u201d. ${outcome.message}` });
             return;
         }
-        sending.current = false;
-        setPending(false);
+        settle();
         setErrors(serverErrors(outcome));
-        // A reply that may have been lost keeps its key; the same press again is the same request.
         setRefusal(mayBeStored(outcome) ? `${outcome.message} What you typed is kept.` : outcome.message);
     }
 

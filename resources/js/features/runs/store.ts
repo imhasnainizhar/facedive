@@ -4,7 +4,9 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { runsApi } from './api';
 import type { RunsApi } from './api';
-import { isLive } from './state';
+import { forgetForms } from './runForm';
+import { endSession } from './session';
+import { isLive, runKey } from './state';
 import type { Run } from '@/types';
 
 /** While a run is live or a planned one is due: a running run changes on screen within 10 seconds (BH-RUN-19). */
@@ -13,15 +15,13 @@ export const LIVE_POLL_MS = 5_000;
 export const QUIET_POLL_MS = 60_000;
 
 export type Days = { from: string; to: string };
-/** Where a new run is planned: a day and a minute of it. */
 export type NewRun = { date: string; minute: number };
 
 type State = { runs: readonly Run[]; open: Run | null; fresh: NewRun | null };
 
 const EMPTY: State = { runs: [], open: null, fresh: null };
 
-const sameRun = (a: Run, b: Run) =>
-    (a.id !== null && a.id === b.id) || (a.slotOn !== null && a.planId === b.planId && a.slotOn === b.slotOn);
+const sameRun = (a: Run, b: Run) => runKey(a) === runKey(b);
 
 function unchanged(a: readonly Run[], b: readonly Run[]): boolean {
     return a.length === b.length && a.every((run, index) => JSON.stringify(run) === JSON.stringify(b[index]));
@@ -32,13 +32,15 @@ export type RunsStore = ReturnType<typeof createRunsStore>;
 export function createRunsStore({
     api = runsApi,
     visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
-}: { api?: Pick<RunsApi, 'listRuns'>; visible?: () => boolean } = {}) {
+    reload = () => window.location.reload(),
+}: { api?: Pick<RunsApi, 'listRuns'>; visible?: () => boolean; reload?: () => void } = {}) {
     let state = EMPTY;
     let owner: string | null = null;
     let days: Days | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let asked = 0;
     let applied = 0;
+    let ended = false;
     const listeners = new Set<() => void>();
 
     function set(next: Partial<State>) {
@@ -88,6 +90,15 @@ export function createRunsStore({
         stopTimer();
         const mine = ++asked;
         const result = await api.listRuns(wanted.from, wanted.to);
+        if (!result.ok && days === wanted && (result.status === 401 || result.status === 419)) {
+            // The session ended elsewhere: every poll would say so again.
+            if (!ended) {
+                ended = true;
+                clear();
+                reload();
+            }
+            return;
+        }
         // An older reply never overwrites a newer one, and a reply for days no longer shown is not for this page.
         if (result.ok && days === wanted && mine > applied) {
             applied = mine;
@@ -95,6 +106,11 @@ export function createRunsStore({
         }
         // A failed poll keeps what is shown and tries again; only the newest request sets the next poll.
         if (mine === asked) plan();
+    }
+
+    function clear() {
+        owner = null;
+        reset();
     }
 
     function reset() {
@@ -139,8 +155,8 @@ export function createRunsStore({
         newAt: (date: string, minute: number) => set({ fresh: { date, minute }, open: null }),
         close: () => set({ open: null, fresh: null }),
         clear: () => {
-            owner = null;
-            reset();
+            ended = false;
+            clear();
         },
     };
 }
@@ -153,7 +169,6 @@ if (typeof document !== 'undefined') {
 
 const none: readonly Run[] = EMPTY.runs;
 
-/** The runs for the days the calendar shows. */
 export function useRuns(): readonly Run[] {
     return useSyncExternalStore(
         store.subscribe,
@@ -175,16 +190,18 @@ export function useRunDays(owner: string, days: Days | null): readonly Run[] {
     return store.ownerOf() === owner ? runs : none;
 }
 
-/** Ask for the runs now, after a change. */
 export const refreshRuns = (): Promise<void> => store.refresh();
 /** Open a run in the side panel; a coming slot (`id` null) opens its plan. */
 export const openRun = (run: Run): void => store.open(run);
 /** Close whatever the run panel shows: the open run or the form for a new one. */
 export const closeRun = (): void => store.close();
-/** Open the form for a new run at this day and minute. */
 export const newRunAt = (date: string, minute: number): void => store.newAt(date, minute);
-/** The signed-in person is gone: nothing of theirs stays. */
-export const closeRuns = (): void => store.clear();
+/** The signed-in person is gone: nothing of theirs stays, typed text included, and no reply of theirs counts. */
+export const closeRuns = (): void => {
+    endSession();
+    forgetForms();
+    store.clear();
+};
 
 /** The run or plan open in the side panel, as the latest poll has it; null when none. */
 export function useOpenRun(): Run | null {

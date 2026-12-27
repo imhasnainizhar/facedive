@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Icon, cx } from '@/components/ui';
 import { GONE } from './api';
 import type { Outcome } from './api';
@@ -42,6 +43,80 @@ export function isComposing(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'
     return event.isComposing || event.keyCode === 229;
 }
 
+type ShellProps = {
+    /** What a screen reader calls the panel; also its heading unless `header` is given. */
+    label: string;
+    onClose: () => void;
+    /** What stands beside the close button; the label by default. */
+    header?: ReactNode;
+    children: ReactNode;
+};
+
+/** The side panel both the items and the runs sit in: not modal, closed by Escape, and it gives the focus back. */
+export function PanelShell({ label, onClose, header, children }: ShellProps) {
+    // Taken while rendering: a form inside puts the focus on its own title before any effect runs.
+    const [opener] = useState(() =>
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
+    );
+    const panel = useRef<HTMLDivElement>(null);
+
+    // The panel is not modal: Tab may leave it, and the page behind stays usable.
+    useEffect(() => {
+        // A form puts the focus on its own title; a view has nothing to type in, so the panel takes it.
+        if (!panel.current?.contains(document.activeElement)) panel.current?.focus();
+        return () => {
+            // The focus went with the panel. When it is already on something else, it stays there.
+            if (document.activeElement === document.body) opener?.focus();
+        };
+    }, [opener]);
+    useEffect(() => {
+        function onKeyDown(event: KeyboardEvent) {
+            if (event.key !== 'Escape' || event.defaultPrevented || isComposing(event)) return;
+            // A dialog over the panel closes first.
+            if (document.querySelector('[aria-modal="true"]') !== null) return;
+            opener?.focus();
+            onClose();
+        }
+
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [onClose, opener]);
+    useEffect(() => {
+        document.documentElement.dataset[ITEM_PANEL_FLAG] = 'open';
+        return () => {
+            delete document.documentElement.dataset[ITEM_PANEL_FLAG];
+        };
+    }, []);
+
+    return (
+        <div
+            ref={panel}
+            role="dialog"
+            aria-label={label}
+            tabIndex={-1}
+            className="fixed inset-y-0 right-0 z-30 flex w-full flex-col overflow-y-auto bg-popover shadow-float outline-none sm:w-[420px]"
+        >
+            <div className="flex h-11 shrink-0 items-center gap-1 pl-2.5 pr-2 pointer-coarse:h-14">
+                <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={() => {
+                        opener?.focus();
+                        onClose();
+                    }}
+                    className="grid size-7 place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-11"
+                >
+                    <Icon name="x" size={18} />
+                </button>
+                {header ?? <span className="flex-1 pl-1.5 text-ui text-secondary">{label}</span>}
+            </div>
+            {children}
+        </div>
+    );
+}
+
 export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate }: Props) {
     const { target } = draft;
     const creating = target.mode === 'create';
@@ -53,9 +128,6 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
     const [key, setKey] = useState(draft.key);
     const sending = useRef(false);
     const open = useRef(true);
-    /** What had the focus before the panel; it gets it back. */
-    const opener = useRef<HTMLElement>(null);
-    const panel = useRef<HTMLDivElement>(null);
     const titleBox = useRef<HTMLTextAreaElement>(null);
     const titleId = useId();
     const titleErrorId = `${titleId}-error`;
@@ -70,39 +142,13 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
         ...edits,
     };
 
-    // The panel is not modal: Tab may leave it, and the page behind stays usable.
     useEffect(() => {
-        if (opener.current === null && document.activeElement instanceof HTMLElement) {
-            opener.current = document.activeElement;
-        }
-        (readOnly ? panel : titleBox).current?.focus();
-        return () => {
-            // The focus went with the panel. When it is already on something else, it stays there.
-            if (document.activeElement === document.body) opener.current?.focus();
-        };
+        if (!readOnly) titleBox.current?.focus();
     }, [readOnly]);
-    useEffect(() => {
-        function onKeyDown(event: KeyboardEvent) {
-            if (event.key !== 'Escape' || event.defaultPrevented || isComposing(event)) return;
-            // A dialog over the panel closes first.
-            if (document.querySelector('[aria-modal="true"]') !== null) return;
-            opener.current?.focus();
-            onClose();
-        }
-
-        document.addEventListener('keydown', onKeyDown);
-        return () => document.removeEventListener('keydown', onKeyDown);
-    }, [onClose]);
     useEffect(() => {
         open.current = true;
         return () => {
             open.current = false;
-        };
-    }, []);
-    useEffect(() => {
-        document.documentElement.dataset[ITEM_PANEL_FLAG] = 'open';
-        return () => {
-            delete document.documentElement.dataset[ITEM_PANEL_FLAG];
         };
     }, []);
 
@@ -144,52 +190,45 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
 
     const showLimit = creating && counted && limit !== null && limit.used >= LIMIT_NOTICE_FROM;
 
-    return (
-        <div
-            ref={panel}
-            role="dialog"
-            aria-label={creating ? `New ${label.toLowerCase()}` : `${label} details`}
-            tabIndex={-1}
-            className="fixed inset-y-0 right-0 z-30 flex w-full flex-col overflow-y-auto bg-popover shadow-float outline-none sm:w-[420px]"
-        >
-            <div className="flex h-11 shrink-0 items-center gap-1 pl-2.5 pr-2 pointer-coarse:h-14">
-                <button
-                    type="button"
-                    aria-label="Close"
-                    onClick={onClose}
-                    className="grid size-7 place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-11"
-                >
-                    <Icon name="x" size={18} />
-                </button>
-                {creating ? (
-                    <div role="radiogroup" aria-label="What to add" className="ml-1 flex gap-1">
-                        {CREATABLE.map((option) => (
-                            <button
-                                key={option}
-                                type="button"
-                                role="radio"
-                                aria-checked={kind === option}
-                                onClick={() => chooseKind(option)}
-                                className={cx(
-                                    'h-7 rounded-row px-2.5 text-ui font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:h-11',
-                                    kind === option ? 'bg-selected text-text' : 'text-secondary',
-                                )}
-                            >
-                                {KINDS[option].label}
-                            </button>
-                        ))}
-                    </div>
-                ) : (
-                    <span className="flex-1 pl-1.5 text-ui text-secondary">{label}</span>
-                )}
-                <span className="flex-1" />
-                {creating || readOnly ? null : (
-                    <Button variant="text" onClick={onDelete}>
-                        Delete
-                    </Button>
-                )}
+    const header = creating ? (
+        <>
+            <div role="radiogroup" aria-label="What to add" className="ml-1 flex gap-1">
+                {CREATABLE.map((option) => (
+                    <button
+                        key={option}
+                        type="button"
+                        role="radio"
+                        aria-checked={kind === option}
+                        onClick={() => chooseKind(option)}
+                        className={cx(
+                            'h-7 rounded-row px-2.5 text-ui font-medium hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:h-11',
+                            kind === option ? 'bg-selected text-text' : 'text-secondary',
+                        )}
+                    >
+                        {KINDS[option].label}
+                    </button>
+                ))}
             </div>
+            <span className="flex-1" />
+        </>
+    ) : (
+        <>
+            <span className="flex-1 pl-1.5 text-ui text-secondary">{label}</span>
+            <span className="flex-1" />
+            {readOnly ? null : (
+                <Button variant="text" onClick={onDelete}>
+                    Delete
+                </Button>
+            )}
+        </>
+    );
 
+    return (
+        <PanelShell
+            label={creating ? `New ${label.toLowerCase()}` : `${label} details`}
+            onClose={onClose}
+            header={header}
+        >
             <form
                 noValidate
                 onSubmit={(event) => {
@@ -246,6 +285,6 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                     </div>
                 )}
             </form>
-        </div>
+        </PanelShell>
     );
 }
