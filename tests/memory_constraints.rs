@@ -1,4 +1,7 @@
-use app::models::{Memory, MemoryKind, MemorySource, OnlineHour, Suggestion, SuggestionState, Task, TaskStatus, User};
+use app::models::{
+    AiChat, AiTurn, Memory, MemoryKind, MemorySource, OnlineHour, Provider, Suggestion, SuggestionState, Task,
+    TaskStatus, User,
+};
 use laravel::db::{self, col};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -19,6 +22,7 @@ async fn a_memory(owner: &User, kind: MemoryKind, happened_on: Option<Date>, tex
 
 async fn a_suggestion(
     owner: &User,
+    turn: &AiTurn,
     task: Option<&Task>,
     start: i16,
     minutes: i16,
@@ -26,6 +30,7 @@ async fn a_suggestion(
 ) -> laravel::Result<Suggestion> {
     create!(Suggestion {
         user: owner,
+        turn_id: turn.id,
         task_id: task.map(|task| task.id),
         title: "Write the report",
         due_on: DAY,
@@ -101,6 +106,23 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
         status: TaskStatus::Todo,
     })
     .await?;
+    let chat = create!(AiChat {
+        user: &owner,
+        title: "Plan my week",
+        provider: Provider::Anthropic,
+        model: "claude-sonnet-5-5",
+        model_name: "Claude Sonnet 5.5",
+    })
+    .await?;
+    let turn = create!(AiTurn {
+        chat_id: chat.id,
+        user_id: owner.id,
+        idempotency_key: laravel::str::uuid7(),
+        message: "Plan my week",
+        provider: Provider::Anthropic,
+        model: "claude-sonnet-5-5",
+    })
+    .await?;
     for (start, minutes, why, constraint) in [
         (600, 30, "", "suggestions_why_length"),
         (600, 30, &long[..121], "suggestions_why_length"),
@@ -109,11 +131,11 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
         (1410, 60, "why", "suggestions_ends_by_midnight"),
     ] {
         refused(constraint, constraint, async || {
-            a_suggestion(&owner, None, start, minutes, why).await
+            a_suggestion(&owner, &turn, None, start, minutes, why).await
         })
         .await;
     }
-    let mut open = a_suggestion(&owner, Some(&task), 600, 30, &long[..120]).await?;
+    let mut open = a_suggestion(&owner, &turn, Some(&task), 600, 30, &long[..120]).await?;
     let row = || db::table("suggestions").filter(col("id").eq(open.id));
     refused("an empty title", "suggestions_title_length", async || {
         row().update(db::values! { title: "" }).await
@@ -130,7 +152,7 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
     refused(
         "a second open place for a task",
         "suggestions_one_open_per_task",
-        async || a_suggestion(&owner, Some(&task), 700, 30, "why").await,
+        async || a_suggestion(&owner, &turn, Some(&task), 700, 30, "why").await,
     )
     .await;
 
@@ -139,7 +161,7 @@ async fn the_database_refuses_what_the_memory_tables_forbid(_app: Application) -
         state: SuggestionState::Dismissed
     })
     .await?;
-    a_suggestion(&owner, Some(&task), 700, 30, "why").await?;
+    a_suggestion(&owner, &turn, Some(&task), 700, 30, "why").await?;
 
     Ok(())
 }
