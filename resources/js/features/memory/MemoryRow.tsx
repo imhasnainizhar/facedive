@@ -21,7 +21,8 @@ type Props = {
     /** Null unless this memory is being edited. */
     form: MemoryFormProps | null;
     deleting: boolean;
-    onEdit: () => void;
+    /** Absent where a memory can only be read and deleted. */
+    onEdit?: (() => void) | undefined;
     onDelete: (pressed: HTMLElement) => void;
 };
 
@@ -35,9 +36,11 @@ export function MemoryRow({ memory, timeZone, form, deleting, onEdit, onDelete }
                         <p className="mt-0.5 text-small text-secondary">{origin(memory, timeZone)}</p>
                     </div>
                     <div className="-ml-3 flex gap-1 sm:ml-0">
-                        <Button variant="text" aria-label={`Edit: ${memory.text}`} onClick={onEdit}>
-                            Edit
-                        </Button>
+                        {onEdit === undefined ? null : (
+                            <Button variant="text" aria-label={`Edit: ${memory.text}`} onClick={onEdit}>
+                                Edit
+                            </Button>
+                        )}
                         <Button
                             variant="text"
                             aria-label={`Delete: ${memory.text}`}

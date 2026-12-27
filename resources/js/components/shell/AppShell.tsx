@@ -207,7 +207,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                     waiting={connections?.waiting ?? 0}
                     onSettings={openSettings}
                     onAgent={hasAgent ? openAgent : null}
-                    onMemory={agent === null ? null : () => openSection('memory')}
+                    onMemory={hasAgent ? () => openSection('memory') : null}
                 />
             </div>
             {menuOpen ? (

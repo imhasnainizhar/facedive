@@ -64,6 +64,8 @@ export const REASON_CODES = [
     'unknown_start',
     'ended_early',
     'stop_unconfirmed',
+    'needs_pro',
+    'no_money',
     'other',
 ] as const;
 

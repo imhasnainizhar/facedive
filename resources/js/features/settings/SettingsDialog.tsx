@@ -3,9 +3,8 @@ import { CloseButton, Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import type { IconName } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
-import { NeedsPro } from '@/features/billing/NeedsPro';
 import { PlanPane } from '@/features/billing/PlanPane';
-import { useNeedsPro } from '@/features/billing/access';
+import { sectionShown } from '@/features/billing/access';
 import type { SharedProps } from '@/types';
 import { WaitingMark } from '@/features/connect/WaitingMark';
 import { AiPane } from './AiPane';
@@ -54,18 +53,10 @@ type Props = { section: SettingsSection; onSection: (section: SettingsSection) =
 
 /** The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the others do not, so a typed key never outlives its section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
-    const { mode, user, agent, runs, connections } = usePage<SharedProps>().props;
-    const needsPro = useNeedsPro();
-    // Nothing about the agent or the connector is shown on the platform (BR-AGT-34, BR-MEM-22, BR-CON-01), whatever
-    // the address says.
-    const shown = (item: SettingsSection) => {
-        if (item === 'plan') return mode === 'platform';
-        if (item === 'ai') return agent !== null && !needsPro;
-        if (item === 'memory') return agent !== null;
-        if (item === 'runs') return runs !== null || needsPro;
-        if (item === 'apps') return connections !== null;
-        return true;
-    };
+    const { props } = usePage<SharedProps>();
+    const { user, connections } = props;
+    // Whatever the address says, a section that is not listed is not shown.
+    const shown = (item: SettingsSection) => sectionShown(item, props);
     const waiting = connections?.waiting ?? 0;
     const sections = SECTIONS.filter((item) => shown(item.id));
     const current = shown(section) ? section : 'appearance';
@@ -128,19 +119,9 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                     </div>
                     {current === 'plan' ? <PlanPane /> : null}
                     {current === 'ai' ? <AiPane /> : null}
-                    {current === 'memory' ? <MemoryPane /> : null}
-                    {current === 'runs' ? (
-                        needsPro ? (
-                            <NeedsPro
-                                feature="runs"
-                                onSeePlan={() => onSection('plan')}
-                                className="mt-3 border-t border-hairline pt-5"
-                            />
-                        ) : (
-                            <RunsPane onSection={onSection} />
-                        )
-                    ) : null}
-                    {current === 'apps' ? <AppsPane /> : null}
+                    {current === 'memory' ? <MemoryPane onPlan={() => onSection('plan')} /> : null}
+                    {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
+                    {current === 'apps' ? <AppsPane onPlan={() => onSection('plan')} /> : null}
                 </section>
             </div>
         </Dialog>

@@ -8,6 +8,8 @@ import { clock } from '../calendar/dates';
 import { isComposing } from '../calendar/ItemPanel';
 import { PROVIDER_NAMES } from '../agent/api';
 import { ModelPicker } from '../agent/ModelPicker';
+import { billingWall, useAsksForKeys } from '../billing/access';
+import { PlanNotice, goToPlan } from '../billing/NeedsPro';
 import { useModels } from '../agent/models';
 import { POWERS, REPEATS, mayBeStored, runsApi } from './api';
 import { SetUpLink, useRunsOnReturn } from './notReady';
@@ -42,7 +44,7 @@ type Props = {
     onSaved: (plan: RunPlan) => void;
 };
 
-type PowerCopy = { name: string; line: string; needs: string; where: { href: string; label: string } };
+type PowerCopy = { name: string; line: string; needs: string; where?: { href: string; label: string } };
 
 const POWER_COPY: Record<Power, PowerCopy> = {
     claude: {
@@ -68,6 +70,20 @@ const POWER_COPY: Record<Power, PowerCopy> = {
         line: 'Waits until your app asks Facedive for due work. The app does it on your own plan and sends the result back.',
         needs: 'Needs a connected app.',
         where: { href: '/settings/apps', label: 'Settings > Connected apps' },
+    },
+};
+
+/** On the platform these two run on Facedive's keys: there is no key to add and no other account that pays. */
+const PLATFORM_COPY: Partial<Record<Power, PowerCopy>> = {
+    claude: {
+        name: 'Claude',
+        line: 'Runs on Claude and counts toward your AI usage.',
+        needs: 'Not available right now.',
+    },
+    openai: {
+        name: 'ChatGPT (OpenAI)',
+        line: 'Runs on OpenAI and counts toward your AI usage.',
+        needs: 'Not available right now.',
     },
 };
 
@@ -148,6 +164,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
     const creating = target.mode === 'create';
     const { runs } = usePage<SharedProps>().props;
     const toast = useToast();
+    const keys = useAsksForKeys();
     const models = useModels();
     const [restored] = useState(() => peekForm(target));
     const [values, setValues] = useState<RunValues>(() => {
@@ -156,7 +173,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
         return emptyValues(seed, POWERS.find((each) => isReady(runs, each)) ?? 'claude');
     });
     const [errors, setErrors] = useState<RunErrors>({});
-    const [refusal, setRefusal] = useState<string | null>(null);
+    const [refusal, setRefusal] = useState<{ message: string; code: string | null } | null>(null);
     const [pending, setPending] = useState(false);
     const key = useRef(restored?.key ?? actionKey());
     const sending = useRef(false);
@@ -264,7 +281,18 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
         }
         settle();
         setErrors(serverErrors(outcome));
-        setRefusal(mayBeStored(outcome) ? `${outcome.message} What you typed is kept.` : outcome.message);
+        setRefusal({
+            message: mayBeStored(outcome) ? `${outcome.message} What you typed is kept.` : outcome.message,
+            code: outcome.code,
+        });
+    }
+
+    const wall = billingWall(refusal?.code);
+
+    /** What was typed comes back when the form is opened again. */
+    function seePlan() {
+        keepForm(target, { values, key: key.current }, sessionNow());
+        goToPlan();
     }
 
     return (
@@ -344,7 +372,7 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                 <legend className="px-2 pb-1 text-ui text-secondary">Who does it</legend>
                 <div className="flex flex-col gap-1">
                     {POWERS.map((each) => {
-                        const copy = POWER_COPY[each];
+                        const copy = (keys ? undefined : PLATFORM_COPY[each]) ?? POWER_COPY[each];
                         const inputId = `${powerLegend}-${each}`;
                         return (
                             <div
@@ -379,11 +407,13 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                                             )}
                                         >
                                             {copy.needs}{' '}
-                                            <SetUpLink
-                                                {...copy.where}
-                                                // The accent is under 4.5:1 on the chosen row's fill too.
-                                                className={power === each ? 'text-text!' : undefined}
-                                            />
+                                            {copy.where === undefined ? null : (
+                                                <SetUpLink
+                                                    {...copy.where}
+                                                    // The accent is under 4.5:1 on the chosen row's fill too.
+                                                    className={power === each ? 'text-text!' : undefined}
+                                                />
+                                            )}
                                         </p>
                                     )}
                                 </div>
@@ -516,13 +546,17 @@ function RunFields({ target, seed, timeZone, onSaved }: Props) {
                 <p className="mt-4 px-2 text-ui text-secondary">
                     {power === 'own_app'
                         ? 'Your app does this on your own plan with it. If no app asks within two hours, the run fails.'
-                        : 'Runs work on their own, use your provider account and can cost money.'}
+                        : keys
+                          ? 'Runs work on their own, use your provider account and can cost money.'
+                          : 'Runs work on their own and use your AI usage.'}
                 </p>
             ) : null}
 
-            {refusal !== null ? (
+            {wall !== null ? (
+                <PlanNotice wall={wall} onPlan={seePlan} className="mt-4 px-2" />
+            ) : refusal !== null ? (
                 <p role="alert" className="mt-4 px-2 text-ui text-danger">
-                    {refusal}
+                    {refusal.message}
                 </p>
             ) : null}
 
