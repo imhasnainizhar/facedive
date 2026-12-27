@@ -5,6 +5,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
+import { MoneyLine, useMoneyRefresh } from '@/features/billing/MoneyLine';
+import { NeedsPro } from '@/features/billing/NeedsPro';
+import { useNeedsPro } from '@/features/billing/access';
 import { ITEM_PANEL_FLAG, isComposing } from '../calendar/ItemPanel';
 import { AgentButton } from './AgentButton';
 import { announcementOf } from './announcement';
@@ -15,7 +18,7 @@ import { SayProvider, useStatus } from './status';
 import type { Say } from './status';
 import { TurnView } from './TurnView';
 import type { Agent } from './store';
-import { useAgent } from './store';
+import { isBusy, useAgent } from './store';
 import type { Turn } from '@/types';
 
 const EXAMPLES = [
@@ -138,9 +141,11 @@ function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef }: Bod
     ));
 }
 
-type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void };
+type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void; onPlan: () => void };
 
-function Panel({ agent, ready, onSettings }: PanelProps) {
+function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
+    const needsPro = useNeedsPro();
+    const seePro = useRef<HTMLButtonElement>(null);
     const [view, setView] = useState<'chat' | 'chats'>('chat');
     const input = useRef<HTMLTextAreaElement>(null);
     const link = useRef<HTMLAnchorElement>(null);
@@ -161,8 +166,8 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
 
     // The cursor goes where the person types when they open the panel, not when the next page draws it again.
     useEffect(() => {
-        if (isOpening()) (ready ? input.current : link.current)?.focus();
-    }, [ready]);
+        if (isOpening()) (needsPro ? seePro.current : ready ? input.current : link.current)?.focus();
+    }, [ready, needsPro]);
 
     useEffect(() => {
         if (view === 'chat' && wasList.current) input.current?.focus();
@@ -264,16 +269,21 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
                     onScroll={onScroll}
                     className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3.5 pb-3 pt-1"
                 >
-                    <Body
-                        agent={agent}
-                        ready={ready}
-                        view={view}
-                        onView={setView}
-                        onSettings={onSettings}
-                        linkRef={link}
-                        inputRef={input}
-                    />
+                    {needsPro ? (
+                        <NeedsPro feature="agent" onSeePlan={onPlan} buttonRef={seePro} />
+                    ) : (
+                        <Body
+                            agent={agent}
+                            ready={ready}
+                            view={view}
+                            onView={setView}
+                            onSettings={onSettings}
+                            linkRef={link}
+                            inputRef={input}
+                        />
+                    )}
                 </div>
+                {ready ? <MoneyLine onBuy={onPlan} /> : null}
                 {agent.problem === null ? null : (
                     <p
                         role="alert"
@@ -322,13 +332,16 @@ function useInertBehind(active: boolean, behind: RefObject<HTMLElement | null>):
 type DockProps = {
     ready: boolean;
     onSettings: () => void;
+    onPlan: () => void;
     /** The page the panel covers on a phone. */
     behind: RefObject<HTMLElement | null>;
 };
 
-/** The agent's button and panel for one signed-in page; render it only when the shared prop is not null. */
-export function AgentDock({ ready, onSettings, behind }: DockProps) {
+/** The agent's button and panel for one signed-in page; render it when the shared prop is not null or Pro is needed. */
+export function AgentDock({ ready, onSettings, onPlan, behind }: DockProps) {
     const agent = useAgent();
+    const needsPro = useNeedsPro();
+    useMoneyRefresh(agent.sending || isBusy(agent));
     const button = useRef<HTMLButtonElement>(null);
     const wasOpen = useRef(false);
     useInertBehind(agent.isOpen, behind);
@@ -344,8 +357,14 @@ export function AgentDock({ ready, onSettings, behind }: DockProps) {
 
     return (
         <>
-            <AgentButton ref={button} open={agent.isOpen} onToggle={agent.isOpen ? agent.close : agent.open} />
-            {agent.isOpen ? <Panel agent={agent} ready={ready} onSettings={onSettings} /> : null}
+            <AgentButton
+                ref={button}
+                open={agent.isOpen}
+                onToggle={agent.isOpen ? agent.close : needsPro ? agent.show : agent.open}
+            />
+            {agent.isOpen ? (
+                <Panel agent={agent} ready={ready && !needsPro} onSettings={onSettings} onPlan={onPlan} />
+            ) : null}
         </>
     );
 }
