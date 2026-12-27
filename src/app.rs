@@ -5,7 +5,7 @@ use laravel::{inertia, model};
 
 use crate::agent;
 use crate::config::facedive::{BRAND, Facedive};
-use crate::http::middleware::{HandleInertiaRequests, keep_out_of_browser_cache};
+use crate::http::middleware::{HandleInertiaRequests, forbid_framing, keep_out_of_browser_cache};
 use crate::models::User;
 use crate::routes;
 use crate::runs;
@@ -46,6 +46,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             config.section::<Facedive>().trusted_proxies.trust_in(middleware);
             middleware.web(|web| {
+                web.append(forbid_framing);
                 web.append(keep_out_of_browser_cache);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });

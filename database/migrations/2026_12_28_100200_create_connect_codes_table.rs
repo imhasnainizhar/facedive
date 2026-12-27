@@ -1,7 +1,7 @@
 use laravel::db::Transaction;
 
 // The one-time code an app gets after the person pressed Allow. Only its SHA-256 is stored. `connection_id` is set
-// when the code is exchanged, so a second use can end the connection it made.
+// with `used_at` when the code is exchanged, so a second use can end the connection it made.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE TABLE connect_codes (
@@ -14,7 +14,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             scope text NOT NULL,
             expires_at timestamptz NOT NULL,
             used_at timestamptz,
-            connection_id uuid REFERENCES connections (id) ON DELETE CASCADE
+            connection_id uuid REFERENCES connections (id) ON DELETE CASCADE,
+            CONSTRAINT connect_codes_used_with_connection CHECK ((used_at IS NULL) = (connection_id IS NULL))
         )",
     )
     .statement()
