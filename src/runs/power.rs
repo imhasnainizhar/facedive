@@ -1,8 +1,9 @@
 //! What powers a run: the trait every provider's adapter implements, what an adapter answers, and the choice of
 //! adapter for a run. Only `powers/` talks to a provider.
 
+use crate::agent::providers;
 use crate::config::facedive::Facedive;
-use crate::models::{AiKey, ClaudeRoutine, PowerKind, Provider, Run};
+use crate::models::{ClaudeRoutine, PowerKind, Provider, Run};
 use crate::runs::powers::claude::{self, Claude};
 use crate::runs::powers::openai::{self, OpenAi};
 use crate::runs::powers::routine::{self, Routine};
@@ -65,10 +66,12 @@ pub enum Session {
     OpenAi(OpenAi),
 }
 
-/// How a run is carried out: a session that is followed, or a routine that is fired once and not followed.
+/// How a run is carried out: a session that is followed, a routine that is fired once and not followed, or the
+/// person's own app, which comes for the work itself, so there is nobody to call.
 pub enum Way {
     Session(Session),
     Routine(Routine),
+    OwnApp,
 }
 
 impl Power for Session {
@@ -115,23 +118,44 @@ impl Power for Session {
     }
 }
 
-/// The adapter for a run, built from the person's key or routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
+impl Session {
+    fn claude(key: String) -> Self {
+        Self::Claude(Claude {
+            base_url: base_url(claude::BASE_URL),
+            key,
+        })
+    }
+
+    fn openai(key: String) -> Self {
+        Self::OpenAi(OpenAi {
+            base_url: base_url(openai::BASE_URL),
+            key,
+        })
+    }
+}
+
+/// Whether `key` can see the session of `run`, so that the run can still be followed and stopped with it (BR-RUN-32).
+/// `Err` when the provider gave no usable answer.
+pub async fn sees_session(run: &Run, key: &str) -> Result<bool, Trouble> {
+    let session = match run.power {
+        PowerKind::Claude => Session::claude(key.to_owned()),
+        PowerKind::Openai => Session::openai(key.to_owned()),
+        // A routine has its own token and is not followed; work in the person's own app has no session.
+        PowerKind::ClaudeApp | PowerKind::OwnApp => return Ok(false),
+    };
+
+    match session.was_sent(run).await {
+        Ok(_) => Ok(true),
+        Err(Trouble::No(_)) => Ok(false),
+        Err(trouble) => Err(trouble),
+    }
+}
+
+/// The adapter for a run, built from the key it uses or the person's routine. `No(NoKey)` or `No(NoRoutine)` when it is missing.
 pub async fn choose(run: &Run) -> Result<Way, Trouble> {
     match run.power {
-        PowerKind::Claude => {
-            let key = key_of(run, Provider::Anthropic).await?;
-            Ok(Way::Session(Session::Claude(Claude {
-                base_url: base_url(claude::BASE_URL),
-                key,
-            })))
-        }
-        PowerKind::Openai => {
-            let key = key_of(run, Provider::Openai).await?;
-            Ok(Way::Session(Session::OpenAi(OpenAi {
-                base_url: base_url(openai::BASE_URL),
-                key,
-            })))
-        }
+        PowerKind::Claude => Ok(Way::Session(Session::claude(key_of(run, Provider::Anthropic).await?))),
+        PowerKind::Openai => Ok(Way::Session(Session::openai(key_of(run, Provider::Openai).await?))),
         PowerKind::ClaudeApp => {
             let routine = match run.routine_id {
                 Some(id) => ClaudeRoutine::owned(run.user_id, id).await.map_err(later)?,
@@ -145,16 +169,22 @@ pub async fn choose(run: &Run) -> Result<Way, Trouble> {
                 token: routine.token.as_str().to_owned(),
             }))
         }
+        PowerKind::OwnApp => Ok(Way::OwnApp),
     }
 }
 
+/// Whether this installation still lets a run use this model. A run in the person's own app has none to choose.
+pub fn offers(power: PowerKind, model: &str) -> bool {
+    power
+        .provider()
+        .is_none_or(|provider| providers::offers(provider, model))
+}
+
 async fn key_of(run: &Run, provider: Provider) -> Result<String, Trouble> {
-    let key = AiKey::of(run.user_id, provider)
+    providers::key_for(run.user_id, provider)
         .await
         .map_err(later)?
-        .ok_or(Trouble::No(Reason::NoKey))?;
-
-    Ok(key.secret.as_str().to_owned())
+        .ok_or(Trouble::No(Reason::NoKey))
 }
 
 /// The address of a provider: `real`, or the stand-in server when this installation has one (local checks only).

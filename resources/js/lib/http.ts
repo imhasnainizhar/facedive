@@ -29,6 +29,29 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export const isString = (value: unknown): value is string => typeof value === 'string';
+export const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+/** A date the browser can read; one it cannot would break whatever formats it. */
+export const isDate = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
+
+/** A success whose body is not what the contract says. */
+export const unexpected: Failure = { ok: false, message: GENERIC, code: UNREADABLE };
+
+/** The reply's body when it is an object that `holds` approves, else a failure. */
+export async function checked<T>(
+    sending: Promise<Outcome<unknown>>,
+    holds: (body: Record<string, unknown>) => T | null,
+): Promise<Outcome<T>> {
+    const result = await sending;
+    if (!result.ok) return result;
+    const value = isRecord(result.value) ? holds(result.value) : null;
+    return value === null ? unexpected : { ok: true, value };
+}
+
+/** For a reply whose body is nothing to anyone. */
+export async function done(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
+    const result = await sending;
+    return result.ok ? { ok: true, value: undefined } : result;
+}
 
 export function xsrfToken(): string {
     const match = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie);

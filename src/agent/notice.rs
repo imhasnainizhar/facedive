@@ -4,6 +4,8 @@ use laravel::ai::{InsufficientCredits, Overloaded, ProviderError, RateLimited};
 use laravel::http::client::{ConnectionError, Error as HttpError};
 use laravel::task;
 
+use crate::agent::providers;
+use crate::config::facedive::Facedive;
 use crate::models::{NoticeCode, Provider};
 
 /// What the panel says until the first words arrive.
@@ -19,12 +21,26 @@ pub fn activity_of(tool: &str) -> &'static str {
         "add_event" => "Adding an event",
         "edit_event" => "Changing an event",
         "ask_to_delete" => "Preparing a question for you",
+        "suggest_times" => "Suggesting times",
         _ => THINKING,
     }
 }
 
-/// Which sentence of BH-AGT-35 an error of the provider is.
+/// Which sentence of BH-AGT-35 an error of the provider is. On the platform the key is Facedive's, so the person cannot
+/// mend it: they read that the provider is not answering, and whoever runs the platform gets a report.
 pub fn classify_error(error: &laravel::Error, provider: Provider) -> NoticeCode {
+    let notice = what_went_wrong(error, provider);
+    let about_the_key = matches!(notice, NoticeCode::KeyRefused | NoticeCode::NoCredit);
+    if about_the_key && laravel::config().section::<Facedive>().pays_for_ai() {
+        providers::report_own_key(provider, "was refused or is out of credit");
+
+        return NoticeCode::Unavailable;
+    }
+
+    notice
+}
+
+fn what_went_wrong(error: &laravel::Error, provider: Provider) -> NoticeCode {
     if error.is::<InsufficientCredits>() {
         return NoticeCode::NoCredit;
     }
