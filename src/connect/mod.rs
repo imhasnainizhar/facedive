@@ -4,6 +4,7 @@
 pub mod clients;
 pub mod grants;
 pub mod protocol;
+pub mod repeats;
 pub mod tools;
 pub mod work;
 
@@ -16,14 +17,21 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::validation::invalid;
 
+use crate::agent::changes::{self, Items};
 use crate::config::facedive::Facedive;
 use crate::http::payloads::{
-    AppChangePayload, AppSettingsPayload, ChangePayload, ConnectionPayload, ConnectionsStatePayload, ItemPayload,
+    AppChangePayload, AppSettingsPayload, ChangePayload, ConnectionPayload, ConnectionsStatePayload,
 };
-use crate::models::{AiChange, ChangeState, Connection, Event, ItemKind, Task, User};
+use crate::models::{AiChange, ChangeState, Connection, User};
+use crate::runs::driver::own_app;
 
 /// The one scope: reading and planning the person's tasks and events.
 pub const SCOPE: &str = "planner";
+
+/// The full address of a path of ours, from the configured address: a request's own host is a stranger's to choose.
+pub fn url(path: &str) -> String {
+    format!("{}{path}", laravel::config().app.url)
+}
 
 /// The shared prop `connections`: `None` on the platform, where the connector is not shown. `waiting` counts the
 /// delete questions that connected apps asked and the person has not answered (BH-CON-16).
@@ -32,19 +40,11 @@ pub async fn shared(user: &User) -> laravel::Result<Option<ConnectionsStatePaylo
         return Ok(None);
     }
 
-    let waiting = AiChange::query()
-        .filter(
-            AiChange::user_id.eq(user.id)
-                & AiChange::connection_id.is_not_null()
-                & AiChange::state.eq(ChangeState::Asked),
-        )
-        .count()
-        .await?;
-
-    Ok(Some(ConnectionsStatePayload { waiting }))
+    Ok(Some(ConnectionsStatePayload {
+        waiting: changes::asked_by_apps(user).count().await?,
+    }))
 }
 
-/// The changes of apps one page lists, newest first.
 const CHANGES_PER_PAGE: usize = 20;
 
 /// The last change of a page. The id settles the order of changes made in the same microsecond, so a page never skips
@@ -87,33 +87,13 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
     };
 
     let connections = Connection::live_of(user).await?;
-
-    let by_apps = AiChange::user_id.eq(user.id) & AiChange::connection_id.is_not_null();
-    let asked = AiChange::query()
-        .filter(by_apps.clone() & AiChange::state.eq(ChangeState::Asked))
+    let under_way = own_app::under_way(&connections).await?;
+    let asked = changes::asked_by_apps(user)
         .order_by(AiChange::created_at.desc())
         .order_by(AiChange::id.desc())
         .get()
         .await?;
-
-    let mut query = AiChange::query().filter(by_apps & AiChange::state.ne(ChangeState::Asked));
-    if let Some(Cursor { at, id }) = after {
-        // The first half alone lets the index start at the cursor, however far back it is.
-        query = query.filter(AiChange::created_at.le(at) & (AiChange::created_at.lt(at) | AiChange::id.lt(id)));
-    }
-    // One more than a page tells whether another follows.
-    let mut made = query
-        .order_by(AiChange::created_at.desc())
-        .order_by(AiChange::id.desc())
-        .limit(CHANGES_PER_PAGE as u64 + 1)
-        .get()
-        .await?;
-    let another_follows = made.len() > CHANGES_PER_PAGE;
-    made.truncate(CHANGES_PER_PAGE);
-    let more = made.last().filter(|_| another_follows).map(|last| Cursor {
-        at: last.created_at,
-        id: last.id,
-    });
+    let (made, more) = page_of_changes(user, after).await?;
 
     let shown: Vec<&AiChange> = asked.iter().chain(&made).collect();
     let names = names_of(&shown).await?;
@@ -133,7 +113,7 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
     };
 
     Ok(AppSettingsPayload {
-        address: format!("{}/mcp", laravel::config().app.url.trim_end_matches('/')),
+        address: grants::resource(),
         connections: connections
             .iter()
             .map(|connection| ConnectionPayload {
@@ -142,6 +122,7 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
                 host: connection.redirect_host.clone(),
                 connected_at: connection.created_at,
                 last_used_at: connection.last_used_at,
+                work_under_way: under_way.get(&connection.id).copied().unwrap_or_default(),
             })
             .collect(),
         asked: present(&asked),
@@ -149,6 +130,30 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
         more: more.map(|cursor| cursor.to_string()),
         reported: work::reported(&connections).await?,
     })
+}
+
+/// The answered and applied changes of apps, newest first, and where the next page starts when there is one.
+async fn page_of_changes(user: &User, after: Option<Cursor>) -> laravel::Result<(Vec<AiChange>, Option<Cursor>)> {
+    let mut query = changes::by_apps(user).filter(AiChange::state.ne(ChangeState::Asked));
+    if let Some(Cursor { at, id }) = after {
+        // The first half alone lets the index start at the cursor, however far back it is.
+        query = query.filter(AiChange::created_at.le(at) & (AiChange::created_at.lt(at) | AiChange::id.lt(id)));
+    }
+    // One more than a page tells whether another follows.
+    let mut made = query
+        .order_by(AiChange::created_at.desc())
+        .order_by(AiChange::id.desc())
+        .limit(CHANGES_PER_PAGE as u64 + 1)
+        .get()
+        .await?;
+    let another_follows = made.len() > CHANGES_PER_PAGE;
+    made.truncate(CHANGES_PER_PAGE);
+    let more = made.last().filter(|_| another_follows).map(|last| Cursor {
+        at: last.created_at,
+        id: last.id,
+    });
+
+    Ok((made, more))
 }
 
 /// The names of the apps that made these changes, ended ones included: what they did stays listed.
@@ -162,46 +167,4 @@ async fn names_of(changes: &[&AiChange]) -> laravel::Result<HashMap<Uuid, String
         .into_iter()
         .map(|connection| (connection.id, connection.name))
         .collect())
-}
-
-/// The tasks and events the changes are about, as they are now: two queries, however many changes there are.
-struct Items {
-    tasks: HashMap<Uuid, Task>,
-    events: HashMap<Uuid, Event>,
-}
-
-impl Items {
-    async fn load(changes: &[&AiChange]) -> laravel::Result<Self> {
-        let ids = |kind| {
-            changes
-                .iter()
-                .filter(move |change| change.item_kind == kind)
-                .map(|change| change.item_id)
-                .collect::<Vec<_>>()
-        };
-
-        Ok(Self {
-            tasks: Task::query()
-                .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
-                .get()
-                .await?
-                .into_iter()
-                .map(|task| (task.id, task))
-                .collect(),
-            events: Event::query()
-                .filter(Event::id.is_in(ids(ItemKind::Event)) & Event::deleted_at.is_null())
-                .get()
-                .await?
-                .into_iter()
-                .map(|event| (event.id, event))
-                .collect(),
-        })
-    }
-
-    fn for_change(&self, change: &AiChange) -> Option<ItemPayload> {
-        match change.item_kind {
-            ItemKind::Task => self.tasks.get(&change.item_id).map(ItemPayload::from),
-            ItemKind::Event => self.events.get(&change.item_id).map(ItemPayload::from),
-        }
-    }
 }

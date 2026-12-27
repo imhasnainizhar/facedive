@@ -1,27 +1,29 @@
 // Settings > Connected apps (BH-CON-06, BH-CON-09, BH-CON-16): the address to paste, the apps that are connected, the
-// delete questions they asked, what they changed, and the schedules they reported. Only mounted when the shared prop `connections` is not null.
+// delete questions they asked, what they changed, and the schedules they reported.
+// Only mounted when the shared prop `connections` is not null.
 
-import { router, usePage } from '@inertiajs/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { usePage } from '@inertiajs/react';
+import { useId, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
-import { agentApi } from '@/features/agent/api';
-import { ChangeCard } from '@/features/agent/ChangeCard';
+import { agentApi, notDeleted } from '@/features/agent/api';
+import { ChangeCard, changeWords } from '@/features/agent/ChangeCard';
 import { SayProvider, settledFocus, useStatus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
 import { isLocalAddress } from '@/features/connect/address';
-import { connectApi, parseAppSettings } from '@/features/connect/api';
-import { cleanName } from '@/features/connect/consent';
-import { appendPage, settle } from '@/features/connect/list';
+import { connectApi } from '@/features/connect/api';
 import { ago } from '@/features/connect/time';
+import { useApps } from '@/features/connect/useApps';
+import type { Problem } from '@/features/connect/useApps';
+import { cleanName } from '@/lib/text';
+import { useCopy } from '@/lib/useCopy';
 import { RepeatingTask, ReportedSchedules } from './AppsWork';
-import type { AppChange, AppSettingsProps, Change, Connection, SharedProps } from '@/types';
+import type { AppChange, Change, Connection, SharedProps } from '@/types';
 
-const FOCUSABLE =
-    'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
+const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
 const SECTION_HEADING = 'mt-8 text-body font-semibold';
 
 const STEPS: readonly { app: string; steps: readonly string[] }[] = [
@@ -45,18 +47,7 @@ const STEPS: readonly { app: string; steps: readonly string[] }[] = [
 
 function Address({ address, say }: { address: string; say: Say }) {
     const id = useId();
-    const field = useRef<HTMLInputElement>(null);
-
-    async function copy() {
-        field.current?.select();
-        try {
-            await navigator.clipboard.writeText(address);
-            say('Address copied');
-        } catch {
-            // The text is selected, so the person can copy it by hand.
-            say('Address selected. Press Control C or Command C to copy it.');
-        }
-    }
+    const { field, copy } = useCopy<HTMLInputElement>(address, 'Address', say);
 
     return (
         <div className="mt-3 border-t border-hairline pt-4">
@@ -107,9 +98,23 @@ function Steps() {
     );
 }
 
-type RowProps = { connection: Connection; now: number; onEnded: (id: string) => void; say: Say };
+function underWayWords(runs: number): string {
+    if (runs === 0) return '';
+    return runs === 1
+        ? ' It is still working on 1 run: that run will show as handed over, and no result will come.'
+        : ` It is still working on ${runs} runs: they will show as handed over, and no results will come.`;
+}
 
-function ConnectionRow({ connection, now, onEnded, say }: RowProps) {
+type RowProps = {
+    connection: Connection;
+    now: number;
+    onAsk: () => void;
+    onEnded: (connection: Connection) => void;
+    say: Say;
+};
+
+function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
+    const questionId = useId();
     const name = cleanName(connection.name);
     const [asking, setAsking] = useState(false);
     const [ending, setEnding] = useState(false);
@@ -119,6 +124,7 @@ function ConnectionRow({ connection, now, onEnded, say }: RowProps) {
 
     function ask(event: MouseEvent<HTMLElement>) {
         setAsking(true);
+        onAsk();
         settledFocus(
             event.currentTarget,
             () => question.current,
@@ -146,8 +152,7 @@ function ConnectionRow({ connection, now, onEnded, say }: RowProps) {
         setEnding(false);
         // Already gone counts as done: the person asked for it not to be connected.
         if (result.ok || result.code === 'gone') {
-            say(`${name} disconnected`);
-            onEnded(connection.id);
+            onEnded(connection);
             return;
         }
         setError(result.message);
@@ -160,7 +165,12 @@ function ConnectionRow({ connection, now, onEnded, say }: RowProps) {
     }
 
     return (
-        <li ref={row} tabIndex={-1} className={cx('flex flex-col gap-2 border-b border-hairline py-4', FOCUSABLE)}>
+        <li
+            ref={row}
+            tabIndex={-1}
+            data-connection={connection.id}
+            className={cx('flex flex-col gap-2 border-b border-hairline py-4', FOCUSABLE)}
+        >
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
                 <div className="min-w-0 flex-1">
                     <p className="break-words text-ui font-medium">{name}</p>
@@ -183,11 +193,11 @@ function ConnectionRow({ connection, now, onEnded, say }: RowProps) {
                     tabIndex={-1}
                     role="group"
                     aria-label={`Disconnect ${name}?`}
-                    className="flex flex-col gap-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
+                    aria-describedby={questionId}
+                    className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
                 >
-                    <p className="flex-1 text-ui">
-                        Disconnect this app? It loses access from its next request. What it changed stays, and you can
-                        still undo it.
+                    <p id={questionId} className="flex-1 text-ui">
+                        {`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
                     </p>
                     <div className="flex gap-2">
                         <Button
@@ -216,19 +226,25 @@ type ChangesProps = {
     changes: readonly AppChange[];
     now: number;
     refused: Record<string, string>;
+    problem: Problem | null;
     onUndo: (change: Change) => Promise<void>;
     onAnswer: (change: Change, remove: boolean) => Promise<void>;
 };
 
-function ChangeList({ changes, now, refused, onUndo, onAnswer }: ChangesProps) {
+function ChangeList({ changes, now, refused, problem, onUndo, onAnswer }: ChangesProps) {
     return (
         <ul className="mt-2 flex flex-col gap-3">
             {changes.map((change) => (
-                <li key={change.id} className="flex flex-col gap-1">
+                <li key={change.id} data-change={change.id} className="flex flex-col gap-1">
                     <p className="break-words text-small text-secondary">
                         {`${cleanName(change.app)} · ${ago(change.at, now)}`}
                     </p>
                     <ChangeCard change={change} refusal={refused[change.id]} onUndo={onUndo} onAnswer={onAnswer} />
+                    {problem?.id !== change.id ? null : (
+                        <p role="alert" className="text-small text-danger">
+                            {problem.message}
+                        </p>
+                    )}
                 </li>
             ))}
         </ul>
@@ -237,92 +253,47 @@ function ChangeList({ changes, now, refused, onUndo, onAnswer }: ChangesProps) {
 
 export function AppsPane() {
     const page = usePage<SharedProps>();
-    const version = page.version ?? null;
-    const [apps, setApps] = useState<AppSettingsProps | null>(() => parseAppSettings({ props: page.props }));
-    const [failure, setFailure] = useState<string | null>(null);
-    const [attempt, setAttempt] = useState(0);
+    const { apps, failure, retry, refused, problem, decide, recount, ended, more, loadingMore, moreFailure } =
+        useApps();
     const [now] = useState(() => Date.now());
-    const [refused, setRefused] = useState<Record<string, string>>({});
-    const [problem, setProblem] = useState<string | null>(null);
-    const [loadingMore, setLoadingMore] = useState(false);
-    const [moreFailure, setMoreFailure] = useState<string | null>(null);
     const [said, say] = useStatus();
-    const missing = apps === null;
-    const waiting = apps?.asked.length;
-    const shared = page.props.connections?.waiting;
+    const pane = useRef<HTMLDivElement>(null);
 
-    useEffect(() => {
-        if (!missing) return;
-        let current = true;
-        void connectApi.loadApps(version).then((result) => {
-            if (!current) return;
-            if (result.ok) setApps(result.value);
-            else setFailure(result.message);
-        });
-        return () => {
-            current = false;
-        };
-    }, [missing, version, attempt]);
-
-    // The mark in the sidebar counts what is listed here.
-    useEffect(() => {
-        if (waiting !== undefined && shared !== undefined && waiting !== shared) {
-            router.replaceProp('connections', { waiting });
-        }
-    }, [waiting, shared]);
-
-    async function decide(change: Change, ask: () => ReturnType<typeof agentApi.undoChange>) {
-        setProblem(null);
-        const result = await ask();
-        if (result.ok) {
-            setRefused((current) => Object.fromEntries(Object.entries(current).filter(([id]) => id !== change.id)));
-            setApps((current) => (current === null ? current : { ...current, ...settle(current, result.value) }));
-            return;
-        }
-        if (result.status === 409) {
-            setRefused((current) => ({ ...current, [change.id]: result.message }));
-            // Answered the other way elsewhere: the list shows what it is now.
-            if (result.code === 'answered') {
-                const fresh = await connectApi.loadApps(version);
-                if (fresh.ok) setApps(fresh.value);
+    /** After the render that took the focused row or card away, the focus goes to what is there and `words` are said. */
+    function moveTo(words: string, ...selectors: string[]) {
+        setTimeout(() => {
+            for (const selector of selectors) {
+                const target = pane.current?.querySelector<HTMLElement>(selector);
+                if (target) {
+                    target.focus();
+                    break;
+                }
             }
-            return;
-        }
-        setProblem(result.message);
+            say(words);
+        }, 0);
     }
 
-    // Disconnecting an app removes what it reported (BR-CON-23).
-    async function reportedAgain() {
-        const fresh = await connectApi.loadApps(version);
-        if (!fresh.ok) return;
-        const { reported } = fresh.value;
-        setApps((current) => (current === null ? current : { ...current, reported }));
+    const card = (change: Change) => `[data-change="${change.id}"] [role="group"]`;
+
+    async function answer(change: Change, remove: boolean) {
+        // The question that takes its place, or the one before it; with none left, the change where it now stands.
+        const at = apps?.asked.findIndex(({ id }) => id === change.id) ?? -1;
+        const next = apps?.asked[at + 1] ?? apps?.asked[at - 1] ?? change;
+        const result = await decide(change, async () =>
+            notDeleted(await agentApi.answerChange(change.id, remove), change, 'the app'),
+        );
+        if (result.ok) moveTo(`${changeWords(result.value)}: ${result.value.title}`, card(next), card(change));
+        else if (result.code === 'answered') moveTo(result.message, card(next), card(change));
     }
 
-    async function more() {
-        if (apps === null || apps.more === null || loadingMore) return;
-        setLoadingMore(true);
-        setMoreFailure(null);
-        const result = await connectApi.loadApps(version, apps.more);
-        setLoadingMore(false);
-        if (!result.ok) {
-            setMoreFailure(result.message);
-            return;
-        }
-        const next = result.value;
-        setApps((current) => {
-            if (current === null) return current;
-            const asked = new Set(current.asked.map(({ id }) => id));
-            return {
-                ...current,
-                changes: appendPage(
-                    current.changes,
-                    next.changes.filter(({ id }) => !asked.has(id)),
-                ),
-                more: next.more,
-            };
-        });
-        say('More changes shown');
+    function disconnected(connection: Connection) {
+        const at = apps?.connections.findIndex(({ id }) => id === connection.id) ?? -1;
+        const next = apps?.connections[at + 1] ?? apps?.connections[at - 1];
+        ended(connection);
+        moveTo(
+            `${cleanName(connection.name)} disconnected`,
+            next === undefined ? '[aria-labelledby="apps-connected"]' : `[data-connection="${next.id}"]`,
+        );
     }
 
     if (apps === null) {
@@ -338,14 +309,7 @@ export function AppsPane() {
                         <p role="alert" className="text-danger">
                             {failure}
                         </p>
-                        <Button
-                            onClick={() => {
-                                setFailure(null);
-                                setAttempt((count) => count + 1);
-                            }}
-                        >
-                            Try again
-                        </Button>
+                        <Button onClick={retry}>Try again</Button>
                     </div>
                 )}
             </div>
@@ -354,96 +318,90 @@ export function AppsPane() {
 
     const decided = {
         refused,
+        problem,
         now,
-        onUndo: (change: Change) => decide(change, () => agentApi.undoChange(change.id)),
-        onAnswer: (change: Change, remove: boolean) => decide(change, () => agentApi.answerChange(change.id, remove)),
+        onUndo: async (change: Change) => {
+            await decide(change, () => agentApi.undoChange(change.id));
+        },
+        onAnswer: answer,
     };
 
     return (
         <SayProvider value={say}>
-            <Address address={apps.address} say={say} />
-            <Steps />
-            <RepeatingTask say={say} />
+            <div ref={pane}>
+                <Address address={apps.address} say={say} />
+                <Steps />
+                <RepeatingTask say={say} />
 
-            {apps.asked.length === 0 ? null : (
-                <section aria-labelledby="apps-asked">
-                    <h3 id="apps-asked" className={SECTION_HEADING}>
-                        {`Waiting for your answer (${apps.asked.length})`}
+                {apps.asked.length === 0 ? null : (
+                    <section aria-labelledby="apps-asked">
+                        <h3 id="apps-asked" className={SECTION_HEADING}>
+                            {`Waiting for your answer (${apps.asked.length})`}
+                        </h3>
+                        <p className="mt-1 text-ui text-secondary">
+                            An app can only ask. Nothing is deleted until you say so.
+                        </p>
+                        <ChangeList changes={apps.asked} {...decided} />
+                    </section>
+                )}
+
+                <section aria-labelledby="apps-connected" tabIndex={-1} className={FOCUSABLE}>
+                    <h3 id="apps-connected" className={SECTION_HEADING}>
+                        Connected apps
                     </h3>
-                    <p className="mt-1 text-ui text-secondary">
-                        An app can only ask. Nothing is deleted until you say so.
-                    </p>
-                    <ChangeList changes={apps.asked} {...decided} />
+                    {apps.connections.length === 0 ? (
+                        <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
+                            No app is connected. Follow the steps above to add one.
+                        </p>
+                    ) : (
+                        <ul className="mt-2 border-t border-hairline">
+                            {apps.connections.map((connection) => (
+                                <ConnectionRow
+                                    key={connection.id}
+                                    connection={connection}
+                                    now={now}
+                                    say={say}
+                                    onAsk={() => void recount()}
+                                    onEnded={disconnected}
+                                />
+                            ))}
+                        </ul>
+                    )}
                 </section>
-            )}
 
-            <section aria-labelledby="apps-connected">
-                <h3 id="apps-connected" className={SECTION_HEADING}>
-                    Connected apps
-                </h3>
-                {apps.connections.length === 0 ? (
-                    <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                        No app is connected. Follow the steps above to add one.
-                    </p>
-                ) : (
-                    <ul className="mt-2 border-t border-hairline">
-                        {apps.connections.map((connection) => (
-                            <ConnectionRow
-                                key={connection.id}
-                                connection={connection}
-                                now={now}
-                                say={say}
-                                onEnded={(id) => {
-                                    setApps((current) =>
-                                        current === null
-                                            ? current
-                                            : {
-                                                  ...current,
-                                                  connections: current.connections.filter((c) => c.id !== id),
-                                              },
-                                    );
-                                    void reportedAgain();
-                                }}
-                            />
-                        ))}
-                    </ul>
-                )}
-            </section>
+                <ReportedSchedules schedules={apps.reported} now={now} timeZone={page.props.user?.timezone ?? 'UTC'} />
 
-            <ReportedSchedules schedules={apps.reported} now={now} timeZone={page.props.user?.timezone ?? 'UTC'} />
+                <section aria-labelledby="apps-changes">
+                    <h3 id="apps-changes" className={SECTION_HEADING}>
+                        Changes by apps
+                    </h3>
+                    {apps.changes.length === 0 ? (
+                        <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
+                            Nothing yet. What connected apps add or change shows up here, newest first, with Undo.
+                        </p>
+                    ) : (
+                        <ChangeList changes={apps.changes} {...decided} />
+                    )}
+                    {moreFailure === null ? null : (
+                        <p role="alert" className="mt-3 text-small text-danger">
+                            {moreFailure}
+                        </p>
+                    )}
+                    {apps.more === null ? null : (
+                        <div className="mt-4">
+                            <Button
+                                loading={loadingMore}
+                                onClick={() => void more().then((shown) => shown && say('More changes shown'))}
+                            >
+                                Show more
+                            </Button>
+                        </div>
+                    )}
+                </section>
 
-            <section aria-labelledby="apps-changes">
-                <h3 id="apps-changes" className={SECTION_HEADING}>
-                    Changes by apps
-                </h3>
-                {problem === null ? null : (
-                    <p role="alert" className="mt-2 text-small text-danger">
-                        {problem}
-                    </p>
-                )}
-                {apps.changes.length === 0 ? (
-                    <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                        Nothing yet. What connected apps add or change shows up here, newest first, with Undo.
-                    </p>
-                ) : (
-                    <ChangeList changes={apps.changes} {...decided} />
-                )}
-                {moreFailure === null ? null : (
-                    <p role="alert" className="mt-3 text-small text-danger">
-                        {moreFailure}
-                    </p>
-                )}
-                {apps.more === null ? null : (
-                    <div className="mt-4">
-                        <Button loading={loadingMore} onClick={() => void more()}>
-                            Show more
-                        </Button>
-                    </div>
-                )}
-            </section>
-
-            <div role="status" aria-live="polite" className="sr-only">
-                {said}
+                <div role="status" aria-live="polite" className="sr-only">
+                    {said}
+                </div>
             </div>
         </SayProvider>
     );

@@ -9,6 +9,7 @@ use laravel::validation::{Rule, ValidRequest, invalid};
 use laravel::{cache, db, task};
 
 use crate::config::facedive::{BRAND, Facedive, Mode};
+use crate::connect::{self, grants};
 use crate::http::handlers::pages;
 use crate::models::User;
 
@@ -199,7 +200,8 @@ pub async fn forgot_password(
             .send_reset_link_with(&form.email, async |user, token| {
                 // The framework encodes the query; behind `#` it never reaches a server, so no log can hold the token.
                 let link = route!(show_reset, token = &token, email = &form.email)?.replacen('?', "#", 1);
-                let url = format!("{}{}", public_address(), path_of(&link));
+                // Not the request's own host, which a stranger can choose.
+                let url = connect::url(path_of(&link));
 
                 mail::to(&user).queue(ResetLink { url }).await
             })
@@ -218,7 +220,15 @@ pub async fn reset_password(
     Valid(form): Valid<ResetPassword>,
 ) -> laravel::Result<Redirect> {
     let signed_in = auth.user().await?;
-    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+    // One transaction: a password never changes while an app stays connected under the old one (BR-CON-12).
+    let user = db::transaction(async |_| {
+        if let Some(user) = passwords.validate(&form.email, &form.token).await? {
+            grants::end_all(&user).await?;
+        }
+
+        passwords.reset(&form.email, &form.token, &form.password).await
+    })
+    .await?;
 
     // The reset ends this session too. Ending it here leaves one that can carry the message to the next page.
     if signed_in.is_some_and(|signed_in| signed_in.id == user.id) {
@@ -227,11 +237,6 @@ pub async fn reset_password(
     }
 
     Ok(redirect!(show_login).with("status", "Your password has been changed. Sign in with the new one."))
-}
-
-/// Where a link in a mail starts. The request's own host is a stranger's to choose.
-fn public_address() -> String {
-    laravel::config().app.url.clone()
 }
 
 /// A generated address without its scheme and host.

@@ -1,8 +1,11 @@
 //! Codes, tokens, refresh and ending a connection. Codes and tokens are random, 256 bits, and stored only as SHA-256
 //! (docs/architecture/connector.md, "Decisions").
 
-use laravel::auth::events::PasswordReset;
-use laravel::event::{Event, listener};
+use std::collections::BTreeSet;
+
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use laravel::db::Transaction;
 use laravel::http::client::reqwest::Url;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -13,8 +16,9 @@ use laravel::{db, str};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::connect::clients;
+use crate::connect::{clients, url};
 use crate::models::{ConnectCode, ConnectToken, Connection, TokenKind, User};
+use crate::runs::driver::own_app;
 
 const CODE_SECONDS: i64 = 60;
 const ACCESS_SECONDS: i64 = 60 * 60;
@@ -29,10 +33,8 @@ const SECRET_CHARS: usize = 43;
 /// What the person allowed, to be bound into a code.
 #[derive(Clone)]
 pub struct CodeRequest {
-    pub user_id: Uuid,
     pub client_id: String,
     pub redirect_uri: String,
-    /// The S256 code challenge.
     pub challenge: String,
     /// Our `/mcp` address: the only place the token will work.
     pub resource: String,
@@ -59,7 +61,6 @@ pub struct Tokens {
     pub scope: String,
 }
 
-/// The `error` of an OAuth error answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthError {
     InvalidRequest,
@@ -69,7 +70,6 @@ pub enum OAuthError {
     InvalidTarget,
 }
 
-/// Why a code or token was not accepted, or what went wrong on our side.
 #[derive(Debug)]
 pub enum GrantError {
     Refused(OAuthError),
@@ -91,12 +91,12 @@ pub struct Caller {
 
 /// Our `/mcp` address: what a token is for, and what the person pastes into the app.
 pub fn resource() -> String {
-    format!("{}/mcp", issuer())
+    url("/mcp")
 }
 
 /// Our own address, as the sign-in names itself to apps.
 pub fn issuer() -> String {
-    laravel::config().app.url.trim_end_matches('/').to_owned()
+    url("")
 }
 
 /// Whether an app that names `asked` means `ours`. Upper case in the host and a last slash make no difference.
@@ -110,37 +110,55 @@ pub fn is_resource(asked: &str, ours: &str) -> bool {
     plain(asked).is_some_and(|asked| Some(asked) == plain(ours))
 }
 
-/// Stores a code for what the person allowed and returns it in the clear, once. It lives 60 seconds and works once.
-pub async fn issue_code(request: &CodeRequest) -> laravel::Result<String> {
-    let code = str::random(SECRET_CHARS);
+/// Stores a code for what the person allowed and returns it in the clear, once. It expires after `CODE_SECONDS` and works
+/// once. `None` when the password is no longer the one `user` signed in with: an Allow still on its way must not outlive
+/// a password reset (BR-CON-12).
+pub async fn issue_code(user: &User, request: &CodeRequest) -> laravel::Result<Option<String>> {
+    db::transaction(async |_| {
+        if hold(user.id).await?.is_none_or(|now| now.password != user.password) {
+            return Ok(None);
+        }
 
-    create!(ConnectCode {
-        code_hash: hash(&code),
-        user_id: request.user_id,
-        client_id: &request.client_id,
-        redirect_uri: &request.redirect_uri,
-        challenge: &request.challenge,
-        resource: &request.resource,
-        scope: &request.scope,
-        expires_at: laravel::now().timestamp() + CODE_SECONDS.seconds(),
+        let code = str::random(SECRET_CHARS);
+        create!(ConnectCode {
+            code_hash: hash(&code),
+            user_id: user.id,
+            client_id: &request.client_id,
+            redirect_uri: &request.redirect_uri,
+            challenge: &request.challenge,
+            resource: &request.resource,
+            scope: &request.scope,
+            expires_at: laravel::now().timestamp() + CODE_SECONDS.seconds(),
+        })
+        .await?;
+
+        Ok(Some(code))
     })
-    .await?;
-
-    Ok(code)
+    .await
 }
 
 /// Spends a code and makes the connection with its first tokens. A code used twice ends the connection it made, except
-/// within 30 seconds, which is taken as a lost answer and only refused.
+/// within `REPEAT_SECONDS`, which is taken as a lost answer and only refused.
 pub async fn exchange_code(exchange: &CodeExchange<'_>) -> Result<Tokens, GrantError> {
     let Some(client) = clients::stored(exchange.client_id).await? else {
         return Err(GrantError::Refused(OAuthError::InvalidClient));
     };
 
+    let code_hash = hash(exchange.code);
+    let owner = ConnectCode::query()
+        .filter(ConnectCode::code_hash.eq(&code_hash))
+        .value(ConnectCode::user_id)
+        .await?;
+    let Some(owner) = owner else {
+        return Err(GrantError::Refused(OAuthError::InvalidGrant));
+    };
+
     // A refusal is a value in here, not an error: an error would undo the ending of a stolen connection.
-    db::transaction(async |_| {
+    db::transaction(async |tx| {
+        hold(owner).await?;
         let now = laravel::now().timestamp();
         let Some(mut code) = ConnectCode::query()
-            .filter(ConnectCode::code_hash.eq(hash(exchange.code)))
+            .filter(ConnectCode::code_hash.eq(&code_hash))
             .lock_for_update()
             .first()
             .await?
@@ -149,7 +167,7 @@ pub async fn exchange_code(exchange: &CodeExchange<'_>) -> Result<Tokens, GrantE
         };
 
         if let (Some(used_at), Some(connection_id)) = (code.used_at, code.connection_id) {
-            end_if_stolen(connection_id, used_at).await?;
+            end_if_stolen(tx, connection_id, used_at).await?;
             return Ok(Err(OAuthError::InvalidGrant));
         }
         if code.expires_at <= now
@@ -193,16 +211,29 @@ pub async fn exchange_code(exchange: &CodeExchange<'_>) -> Result<Tokens, GrantE
 }
 
 /// Trades a refresh token for a new pair; the old refresh token stops working. A refresh token used twice ends the
-/// connection, except within 30 seconds.
+/// connection, except within `REPEAT_SECONDS`.
 pub async fn refresh(client_id: &str, refresh_token: &str, resource: Option<&str>) -> Result<Tokens, GrantError> {
     if clients::stored(client_id).await?.is_none() {
         return Err(GrantError::Refused(OAuthError::InvalidClient));
     }
 
-    db::transaction(async |_| {
+    let token_hash = hash(refresh_token);
+    let connection_id = ConnectToken::query()
+        .filter(ConnectToken::token_hash.eq(&token_hash))
+        .value(ConnectToken::connection_id)
+        .await?;
+    let Some(connection_id) = connection_id else {
+        return Err(GrantError::Refused(OAuthError::InvalidGrant));
+    };
+    let Some(connection) = Connection::find(connection_id).await? else {
+        return Err(GrantError::Refused(OAuthError::InvalidGrant));
+    };
+
+    db::transaction(async |tx| {
+        hold(connection.user_id).await?;
         let now = laravel::now().timestamp();
         let Some(mut token) = ConnectToken::query()
-            .filter(ConnectToken::token_hash.eq(hash(refresh_token)) & ConnectToken::kind.eq(TokenKind::Refresh))
+            .filter(ConnectToken::token_hash.eq(&token_hash) & ConnectToken::kind.eq(TokenKind::Refresh))
             .lock_for_update()
             .first()
             .await?
@@ -211,7 +242,7 @@ pub async fn refresh(client_id: &str, refresh_token: &str, resource: Option<&str
         };
 
         if let Some(used_at) = token.used_at {
-            end_if_stolen(token.connection_id, used_at).await?;
+            end_if_stolen(tx, token.connection_id, used_at).await?;
             return Ok(Err(OAuthError::InvalidGrant));
         }
 
@@ -275,32 +306,28 @@ pub async fn authenticate(access_token: &str) -> laravel::Result<Option<Caller>>
 /// Ends one of the person's connections: its tokens stop working from the app's next request (BH-CON-09). 404 for
 /// another person's.
 pub async fn end(user: &User, connection_id: &str) -> laravel::Result<()> {
-    let mut connection = Connection::find_live(user, connection_id).await?;
+    db::transaction(async |tx| {
+        hold(user.id).await?;
+        let connection = Connection::find_live(user, connection_id).await?;
 
-    update!(connection {
-        ended_at: Some(laravel::now().timestamp())
+        end_each(tx, vec![connection]).await
     })
     .await
 }
 
-/// Ends every connection of the person, when their password changes or is reset (BR-CON-12).
+/// Ends every connection of the person, and drops the codes not yet exchanged (BR-CON-12). Whatever changes a password
+/// calls it in the same transaction.
 pub async fn end_all(user: &User) -> laravel::Result<()> {
-    // Codes first: one being exchanged right now holds its row, so its connection is there when the next line runs.
-    ConnectCode::query()
-        .filter(ConnectCode::user_id.eq(user.id) & ConnectCode::used_at.is_null())
-        .delete()
-        .await?;
-    update!(Connection::query().filter(Connection::user_id.eq(user.id) & Connection::ended_at.is_null()) {
-        ended_at: Some(laravel::now().timestamp()),
+    db::transaction(async |tx| {
+        hold(user.id).await?;
+        ConnectCode::query()
+            .filter(ConnectCode::user_id.eq(user.id) & ConnectCode::used_at.is_null())
+            .delete()
+            .await?;
+
+        end_each(tx, Connection::live_of(user).await?).await
     })
-    .await?;
-
-    Ok(())
-}
-
-#[listener]
-pub async fn end_all_after_reset(event: Event<PasswordReset<User>>) -> laravel::Result<()> {
-    end_all(&event.user).await
+    .await
 }
 
 #[schedule::tasks]
@@ -308,20 +335,38 @@ fn schedule(schedule: &mut Schedule) {
     schedule.call(async || end_idle().await.map(drop)).daily();
 }
 
-/// Ends the connections unused for 90 days (BR-CON-12), and drops expired codes and tokens and the apps nobody uses.
+/// Ends the connections unused for `IDLE_DAYS` (BR-CON-12), and drops expired codes and tokens and the apps nobody uses.
 /// Returns how many connections it ended.
-pub async fn end_idle() -> laravel::Result<u64> {
-    let now = laravel::now().timestamp();
+pub async fn end_idle() -> laravel::Result<usize> {
     let idle_since = laravel::now().minus(IDLE_DAYS.days()).timestamp();
     // A day longer than they work, so a second use is still noticed.
     let expired_before = laravel::now().minus(1.day()).timestamp();
+    let idle = || {
+        Connection::query().filter(
+            Connection::ended_at.is_null()
+                & (Connection::last_used_at.lt(idle_since)
+                    | (Connection::last_used_at.is_null() & Connection::created_at.lt(idle_since))),
+        )
+    };
 
-    let ended = db::query!(
-        "UPDATE connections SET ended_at = {now}
-         WHERE ended_at IS NULL AND coalesce(last_used_at, created_at) < {idle_since}"
-    )
-    .update()
-    .await?;
+    let people: BTreeSet<Uuid> = idle().pluck(Connection::user_id).await?.into_iter().collect();
+    let mut ended = 0;
+    for user_id in people {
+        ended += db::transaction(async |tx| {
+            hold(user_id).await?;
+            // Locked, so that one used at this moment is left alone.
+            let connections = idle()
+                .filter(Connection::user_id.eq(user_id))
+                .lock_for_update()
+                .get()
+                .await?;
+            let count = connections.len();
+            end_each(tx, connections).await?;
+
+            Ok(count)
+        })
+        .await?;
+    }
 
     ConnectCode::query()
         .filter(ConnectCode::expires_at.lt(expired_before))
@@ -338,32 +383,48 @@ pub async fn end_idle() -> laravel::Result<u64> {
     )
     .delete()
     .await?;
-    // Anyone can register an app, so the ones that lead to nothing must not pile up.
-    db::query!(
-        "DELETE FROM connect_clients
-         WHERE greatest(last_used_at, created_at) < {idle_since} AND NOT EXISTS (
-             SELECT 1 FROM connections
-             WHERE connections.client_id = connect_clients.client_id AND connections.ended_at IS NULL
-         )"
-    )
-    .delete()
-    .await?;
+    clients::forget_unused(idle_since).await?;
 
     Ok(ended)
 }
 
-async fn end_if_stolen(connection_id: Uuid, used_at: Timestamp) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    if now <= used_at + REPEAT_SECONDS.seconds() {
+/// Locks the person's row until the transaction ends. Whatever makes, spends or ends a code, token or connection takes
+/// it before any other lock, so two of them never wait for each other and none slips past a password reset.
+///
+/// `NO KEY`, because `lock_for_update` would also stop inserts that name the person: an app recording a change holds
+/// its connection while it inserts, and ending that connection would wait for it the other way round.
+async fn hold(user_id: Uuid) -> laravel::Result<Option<User>> {
+    db::query!("SELECT id FROM users WHERE id = {user_id} FOR NO KEY UPDATE")
+        .select()
+        .await?;
+
+    User::find(user_id).await
+}
+
+/// Ends live connections of the person whose row is held, and hands over the work their apps had taken (BR-CON-24).
+async fn end_each(tx: &mut Transaction<'_>, connections: Vec<Connection>) -> laravel::Result<()> {
+    for mut connection in connections {
+        update!(connection {
+            ended_at: Some(laravel::now().timestamp())
+        })
+        .await?;
+        own_app::hand_over(tx, connection.id).await?;
+    }
+
+    Ok(())
+}
+
+async fn end_if_stolen(tx: &mut Transaction<'_>, connection_id: Uuid, used_at: Timestamp) -> laravel::Result<()> {
+    if laravel::now().timestamp() <= used_at + REPEAT_SECONDS.seconds() {
         return Ok(());
     }
 
-    update!(Connection::query().filter(Connection::id.eq(connection_id) & Connection::ended_at.is_null()) {
-        ended_at: Some(now),
-    })
-    .await?;
+    let live = Connection::query()
+        .filter(Connection::id.eq(connection_id) & Connection::ended_at.is_null())
+        .get()
+        .await?;
 
-    Ok(())
+    end_each(tx, live).await
 }
 
 async fn new_tokens(connection: &Connection) -> laravel::Result<Tokens> {
@@ -405,20 +466,7 @@ fn hash(secret: &str) -> String {
     hex::encode(Sha256::digest(secret))
 }
 
-/// The S256 code challenge of a verifier: its SHA-256 in unpadded URL-safe Base64 (RFC 7636, section 4.2).
+/// The S256 code challenge of a verifier (RFC 7636, section 4.2).
 fn s256(verifier: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-    let digest = Sha256::digest(verifier);
-    let mut encoded = String::with_capacity(43);
-    for chunk in digest.chunks(3) {
-        let bits = chunk.iter().enumerate().fold(0_usize, |bits, (place, byte)| {
-            bits | usize::from(*byte) << (16 - 8 * place)
-        });
-        for place in 0..=chunk.len() {
-            encoded.push(char::from(ALPHABET[bits >> (18 - 6 * place) & 63]));
-        }
-    }
-
-    encoded
+    BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }

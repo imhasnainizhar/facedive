@@ -1,13 +1,14 @@
 // The part of Settings > Connected apps about work in the person's own app: how to set up the repeating task that asks
 // what is due (BH-CON-20), and the schedules apps reported (BR-RUN-08).
 
-import { useId, useRef } from 'react';
+import { useId } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { Say } from '@/features/agent/status';
 import { clock, shortDate } from '@/features/calendar/dates';
 import { wallAt } from '@/features/calendar/zone';
-import { cleanName } from '@/features/connect/consent';
 import { ago } from '@/features/connect/time';
+import { cleanName } from '@/lib/text';
+import { useCopy } from '@/lib/useCopy';
 import type { ListedReport } from '@/types';
 
 const TASK_WORDS =
@@ -16,17 +17,7 @@ const TASK_WORDS =
 
 export function RepeatingTask({ say }: { say: Say }) {
     const id = useId();
-    const field = useRef<HTMLTextAreaElement>(null);
-
-    async function copy() {
-        field.current?.select();
-        try {
-            await navigator.clipboard.writeText(TASK_WORDS);
-            say('Text copied');
-        } catch {
-            say('Text selected. Press Control C or Command C to copy it.');
-        }
-    }
+    const { field, copy } = useCopy<HTMLTextAreaElement>(TASK_WORDS, 'Text', say);
 
     return (
         <section aria-labelledby={`${id}-heading`}>
@@ -93,7 +84,7 @@ export function ReportedSchedules({ schedules, now, timeZone }: ListProps) {
                                 {cleanName(schedule.name, 'A schedule without a name')}
                             </p>
                             <p className="break-words text-small text-secondary">
-                                {`Reported by ${cleanName(schedule.app)} ${ago(schedule.seenAt, now)} · ${schedule.runsWhen} · ${nextWords(schedule.nextAt, timeZone)}`}
+                                {`Reported by ${cleanName(schedule.app)} ${ago(schedule.seenAt, now)} · ${cleanName(schedule.runsWhen, 'No time given')} · ${nextWords(schedule.nextAt, timeZone)}`}
                             </p>
                         </li>
                     ))}

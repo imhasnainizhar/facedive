@@ -63,7 +63,6 @@ async fn a_person_sees_and_ends_only_their_own_connections(app: Application) -> 
     page.assert_ok().assert_see("Claude");
     assert!(!page.text().contains("Notes helper"), "{}", page.text());
 
-    // Another person's connection answers as one that does not exist, and stays connected.
     app.delete(format!("/settings/apps/{}", theirs.id))
         .acting_as(&owner)
         .await
