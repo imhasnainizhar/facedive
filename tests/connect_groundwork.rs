@@ -174,12 +174,12 @@ async fn an_apps_change_is_undone_and_answered_by_its_own_person_only(_app: Appl
 
 #[laravel::test]
 async fn apps_reach_the_connector_without_a_session_or_csrf_token(app: Application) -> laravel::Result<()> {
-    // An app has no session cookie: a request from another site must reach the handler, which is not built yet.
-    for path in ["/oauth/token", "/oauth/register", "/mcp"] {
+    // An app has no session cookie: a request from another site must reach the handler, which asks for what is missing.
+    for (path, status) in [("/oauth/token", 400), ("/oauth/register", 400), ("/mcp", 401)] {
         app.post(path)
             .header("sec-fetch-site", "cross-site")
             .await
-            .assert_status(501);
+            .assert_status(status);
     }
     // The consent page is a page of ours: the same request is refused before it reaches anything.
     app.post("/oauth/authorize")

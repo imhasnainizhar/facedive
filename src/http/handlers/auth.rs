@@ -138,7 +138,7 @@ pub async fn login(auth: Auth<User>, form: ValidRequest<Login>) -> laravel::Resu
 pub async fn register(
     auth: Auth<User>,
     facedive: Section<Facedive>,
-    Valid(form): Valid<Register>,
+    form: ValidRequest<Register>,
 ) -> laravel::Result<Redirect> {
     let timezone = form
         .timezone
@@ -178,7 +178,8 @@ pub async fn register(
     auth.login(&user).await?;
     inertia::clear_history()?;
 
-    Ok(redirect!(pages::calendar))
+    forget_foreign_intended(form.request())?;
+    Ok(Redirect::intended(pages::calendar, ()))
 }
 
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
