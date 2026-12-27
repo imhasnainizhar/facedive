@@ -1,6 +1,6 @@
 // Plan a run, or change a planned one: the form inside the run panel.
 
-import { router, usePage } from '@inertiajs/react';
+import { usePage } from '@inertiajs/react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, SelectControl, cx, useToast } from '@/components/ui';
@@ -10,6 +10,7 @@ import { PROVIDER_NAMES } from '../agent/api';
 import { ModelPicker } from '../agent/ModelPicker';
 import { useModels } from '../agent/models';
 import { POWERS, REPEATS, mayBeStored, runsApi } from './api';
+import { SetUpLink, useRunsOnReturn } from './notReady';
 import { sameSession, sessionNow } from './session';
 import { isReady } from './state';
 import { refreshRuns } from './store';
@@ -19,6 +20,7 @@ import {
     PROVIDER_OF,
     REPEAT_LABEL,
     actionKey,
+    chosenPower,
     emptyValues,
     forgetForm,
     keepForm,
@@ -26,6 +28,7 @@ import {
     peekForm,
     savePlan,
     serverErrors,
+    settleKept,
     valuesOfPlan,
 } from './runForm';
 import type { RunErrors, RunValues, Target } from './runForm';
@@ -60,15 +63,18 @@ const POWER_COPY: Record<Power, PowerCopy> = {
         needs: 'Needs a routine from your Claude app.',
         where: { href: '/settings/runs', label: 'Settings > Agent runs' },
     },
+    own_app: {
+        name: 'In my own app',
+        line: 'Waits until your app asks Facedive for due work. The app does it on your own plan and sends the result back.',
+        needs: 'Needs a connected app.',
+        where: { href: '/settings/apps', label: 'Settings > Connected apps' },
+    },
 };
 
 const START_MINUTES = Array.from({ length: 96 }, (_, index) => index * 15);
 
 const VALUE_CLASSES =
     'h-[34px] w-full min-w-0 rounded-row border-0 bg-transparent px-2 text-ui text-text hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:h-11 [color-scheme:dark] tabular-nums aria-invalid:outline-2 aria-invalid:outline-danger-line';
-
-const LINK_CLASSES =
-    'text-accent-text underline underline-offset-2 hover:brightness-125 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text';
 
 function Row({
     label,
@@ -102,7 +108,43 @@ function Row({
     );
 }
 
-export function RunForm({ target, seed, timeZone, onSaved }: Props) {
+/** The form. One that was left with a save in doubt first asks what became of it, and opens empty when it was stored. */
+export function RunForm(props: Props) {
+    const toast = useToast();
+    const [asking, setAsking] = useState(() => props.target.mode === 'create' && peekForm(props.target) !== undefined);
+    const [failure, setFailure] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (!asking || failure !== null) return;
+        let current = true;
+        void settleKept(runsApi).then((settled) => {
+            if (!current) return;
+            if (!settled.ok) return setFailure(settled.message);
+            if (settled.value !== null)
+                toast.show({ message: `\u201c${settled.value.title}\u201d was saved after all.` });
+            setAsking(false);
+        });
+        return () => {
+            current = false;
+        };
+    }, [asking, failure, toast]);
+
+    if (!asking) return <RunFields {...props} />;
+    return failure === null ? (
+        <p role="status" className="px-6 pt-5 text-ui text-secondary sm:px-10">
+            Loading
+        </p>
+    ) : (
+        <div className="flex flex-col items-start gap-2 px-6 pt-5 sm:px-10">
+            <p role="alert" className="text-ui text-danger">
+                Could not check whether your last run was saved. {failure} What you typed is kept.
+            </p>
+            <Button onClick={() => setFailure(null)}>Try again</Button>
+        </div>
+    );
+}
+
+function RunFields({ target, seed, timeZone, onSaved }: Props) {
     const creating = target.mode === 'create';
     const { runs } = usePage<SharedProps>().props;
     const toast = useToast();
@@ -128,8 +170,8 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
 
     const titleError = errors.title;
     const instructionsError = errors.instructions;
-    const power = values.power;
-    const provider = PROVIDER_OF[power];
+    const power = chosenPower(values.power, runs, target);
+    const provider = power === null ? null : PROVIDER_OF[power];
     const ready = (id: Power) => isReady(runs, id);
     const routines = runs?.routines ?? [];
     const words = lengthOf(values.instructions);
@@ -147,14 +189,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
         };
     }, [opened]);
 
-    // A key or routine is added in the settings tab this form sent the person to: ask for `runs` again when they return.
-    useEffect(() => {
-        function refresh() {
-            if (document.visibilityState === 'visible') router.reload({ only: ['runs'] });
-        }
-        document.addEventListener('visibilitychange', refresh);
-        return () => document.removeEventListener('visibilitychange', refresh);
-    }, []);
+    useRunsOnReturn();
 
     function change(patch: Partial<RunValues>) {
         setValues((now) => ({ ...now, ...patch }));
@@ -162,8 +197,8 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
 
     function choosePower(next: Power) {
         if (next === power) return;
-        change({ power: next, model: PROVIDER_OF[next] === provider ? values.model : '' });
-        setErrors((now) => ({ ...now, model: undefined, routineId: undefined, spend: undefined }));
+        change({ power: next, model: PROVIDER_OF[next] === PROVIDER_OF[values.power] ? values.model : '' });
+        setErrors((now) => ({ ...now, power: undefined, model: undefined, routineId: undefined, spend: undefined }));
     }
 
     function pickModel(model: Model) {
@@ -192,6 +227,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
             now: Date.now(),
             timeZone,
             retry: key.current.unsure(),
+            unchosen: power === null,
         });
         // Someone else is signed in now: this reply changes nothing and shows nothing.
         if (!sameSession(session)) return;
@@ -309,7 +345,6 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                 <div className="flex flex-col gap-1">
                     {POWERS.map((each) => {
                         const copy = POWER_COPY[each];
-                        const usable = ready(each) || each === power;
                         const inputId = `${powerLegend}-${each}`;
                         return (
                             <div
@@ -324,7 +359,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                                     type="radio"
                                     name={powerLegend}
                                     checked={power === each}
-                                    disabled={!usable}
+                                    disabled={!ready(each)}
                                     onChange={() => choosePower(each)}
                                     className="mt-1 size-4 shrink-0 accent-accent-fill focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-5"
                                 />
@@ -332,19 +367,23 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                                     <label htmlFor={inputId} className="block text-ui font-medium text-text">
                                         {copy.name}
                                     </label>
-                                    <p className="text-small text-secondary">{copy.line}</p>
+                                    {/* The secondary grey is under 4.5:1 on the chosen row's fill (NF-CAL-07). */}
+                                    <p className={cx('text-small', power === each ? 'text-text' : 'text-secondary')}>
+                                        {copy.line}
+                                    </p>
                                     {ready(each) ? null : (
-                                        <p className="mt-1 text-small text-secondary">
+                                        <p
+                                            className={cx(
+                                                'mt-1 text-small',
+                                                power === each ? 'text-text' : 'text-secondary',
+                                            )}
+                                        >
                                             {copy.needs}{' '}
-                                            <a
-                                                href={copy.where.href}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className={LINK_CLASSES}
-                                            >
-                                                {copy.where.label}
-                                                <span className="sr-only"> (opens in a new tab)</span>
-                                            </a>
+                                            <SetUpLink
+                                                {...copy.where}
+                                                // The accent is under 4.5:1 on the chosen row's fill too.
+                                                className={power === each ? 'text-text!' : undefined}
+                                            />
                                         </p>
                                     )}
                                 </div>
@@ -352,6 +391,11 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                         );
                     })}
                 </div>
+                {errors.power !== undefined && power === null ? (
+                    <p role="alert" className="px-2 pt-1 text-small text-danger">
+                        {errors.power}
+                    </p>
+                ) : null}
             </fieldset>
 
             <div className="mt-3 flex flex-col gap-0.5">
@@ -396,7 +440,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                             )}
                         </Row>
                     </>
-                ) : (
+                ) : power === 'claude_app' ? (
                     <Row label="Routine" error={errors.routineId}>
                         {({ id, describedBy, invalid }) => (
                             <SelectControl
@@ -416,7 +460,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                             />
                         )}
                     </Row>
-                )}
+                ) : null}
 
                 <Row label={values.repeats === 'never' ? 'Day' : 'Starts on'} error={errors.date}>
                     {({ id, describedBy, invalid }) => (
@@ -470,7 +514,9 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
             ) : null}
             {creating ? (
                 <p className="mt-4 px-2 text-ui text-secondary">
-                    Runs work on their own, use your provider account and can cost money.
+                    {power === 'own_app'
+                        ? 'Your app does this on your own plan with it. If no app asks within two hours, the run fails.'
+                        : 'Runs work on their own, use your provider account and can cost money.'}
                 </p>
             ) : null}
 

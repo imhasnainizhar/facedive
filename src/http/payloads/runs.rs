@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::http::payloads::ReportedPayload;
 use crate::models::{ClaudeRoutine, PowerKind, Repeats, Run, RunPlan, RunState};
 use crate::runs::plans::Entry;
 use crate::runs::reason::Reason;
@@ -89,24 +90,29 @@ pub struct RunDetailPayload {
     pub model: Option<String>,
     pub result: Option<String>,
     pub url: Option<String>,
+    pub stop_requested_at: Option<Timestamp>,
     pub started_at: Option<Timestamp>,
     pub finished_at: Option<Timestamp>,
     pub cost_cents: Option<i32>,
     pub spend_limit_cents: Option<i32>,
+    /// The app that took the run is disconnected, so no result can come (BR-CON-24).
+    pub app_gone: bool,
 }
 
-impl From<&Run> for RunDetailPayload {
-    fn from(run: &Run) -> Self {
+impl RunDetailPayload {
+    pub fn new(run: &Run, app_gone: bool) -> Self {
         Self {
             run: RunPayload::from(run),
             instructions: run.instructions.clone(),
             model: run.model.clone(),
             result: run.result.clone(),
             url: run.url.clone(),
+            stop_requested_at: run.stop_requested_at,
             started_at: run.started_at,
             finished_at: run.finished_at,
             cost_cents: run.cost_cents,
             spend_limit_cents: run.spend_limit_cents,
+            app_gone,
         }
     }
 }
@@ -169,19 +175,12 @@ impl From<&ClaudeRoutine> for RoutinePayload {
 #[derive(Debug, Serialize)]
 pub struct RunsEnvelope {
     pub runs: Vec<RunPayload>,
+    pub reported: Vec<ReportedPayload>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct RunEnvelope {
     pub run: RunDetailPayload,
-}
-
-impl From<&Run> for RunEnvelope {
-    fn from(run: &Run) -> Self {
-        Self {
-            run: RunDetailPayload::from(run),
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]

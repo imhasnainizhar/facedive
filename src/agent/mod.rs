@@ -1,6 +1,7 @@
 //! The AI agent: a chat that plans a person's time by changing their tasks and events. The modules and what each owns
 //! are in docs/architecture/agent.md; this file holds what a chat does with them: send a message, list, delete.
 
+pub mod actions;
 pub mod changes;
 pub mod item;
 pub mod notice;
