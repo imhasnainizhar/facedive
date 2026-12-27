@@ -3,7 +3,7 @@
 
 import type { ItemKind, ItemOf } from './kinds';
 import { isTaskFile } from '@/features/connections/api';
-import { GENERIC, GONE, isRecord, isString, send as request } from '@/lib/http';
+import { GENERIC, GONE, isRecord, isString, loadPageProps, send as request } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
 import type { Event, Limit, Tag, Task } from '@/types';
 
@@ -11,6 +11,9 @@ export { GONE };
 export type { Failure, Outcome };
 
 const TAGS: readonly string[] = ['work', 'personal', 'admin', 'health'];
+const READ_ONLY: readonly string[] = ['repeats', 'guests', 'not_yours', 'birthday'];
+
+const isReadOnlyWhy = (value: unknown): value is Event['readOnlyWhy'] => isString(value) && READ_ONLY.includes(value);
 
 function isNullable<T>(value: unknown, test: (item: unknown) => item is T): value is T | null {
     return value === null || test(value);
@@ -45,6 +48,7 @@ export function isEvent(value: unknown): value is Event {
         (value.source === 'own' || value.source === 'google') &&
         typeof value.allDay === 'boolean' &&
         typeof value.editable === 'boolean' &&
+        isNullable(value.readOnlyWhy, isReadOnlyWhy) &&
         isNullable(value.link, isString)
     );
 }
@@ -117,6 +121,26 @@ export const itemApi: ItemApi = {
         restore: (id) => oneEvent(send('POST', `/events/${id}/restore`)),
     },
 };
+
+export type Week = { events: Event[]; tasks: Task[] };
+
+/** The week as the server holds it now, for the page that already shows it: its events, and every task it lists. */
+export async function fetchWeek(week: string, version: string | null): Promise<Outcome<Week>> {
+    const result = await loadPageProps(`/calendar?week=${week}`, version);
+    if (!result.ok) return result;
+    const { events, tasks, listTasks } = result.value;
+    if (
+        Array.isArray(events) &&
+        events.every(isEvent) &&
+        Array.isArray(tasks) &&
+        tasks.every(isTask) &&
+        Array.isArray(listTasks) &&
+        listTasks.every(isTask)
+    ) {
+        return { ok: true, value: { events, tasks: [...tasks, ...listTasks] } };
+    }
+    return unexpected();
+}
 
 export type DonePage = { tasks: Task[]; moreDone: string | null };
 

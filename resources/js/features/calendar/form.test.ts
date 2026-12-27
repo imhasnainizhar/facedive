@@ -32,6 +32,7 @@ describe('what a save sends', () => {
                 source: 'own',
                 allDay: false,
                 editable: true,
+                readOnlyWhy: null,
                 link: null,
             };
             const values = { ...eventForm.valuesOf(event, 'Europe/London'), title: 'Call Rob' };
@@ -49,6 +50,7 @@ describe('what a save sends', () => {
             source: 'own',
             allDay: false,
             editable: true,
+            readOnlyWhy: null,
             link: null,
         };
         const values = { ...eventForm.valuesOf(event, 'Europe/London'), durationMinutes: 30 };

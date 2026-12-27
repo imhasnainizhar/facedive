@@ -11,7 +11,7 @@ import type { ItemKind, ItemOf } from './kinds';
 import { tick as nextTick } from './visits';
 import { connectionsApi } from '@/features/connections/api';
 import type { ConnectionsApi, NewTaskFile } from '@/features/connections/api';
-import type { Event, Limit } from '@/types';
+import type { Event, Limit, Task } from '@/types';
 
 export type StoreState = {
     changes: { readonly [K in ItemKind]: Overlay<ItemOf[K]> };
@@ -171,35 +171,64 @@ export function createStore({
         });
 
     /**
-     * The events of the days from `from` to `to`, as the server held them when it was asked at `askedAt`. What was
-     * settled or typed since then stays on top.
+     * The rows the server held when it was asked at `askedAt`: `gone` of them are no longer there. What was settled
+     * or typed since then stays on top.
      */
+    function lookedAt<K extends ItemKind>(
+        kind: K,
+        rows: readonly ItemOf[K][],
+        gone: readonly ItemOf[K][],
+        askedAt: number,
+    ): void {
+        if (closed) return;
+        const older = (id: string) => (state.changes[kind].known.get(id)?.at ?? 0) < askedAt;
+        const busy = (id: string) => state.changes[kind].pending.some((change) => change.id === id);
+        let next: Overlay<ItemOf[K]> = state.changes[kind];
+        for (const row of rows) if (older(row.id)) next = learn(next, { id: row.id, row, at: askedAt });
+        for (const { id } of gone) {
+            if (older(id) && !busy(id)) next = learn<ItemOf[K]>(next, { id, row: null, at: askedAt });
+        }
+        setChanges(kind, next);
+    }
+
+    /** The events of the days from the instant `from` to `to`, as looked at. */
     function refreshEvents(
         rows: readonly Event[],
         shown: readonly Event[],
         { from, to, askedAt }: { from: number; to: number; askedAt: number },
     ): void {
-        if (closed) return;
         const found = new Set(rows.map((row) => row.id));
-        const older = (id: string) => (state.changes.event.known.get(id)?.at ?? 0) < askedAt;
-        const busy = (id: string) => state.changes.event.pending.some((change) => change.id === id);
         const gone = shown.filter(
-            (event) =>
-                !found.has(event.id) &&
-                !busy(event.id) &&
-                Date.parse(event.startsAt) < to &&
-                Date.parse(event.endsAt) > from,
+            (event) => !found.has(event.id) && Date.parse(event.startsAt) < to && Date.parse(event.endsAt) > from,
         );
-        let next = state.changes.event;
-        for (const row of rows) if (older(row.id)) next = learn(next, { id: row.id, row, at: askedAt });
-        for (const { id } of gone) if (older(id)) next = learn<Event>(next, { id, row: null, at: askedAt });
-        setChanges('event', next);
+        lookedAt('event', rows, gone, askedAt);
+    }
+
+    /**
+     * Every task still to do and those of the days from `from` to `to`, as looked at. A done task of another day is
+     * not all there, so its absence says nothing.
+     */
+    function refreshTasks(
+        rows: readonly Task[],
+        shown: readonly Task[],
+        { from, to, askedAt }: { from: string; to: string; askedAt: number },
+    ): void {
+        const found = new Set(rows.map((row) => row.id));
+        const gone = shown.filter(
+            (task) =>
+                !found.has(task.id) &&
+                (task.status === 'todo' || (task.dueOn !== null && task.dueOn >= from && task.dueOn <= to)),
+        );
+        lookedAt('task', rows, gone, askedAt);
     }
 
     return {
         attach,
         detach,
         refreshEvents,
+        refreshTasks,
+        /** Whether a change, an Undo included, is still without its answer. */
+        isSaving: () => state.changes.task.pending.length > 0 || state.changes.event.pending.length > 0,
         read: () => state,
         subscribe: (listener: () => void) => {
             listeners.add(listener);

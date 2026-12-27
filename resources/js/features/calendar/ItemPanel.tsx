@@ -267,8 +267,11 @@ export function ItemPanel({ draft, timeZone, today, limit, onSubmit, onDelete, o
                 ) : null}
 
                 <Rows values={values} errors={errors} creating={creating} readOnly={readOnly} change={change} />
-                {target.mode === 'edit' && target.kind === 'event' && target.item.source === 'google' ? (
-                    <GoogleSource link={target.item.link} editable={target.item.editable} />
+                {target.mode === 'edit' &&
+                target.kind === 'event' &&
+                // An event made here turns read-only when Google gives it guests or a series.
+                (target.item.source === 'google' || !target.item.editable) ? (
+                    <GoogleSource {...target.item} />
                 ) : null}
 
                 {refusal !== null ? (

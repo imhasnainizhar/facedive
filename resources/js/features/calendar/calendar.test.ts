@@ -20,6 +20,7 @@ const event = (over: Partial<Event> & Pick<Event, 'id' | 'startsAt' | 'endsAt'>)
     source: 'own',
     allDay: false,
     editable: true,
+    readOnlyWhy: null,
     link: null,
     ...over,
 });

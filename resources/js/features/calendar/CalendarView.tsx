@@ -4,7 +4,6 @@ import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
 import { agentOf } from '@/features/agent/store';
 import { TaskFiles } from '@/features/connections/TaskFiles';
-import { useGoogleSync } from '@/features/connections/useGoogleSync';
 import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from '@/features/runs/store';
 import { ReportedPanel } from '@/features/runs/ReportedPanel';
@@ -15,6 +14,8 @@ import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
 import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
+import { useGoogleSync } from './useGoogleSync';
+import { useLookAgain } from './useLookAgain';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
@@ -173,13 +174,18 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const [opened, setOpened] = useState<Draft | null>(null);
     const [loadingDone, setLoadingDone] = useState(false);
     const draft = opened ?? data.unsaved[0] ?? null;
-    useGoogleSync({
+    const lookAgain = useLookAgain({
         weekStart,
         timeZone,
         events: data.events,
+        tasks: data.tasks,
+        editing: draft !== null,
         refreshEvents: data.refreshEvents,
+        refreshTasks: data.refreshTasks,
+        isSaving: data.isSaving,
         isClosed: data.isClosed,
     });
+    useGoogleSync(lookAgain, data.isClosed);
 
     const columns = useMemo(
         () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, reported, suggestions, timeZone }),

@@ -210,7 +210,15 @@ export const eventForm: KindForm<'event'> = {
         ...(Date.parse(event.startsAt) === Date.parse(sent.startsAt) ? {} : { startsAt: sent.startsAt }),
         ...(Date.parse(event.endsAt) === Date.parse(sent.endsAt) ? {} : { endsAt: sent.endsAt }),
     }),
-    drawn: (id, fields) => ({ id, source: 'own', allDay: false, editable: true, link: null, ...fields }),
+    drawn: (id, fields) => ({
+        id,
+        source: 'own',
+        allDay: false,
+        editable: true,
+        readOnlyWhy: null,
+        link: null,
+        ...fields,
+    }),
     drawnPatch: (patch) => patch,
 };
 

@@ -23,6 +23,7 @@ const meeting: Event = {
     source: 'own',
     allDay: false,
     editable: true,
+    readOnlyWhy: null,
     link: null,
 };
 
