@@ -30,7 +30,7 @@ export function MemoryLine({ memory, onForget }: Props) {
         <p
             ref={line}
             tabIndex={-1}
-            className="flex flex-wrap items-center gap-x-1 text-small text-secondary outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+            className="flex flex-wrap items-center gap-x-1 text-small text-secondary focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             {memory.forgotten ? (
                 'Forgotten.'
