@@ -280,7 +280,7 @@ async fn accepting_records_a_change_of_the_draft_that_can_be_undone(app: Applica
     let changes = AiChange::query().order_by(AiChange::position.asc()).get().await?;
     assert_eq!(
         changes.iter().map(|c| (c.turn_id, c.action)).collect::<Vec<_>>(),
-        [(turn.id, ChangeAction::Edit), (turn.id, ChangeAction::Add)]
+        [(Some(turn.id), ChangeAction::Edit), (Some(turn.id), ChangeAction::Add)]
     );
     let answered = suggestions_of(&user).await?;
     assert_eq!(

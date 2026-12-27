@@ -78,6 +78,9 @@ pub struct AiTurn {
     /// Date, time, zone and what the person did since the last turn. Stored so replays are identical.
     #[default]
     pub context: String,
+    /// The memories and habits sent with the message. Emptied when the person makes Facedive forget (BR-MEM-12).
+    #[default]
+    pub known: String,
     #[default]
     pub status: TurnStatus,
     pub activity: Option<String>,

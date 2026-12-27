@@ -334,7 +334,7 @@ impl Runner {
             turn_id: self.turn.id,
         };
         let mut answer = agent
-            .prompt(prompt::message(&self.turn.context, &self.turn.message))
+            .prompt(prompt::message(&self.turn))
             .messages(prompt::history(&self.turn).await?)
             .provider(provider)
             .model(self.turn.model.clone())

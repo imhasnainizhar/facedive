@@ -127,7 +127,7 @@ fn explain_refusal(error: laravel::Error, what: &str, id: &str) -> laravel::Erro
     }
 }
 
-fn day(text: &str) -> laravel::Result<Date> {
+pub(crate) fn day(text: &str) -> laravel::Result<Date> {
     text.trim().parse().map_err(|_| {
         refuse(format!(
             "\"{text}\" is not a date: write it as YYYY-MM-DD, like 2026-12-29."
@@ -135,7 +135,7 @@ fn day(text: &str) -> laravel::Result<Date> {
     })
 }
 
-fn minute_of_day(text: &str) -> laravel::Result<i16> {
+pub(crate) fn minute_of_day(text: &str) -> laravel::Result<i16> {
     let not_a_time = || refuse(format!("\"{text}\" is not a time: write it as HH:MM, like 09:30."));
     let (hours, minutes) = text.trim().split_once(':').ok_or_else(not_a_time)?;
     let (hours, minutes): (i16, i16) = (
