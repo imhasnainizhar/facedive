@@ -5,8 +5,14 @@ import { AllDayChip, Block, HOUR_PX, MoreItems } from './blocks';
 import type { ItemActions } from './blocks';
 import { clock, dayOfMonth, DEFAULT_START_MINUTE, MINUTES_PER_DAY, shortDate, weekdayName } from './dates';
 import type { IsoDate } from './dates';
+import { canMove, canResize, subjectOf } from './drag';
+import type { Drop, Find, Grab } from './drag';
+import { Ghost, GhostChip, ghostsOf } from './DragGhost';
+import type { Ghosts } from './DragGhost';
 import { fitLanes } from './placement';
-import type { DayColumn } from './placement';
+import type { DayColumn, DayItem } from './placement';
+import type { Dragging } from './gesture';
+import { useDrag } from './useDrag';
 import type { Wall } from './zone';
 
 const OPEN_AT_HOUR = 8;
@@ -24,7 +30,18 @@ type Props = ItemActions & {
     /** The wall clock now in the person's zone; null until the page is in the browser. */
     now: Wall | null;
     onSlot: (date: IsoDate, minute: number) => void;
+    timeZone: string;
+    find: Find;
+    onDrop: (drop: Drop, mode: Grab['mode'], boxes: readonly DOMRect[]) => void;
 };
+
+const isLifted = (item: DayItem, dragging: Dragging | null) =>
+    dragging !== null && dragging.subject.kind === item.kind && dragging.subject.item.id === item.id;
+
+function isMovable(item: DayItem, find: Find): boolean {
+    const subject = subjectOf(item, find);
+    return subject !== null && canMove(subject);
+}
 
 /** A menu opens towards the side with room for it. */
 function menuSide(index: number, columns: number): 'start' | 'end' {
@@ -63,8 +80,15 @@ function DayHeads({ columns, today }: Pick<Props, 'columns' | 'today'>) {
     );
 }
 
-function AllDayRow({ columns, ...actions }: Pick<Props, 'columns'> & ItemActions) {
-    if (columns.every(({ allDay }) => allDay.length === 0)) return null;
+function AllDayRow({
+    columns,
+    ghosts,
+    dragging,
+    find,
+    ...actions
+}: Pick<Props, 'columns' | 'find'> & ItemActions & { ghosts: Ghosts | null; dragging: Dragging | null }) {
+    const ghostsIn = (date: IsoDate) => ghosts?.get(date)?.allDay ?? [];
+    if (columns.every(({ date, allDay }) => allDay.length === 0 && ghostsIn(date).length === 0)) return null;
 
     return (
         <div className={cx(GUTTER, 'border-b border-hairline')}>
@@ -76,7 +100,17 @@ function AllDayRow({ columns, ...actions }: Pick<Props, 'columns'> & ItemActions
                     return (
                         <ul key={date} className="flex min-w-0 flex-col gap-0.5 border-l border-hairline p-1">
                             {shown.map((item) => (
-                                <AllDayChip key={item.key} item={item} date={date} {...actions} />
+                                <AllDayChip
+                                    key={item.key}
+                                    item={item}
+                                    date={date}
+                                    lifted={isLifted(item, dragging)}
+                                    movable={isMovable(item, find)}
+                                    {...actions}
+                                />
+                            ))}
+                            {ghostsIn(date).map((item) => (
+                                <GhostChip key={item.key} item={item} />
                             ))}
                             {hidden.length > 0 ? (
                                 <li>
@@ -119,8 +153,18 @@ function DayHours({
     maxLanes,
     now,
     onSlot,
+    timeZone,
+    find,
+    ghost,
+    dragging,
     ...actions
-}: Pick<Props, 'maxLanes' | 'now' | 'onSlot'> & ItemActions & { column: DayColumn; side: 'start' | 'end' }) {
+}: Pick<Props, 'maxLanes' | 'now' | 'onSlot' | 'timeZone' | 'find'> &
+    ItemActions & {
+        column: DayColumn;
+        side: 'start' | 'end';
+        ghost: DayColumn | undefined;
+        dragging: Dragging | null;
+    }) {
     const { shown, more } = useMemo(() => fitLanes(placed, maxLanes), [placed, maxLanes]);
 
     function slotClicked(event: MouseEvent<HTMLButtonElement>) {
@@ -147,8 +191,22 @@ function DayHours({
                 onClick={slotClicked}
                 className="absolute inset-0 cursor-cell hover:bg-white/[.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text"
             />
-            {shown.map((item) => (
-                <Block key={item.key} item={item} date={date} {...actions} />
+            {shown.map((item) => {
+                const subject = subjectOf(item, find);
+                return (
+                    <Block
+                        key={item.key}
+                        item={item}
+                        date={date}
+                        lifted={isLifted(item, dragging)}
+                        movable={subject !== null && canMove(subject)}
+                        resizable={subject !== null && canResize(subject, date, timeZone)}
+                        {...actions}
+                    />
+                );
+            })}
+            {ghost?.placed.map((item) => (
+                <Ghost key={item.key} item={item} />
             ))}
             {more.map(({ startMinute, items }) => (
                 <div
@@ -178,9 +236,17 @@ function DayHours({
     );
 }
 
-export function WeekGrid({ columns, maxLanes, today, now, onSlot, ...actions }: Props) {
+export function WeekGrid({ columns, maxLanes, today, now, onSlot, timeZone, find, onDrop, ...actions }: Props) {
     const scroller = useRef<HTMLDivElement>(null);
+    const header = useRef<HTMLDivElement>(null);
+    const hours = useRef<HTMLDivElement>(null);
     const week = columns.length > 1;
+    const { dragging, onPointerDown } = useDrag({ scroller, header, hours, columns, find, timeZone, onDrop });
+    const shownDate = columns[0]?.date ?? today;
+    const ghosts = useMemo(
+        () => (dragging === null ? null : ghostsOf(dragging.subject, shownDate, timeZone)),
+        [dragging, shownDate, timeZone],
+    );
 
     useLayoutEffect(() => {
         const box = scroller.current;
@@ -192,16 +258,22 @@ export function WeekGrid({ columns, maxLanes, today, now, onSlot, ...actions }: 
     }, []);
 
     return (
-        <div ref={scroller} className="relative min-h-[420px] flex-1 scroll-pt-40 overflow-auto" tabIndex={-1}>
+        <div
+            ref={scroller}
+            onPointerDown={onPointerDown}
+            data-dragging={dragging?.mode}
+            className="relative min-h-[420px] flex-1 select-none scroll-pt-40 overflow-auto data-[dragging=move]:cursor-grabbing data-[dragging=move]:**:cursor-grabbing! data-[dragging=resize]:cursor-ns-resize data-[dragging=resize]:**:cursor-ns-resize!"
+            tabIndex={-1}
+        >
             <div className={cx('pb-3', week && 'min-w-[1050px]')}>
-                <div className={cx('sticky top-0 z-20 bg-page', !week && 'border-t border-hairline')}>
+                <div ref={header} className={cx('sticky top-0 z-20 bg-page', !week && 'border-t border-hairline')}>
                     {week ? <DayHeads columns={columns} today={today} /> : null}
-                    <AllDayRow columns={columns} {...actions} />
+                    <AllDayRow columns={columns} ghosts={ghosts} dragging={dragging} find={find} {...actions} />
                 </div>
 
                 <div className={GUTTER}>
                     <Hours />
-                    <div className="relative" style={{ height: DAY_PX }}>
+                    <div ref={hours} className="relative" style={{ height: DAY_PX }}>
                         {Array.from({ length: 24 }, (_, hour) => (
                             <div
                                 key={hour}
@@ -219,6 +291,10 @@ export function WeekGrid({ columns, maxLanes, today, now, onSlot, ...actions }: 
                                     maxLanes={maxLanes}
                                     now={now}
                                     onSlot={onSlot}
+                                    timeZone={timeZone}
+                                    find={find}
+                                    ghost={ghosts?.get(column.date)}
+                                    dragging={dragging}
                                     {...actions}
                                 />
                             ))}

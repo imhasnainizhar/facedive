@@ -55,3 +55,4 @@ the project uses them), constraint (scope, limits).
 | U-46 | "Build calendar dragging" (dragging and resizing on the calendar, picked as the next step) | business | promoted | rules/tasks-and-calendar.md BH-CAL-11 to 15 |
 | U-47 | "reduce totoal commits count and contributions to approximately to 100 and keep small prs" | working | active, narrows U-33, U-36, U-44 | docs/session/state.md |
 | U-48 | "Replace main history" (yes to replacing the history of main on GitHub with the shorter one of about 100 commits) | working | active, answers the question under U-47 | docs/session/state.md |
+| U-49 | "Merge both" (yes to merging the two calendar dragging pull requests, 75 and 76, into main) | working | active, answers the merge question under U-46 | |
