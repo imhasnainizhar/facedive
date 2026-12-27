@@ -1,15 +1,15 @@
 //! The plan for the day, sent to one person at the time they chose (BR-SLK-03).
 
-use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::time::tz::TimeZone;
+use laravel::{db, task};
 use serde_json::json;
 
-use super::{Trouble, address, call, escape};
+use super::{AT_ONCE, Trouble, address, call, escape, link};
 use crate::config::integrations::Integrations;
 use crate::models::{
     ConnectionTrouble, Event, Repeats, SlackLink, SlackReceipt, SlackWorkspace, Task, TaskStatus, User,
@@ -23,7 +23,8 @@ const LATE_MINUTES: i64 = 60;
 const RETRY_MINUTES: i64 = 2;
 const MAX_LINES: usize = 50;
 
-/// One tick: every person whose plan is due. One that fails does not hold up the others.
+/// One tick: every person whose plan is due, a few at once, then the daily look at access. One that fails does not hold
+/// up the others.
 pub async fn tick() -> laravel::Result<()> {
     if laravel::config().section::<Integrations>().slack().is_none() {
         return Ok(());
@@ -40,21 +41,21 @@ pub async fn tick() -> laravel::Result<()> {
         .order_by(SlackLink::plan_next_at)
         .get()
         .await?;
-    for link in due {
+    task::map(due, AT_ONCE, async |link| {
         if let Err(error) = send_due(link.user_id).await {
             laravel::report(error);
         }
-    }
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
 
-    Ok(())
+    link::check_access().await
 }
 
-/// The next time the clock shows `minute` where the person is.
 pub fn next_after_now(user: &User, minute: i16) -> laravel::Result<Timestamp> {
     next_from(user, minute, planner::local_now(user).date())
 }
 
-/// The same, but not before `first_day`.
 pub fn next_from(user: &User, minute: i16, first_day: Date) -> laravel::Result<Timestamp> {
     next_after(&planner::zone(user), minute, first_day, laravel::now().timestamp())
 }
@@ -84,19 +85,24 @@ async fn send_due(user_id: Uuid) -> laravel::Result<()> {
     let workspace = SlackWorkspace::find(link.workspace_id).await?.or_abort(404)?;
     let message = message(user, *day).await?;
 
-    let sent = call(
-        client()
-            .post(address("/api/chat.postMessage"))
-            .token(workspace.token.as_str())
-            .json(json!({
-                "channel": link.slack_user_id,
-                "text": message,
-                "mrkdwn": false,
-                "unfurl_links": false,
-                "unfurl_media": false,
-            })),
-    )
-    .await;
+    let sent = match workspace.bot_token() {
+        Some(token) => {
+            call(
+                client()
+                    .post(address("/api/chat.postMessage"))
+                    .token(token)
+                    .json(json!({
+                        "channel": link.slack_user_id,
+                        "text": message,
+                        "mrkdwn": false,
+                        "unfurl_links": false,
+                        "unfurl_media": false,
+                    })),
+            )
+            .await
+        }
+        None => Err(Trouble::TokenLost),
+    };
 
     let own = SlackLink::query().filter(SlackLink::user_id.eq(user_id));
     let lost = match sent {
@@ -124,7 +130,8 @@ async fn send_due(user_id: Uuid) -> laravel::Result<()> {
 }
 
 /// Moves the plan on to its next day before anything is sent, with the link locked: neither two servers nor a crash can
-/// make a second message. `None` when there is nothing to send now: the zone has changed, or it is too late in the day.
+/// make a second message. `None` when nothing is to be sent: another server has it, it is not the time, or the person is
+/// on Basic.
 async fn claim(user_id: Uuid) -> laravel::Result<Option<Claim>> {
     db::transaction(async |_| {
         let now = laravel::now().timestamp();
@@ -161,7 +168,7 @@ async fn claim(user_id: Uuid) -> laravel::Result<Option<Claim>> {
     .await
 }
 
-/// The unfinished tasks and the events of `day`, in the order of the clock.
+/// The unfinished tasks and the events of `day`, as one message.
 async fn message(user: &User, day: Date) -> laravel::Result<String> {
     let zone = planner::zone(user);
     let starts = day.to_zoned_datetime(zone.clone())?.timestamp();
@@ -181,7 +188,6 @@ async fn message(user: &User, day: Date) -> laravel::Result<String> {
         .get()
         .await?;
 
-    // What has no time comes first, as in the calendar's all-day row.
     let mut lines: Vec<(String, String)> = Vec::new();
     for event in events {
         let label = match (event.starts_at >= starts, event.ends_at >= ends) {
@@ -199,6 +205,7 @@ async fn message(user: &User, day: Date) -> laravel::Result<String> {
             .unwrap_or_default();
         lines.push((label, task.title));
     }
+    // Lines that do not start with a time come first: untimed, then "until ...".
     lines.sort_by_key(|(label, _)| (label.starts_with(|first: char| first.is_ascii_digit()), label.clone()));
 
     let day = day.format("%A %-d %B");
