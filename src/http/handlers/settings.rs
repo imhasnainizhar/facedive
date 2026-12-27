@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -7,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::http::payloads::UserPayload;
 use crate::models::{Accent, User};
+use crate::runs;
 
 /// The sections of the settings page. Any other name in the URL is a 404.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Enum)]
@@ -56,7 +58,18 @@ pub async fn update_account(
         form.timezone = Sometimes::Present(known);
     }
 
-    update!(user { ..form }).await?;
+    let zone_changed = form.timezone.present().is_some_and(|zone| *zone != user.timezone);
+
+    // Together, so a plan never keeps moments worked out for the zone the person has left.
+    db::transaction(async |_| {
+        update!(user { ..form }).await?;
+        if zone_changed {
+            runs::plans::rezone(&user).await?;
+        }
+
+        Ok(())
+    })
+    .await?;
 
     Ok(Json(json!({ "user": UserPayload::from(&user) })))
 }

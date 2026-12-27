@@ -2,60 +2,99 @@
 
 use laravel::prelude::*;
 
-use crate::models::User;
-use crate::runs::plans::{EditRunPlan, NewRunPlan, RunKey};
+use crate::http::payloads::{RunDetailPayload, RunEnvelope, RunPlanEnvelope, RunPlanPayload};
+use crate::models::{Run, RunPlan, User};
+use crate::runs::plans::{self, Creation, EditRunPlan, NewRunPlan, RunKey, Started};
 
 pub async fn store(
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<NewRunPlan>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewRunPlan>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    Ok(match plans::create(&user, &input).await? {
+        Creation::Created(plan) => shown(&plan, StatusCode::CREATED),
+        Creation::Repeated(plan) => shown(&plan, StatusCode::OK),
+    })
 }
 
-pub async fn show(Params(_id): Params<String>, Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+pub async fn show(Params(id): Params<String>, Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
+    let plan = RunPlan::find_live(&user, &id).await?;
+
+    Ok(shown(&plan, StatusCode::OK))
 }
 
 pub async fn update(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<EditRunPlan>,
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<EditRunPlan>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    let plan = plans::edit(&user, &id, &input).await?;
+
+    Ok(shown(&plan, StatusCode::OK))
 }
 
 pub async fn destroy(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    plans::cancel(&user, &id).await?;
+
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 pub async fn restore(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    let plan = plans::restore(&user, &id).await?;
+
+    Ok(shown(&plan, StatusCode::OK))
 }
 
 pub async fn cancel_day(
-    Params((_id, _day)): Params<(String, String)>,
-    Authenticated(_user): Authenticated<User>,
+    Params((id, day)): Params<(String, String)>,
+    Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    plans::cancel_day(&user, &id, &day).await?;
+
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 pub async fn restore_day(
-    Params((_id, _day)): Params<(String, String)>,
-    Authenticated(_user): Authenticated<User>,
+    Params((id, day)): Params<(String, String)>,
+    Authenticated(user): Authenticated<User>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    let plan = plans::restore_day(&user, &id, &day).await?;
+
+    Ok(shown(&plan, StatusCode::OK))
 }
 
 pub async fn start(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<RunKey>,
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<RunKey>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    Ok(match plans::start_now(&user, &id, input.key).await? {
+        Started::Started(run) => opened(&run, StatusCode::CREATED),
+        Started::Repeated(run) => opened(&run, StatusCode::OK),
+    })
+}
+
+fn shown(plan: &RunPlan, status: StatusCode) -> Response {
+    (
+        status,
+        Json(RunPlanEnvelope {
+            plan: RunPlanPayload::from(plan),
+        }),
+    )
+        .into_response()
+}
+
+fn opened(run: &Run, status: StatusCode) -> Response {
+    (
+        status,
+        Json(RunEnvelope {
+            run: RunDetailPayload::from(run),
+        }),
+    )
+        .into_response()
 }
