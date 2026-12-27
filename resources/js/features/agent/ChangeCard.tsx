@@ -14,8 +14,6 @@ type Props = {
     refusal: string | undefined;
     onUndo: (change: Change) => Promise<void>;
     onAnswer: (change: Change, remove: boolean) => Promise<void>;
-    /** Only what happened, with nothing to press. */
-    readOnly?: boolean;
 };
 
 const VERB: Record<Change['action'], string> = { add: 'Added', edit: 'Changed', delete: 'Deleted' };
@@ -28,7 +26,7 @@ export function changeWords({ action, state, itemKind }: Change): string {
     return VERB[action];
 }
 
-export function ChangeCard({ change, refusal, onUndo, onAnswer, readOnly = false }: Props) {
+export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
     const [busy, setBusy] = useState<'undo' | 'delete' | 'keep' | null>(null);
     const say = useSay();
     const card = useRef<HTMLDivElement>(null);
@@ -60,8 +58,7 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer, readOnly = false
     }
 
     const { state, undoable } = change;
-    // A question nobody can answer here is not put as one.
-    const words = readOnly && state === 'asked' ? 'Asked to delete' : changeWords(change);
+    const words = changeWords(change);
 
     return (
         <div
@@ -90,7 +87,7 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer, readOnly = false
             {state === 'asked' && refusal !== undefined ? (
                 <p className="flex-none basis-full text-small text-secondary">{refusal}</p>
             ) : null}
-            {readOnly ? null : state === 'asked' ? (
+            {state === 'asked' ? (
                 <div className="flex flex-none gap-1">
                     <Button
                         size="md"

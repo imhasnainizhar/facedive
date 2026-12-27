@@ -19,7 +19,7 @@ type Props = {
     /** The newest turn of the chat: the only one that offers Try again. */
     latest: boolean;
     onPlan: () => void;
-    /** An old chat of a person who can only read it: nothing to retry, undo or answer. */
+    /** An old chat of a person without the agent: nothing to send, so no Try again, New chat or plan button. */
     readOnly?: boolean;
     agent: Pick<Agent, 'undo' | 'undoAll' | 'answer' | 'forget' | 'retry' | 'newChat' | 'sending' | 'refused'>;
 };
@@ -123,13 +123,12 @@ export function TurnView({ turn, latest, agent, onPlan, readOnly = false }: Prop
                             refusal={agent.refused[part.change.id]}
                             onUndo={agent.undo}
                             onAnswer={agent.answer}
-                            readOnly={readOnly}
                         />
                     ) : (
                         <MemoryLine key={part.memory.id} memory={part.memory} onForget={agent.forget} />
                     ),
                 )}
-                {!readOnly && changes.length >= 2 ? (
+                {changes.length >= 2 ? (
                     <div className="-ml-3">
                         <Button variant="text" onClick={undoAll}>
                             <Icon name="undo" size={14} />
