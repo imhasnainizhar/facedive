@@ -1,4 +1,4 @@
-Rev: 1 | Updated: 2026-12-27
+Rev: 2 | Updated: 2026-12-27
 
 # Plans, billing and credits: contract, data and design
 
@@ -28,7 +28,7 @@ Money is whole micro-dollars (1 dollar = 1,000,000), bigint.
 | wallets | user_id, stripe_customer_id null, credit_micros, open_checkout_id null, updated_at | primary key user_id; unique customer | PLN-16, 18 |
 | subscriptions | id, user_id, stripe_id, status, period_start, period_end, cancel_at_period_end, synced_at | unique stripe_id; unique (user_id) where the status is active, past_due or trialing | PLN-02, 06, 09 |
 | allowances | id, user_id, period_start, period_end, granted_micros, used_micros, invoice_id | unique (user_id, period_start), unique invoice_id; 0 <= used <= granted | PLN-03, 08, 10 |
-| credit_entries | id, user_id, kind, micros, source, created_at | append-only; kind in purchase, refund, dispute, use; unique (kind, source) | PLN-16 to 19 |
+| credit_entries | id, user_id, kind, micros, source, created_at | append-only; kind in purchase, refund, dispute, returned, use; refund and dispute lower the balance, returned undoes one of them; unique (kind, source) | PLN-16 to 19 |
 | usage_entries | id, user_id, kind, source, model, micros, from_allowance, from_credits, estimated bool, created_at | append-only; kind in turn, learning, run; unique (kind, source); from_allowance + from_credits <= micros | PLN-11 to 13 |
 | run_holds | run_id, user_id, micros | primary key run_id | PLN-14 |
 | stripe_events | id, type, created_at | primary key is Stripe's event id | PLN-19 |
@@ -61,6 +61,7 @@ A route that needs Pro answers 403 `{ code: "pro_only", message }` to a Basic pe
 - **A step cut off by Stop, an error or the time limit** never reports its tokens. It is charged as an estimate: the prompt of the step before plus the text since, and what was streamed, 4 characters a token, marked `estimated`. Rejected: charging nothing, which makes pressing Stop a way to use the AI for free.
 - **Before each step the wallet is asked**; at zero the turn ends with notice `no_money`. The allowance takes what fits, then credits; what is above both is recorded and not charged (PLN-13).
 - **A run holds its spending limit** from its claim to its end; `left = allowance + credits - holds`. A run whose cost never becomes known is charged its whole limit, because it may have been spent.
+- **A run that spans a renewal is charged to the month in which it ends.**
 - **One subscription:** upgrading expires the person's earlier open Checkout first. Should two still be paid, the later one is cancelled at Stripe, its payment refunded, and an error is reported.
 - **`User::can(Feature)`** replaces `agent_on()` for people: self-host allows everything, the platform asks for Pro. A Basic person sees the place of the feature with one sentence, not a 404.
 - **Losing Pro ends no connection**; `/mcp` answers with an error that says Pro is needed, so coming back needs no new sign-in.
