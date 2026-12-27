@@ -4,13 +4,14 @@
 import { isRecord, isString } from '@/lib/http';
 import type { PlanInfo } from '@/types';
 
-export type Returned = 'done' | 'cancelled' | null;
+/** What the address says about how the person came back. */
+export type ReturnMark = 'done' | 'cancelled' | null;
 
 export type Intent = { owner: string; kind: 'upgrade' | 'credits'; seen: string[] };
 
 const STORED = 'facedive.paying';
 
-export function returnOf(url: string): Returned {
+export function returnOf(url: string): ReturnMark {
     const value = new URLSearchParams(url.split('?')[1] ?? '').get('payment');
     return value === 'done' || value === 'cancelled' ? value : null;
 }
@@ -19,6 +20,12 @@ export function returnOf(url: string): Returned {
 export function arrived(info: PlanInfo, intent: Intent | null): boolean {
     if (intent?.kind === 'credits') return info.purchases.some(({ id }) => !intent.seen.includes(id));
     return info.plan === 'pro';
+}
+
+/** What to say to a person who left the payment page. The cancel address does not tell: another tab may have paid. */
+export function afterCancel(info: PlanInfo, intent: Intent | null): 'confirmed' | 'nothing' | 'unknown' {
+    if (intent === null) return 'unknown';
+    return arrived(info, intent) ? 'confirmed' : 'nothing';
 }
 
 // A browser that refuses storage still pays; it only cannot tell which payment it came back from.

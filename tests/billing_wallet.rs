@@ -1,33 +1,20 @@
 mod common;
+#[path = "common/stripe.rs"]
+mod stripe;
 
 use app::billing::prices;
 use app::billing::wallet::{self, Cost, Left, TakenBack, Work};
-use app::billing::{ALLOWANCE_MICROS, CreditPack, MICROS_PER_DOLLAR};
-use app::models::{CreditEntry, Plan, PowerKind, Provider, Repeats, Run, RunPlan, RunState, UsageEntry, User};
+use app::billing::{ALLOWANCE_MICROS, CreditPack};
+use app::models::{CreditEntry, Plan, Provider, UsageEntry, User};
 use common::person;
 use laravel::ai::Usage;
-use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager};
-use laravel::model::{create, update};
-use laravel::str::{Uuid, uuid7};
+use laravel::model::update;
+use laravel::str::uuid7;
 use laravel::task;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
-use laravel::time::civil::date;
+use stripe::{DOLLAR, FEBRUARY, JANUARY, MARCH, a_run, at, platform};
 
-const DOLLAR: i64 = MICROS_PER_DOLLAR;
 const MODEL: &str = "claude-opus-5-6";
-const JANUARY: &str = "2027-01-01T00:00:00Z";
-const FEBRUARY: &str = "2027-02-01T00:00:00Z";
-const MARCH: &str = "2027-03-01T00:00:00Z";
-
-fn platform() -> Application {
-    app::testing::configure().with_env("FACEDIVE_MODE", "platform").create()
-}
-
-fn at(moment: &str) -> Timestamp {
-    moment.parse().expect("a moment")
-}
 
 async fn on_pro(email: &str) -> laravel::Result<User> {
     let mut user = person(email).await?;
@@ -36,7 +23,6 @@ async fn on_pro(email: &str) -> laravel::Result<User> {
     Ok(user)
 }
 
-/// A person on Pro whose January is paid.
 async fn in_january(app: &Application, email: &str) -> laravel::Result<User> {
     app.travel_to(at("2027-01-10T12:00:00Z"));
     let user = on_pro(email).await?;
@@ -54,38 +40,6 @@ fn a_step() -> Work {
 
 async fn spend(user: &User, micros: i64) -> laravel::Result<UsageEntry> {
     wallet::charge(user.id, a_step(), MODEL, Cost::Real(micros)).await
-}
-
-async fn a_run(owner: &User) -> laravel::Result<Uuid> {
-    let plan = create!(RunPlan {
-        user: owner,
-        idempotency_key: uuid7(),
-        title: "Summarise my week",
-        instructions: "Read the notes and write a summary.",
-        power: PowerKind::Claude,
-        model: MODEL,
-        spend_limit_cents: 500,
-        first_on: date(2027, 1, 4),
-        start_minute: 540,
-        repeats: Repeats::Daily,
-    })
-    .await?;
-    let run = create!(Run {
-        user_id: owner.id,
-        plan_id: plan.id,
-        idempotency_key: uuid7(),
-        starts_at: laravel::now().timestamp(),
-        title: "Summarise my week",
-        instructions: "Read the notes and write a summary.",
-        power: PowerKind::Claude,
-        model: MODEL,
-        spend_limit_cents: 500,
-        state: RunState::Starting,
-        check_at: laravel::now().timestamp(),
-    })
-    .await?;
-
-    Ok(run.id)
 }
 
 fn used(left: &Left) -> i64 {
@@ -208,8 +162,8 @@ async fn credits_that_were_used_and_refunded_pause_the_ai_until_they_are_made_up
     assert!(!wallet::add_credits(user.id, CreditPack::Ten, "pi_1").await?);
     spend(&user, 23 * DOLLAR).await?;
 
-    assert!(wallet::take_back(user.id, TakenBack::Refund, "re_1", 10 * DOLLAR).await?);
-    assert!(!wallet::take_back(user.id, TakenBack::Refund, "re_1", 10 * DOLLAR).await?);
+    assert!(wallet::match_money_back(user.id, "pi_1", TakenBack::Refund, "re_1", 10 * DOLLAR).await?);
+    assert!(!wallet::match_money_back(user.id, "pi_1", TakenBack::Refund, "re_1", 10 * DOLLAR).await?);
     let paused = wallet::left(user.id).await?;
     assert_eq!((paused.micros, paused.credit_micros), (0, -8 * DOLLAR));
     let not_charged = spend(&user, DOLLAR).await?;
@@ -281,44 +235,13 @@ fn a_step_is_priced_by_its_own_prompt_and_rounded_once() {
     assert!(!prices::has_price(Provider::Google, "gemini-4-hydrogen"));
 }
 
-/// The shared test database runs a whole test on one connection, where nothing overlaps. This test gets its own.
-fn own_database() -> String {
-    format!("facedive_wallet_{}", std::process::id())
-}
-
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
-
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
-}
-
 fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "platform"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+    common::overlapping("wallet")
 }
 
 #[laravel::test(app = overlapping)]
 async fn changes_of_one_wallet_at_the_same_moment_do_not_overspend(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
+    let outcome = common::in_own_database(&app, "wallet", async || {
         let spender = in_january(&app, "a@example.com").await?;
         wallet::add_credits(spender.id, CreditPack::Ten, "pi_1").await?;
         let costs = task::join!(
@@ -342,12 +265,12 @@ async fn changes_of_one_wallet_at_the_same_moment_do_not_overspend(app: Applicat
             wallet::hold(runner.id, second, 10 * DOLLAR),
         );
 
-        // Nobody has a wallet row before the first payment.
+        // This buyer has no wallet row yet, so both calls race to make it.
         let buyer = on_pro("d@example.com").await?;
         let buy = || wallet::add_credits(buyer.id, CreditPack::Ten, "pi_2");
         let bought = task::join!(buy(), buy());
 
-        Ok::<_, laravel::Error>((
+        Ok((
             costs.iter().map(|cost| cost.from_allowance).sum::<i64>(),
             costs.iter().map(|cost| cost.from_credits).sum::<i64>(),
             wallet::left(spender.id).await?.micros,
@@ -356,13 +279,8 @@ async fn changes_of_one_wallet_at_the_same_moment_do_not_overspend(app: Applicat
             [bought.0?, bought.1?],
             wallet::left(buyer.id).await?.credit_micros,
         ))
-    }
+    })
     .await;
-
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
-        .statement()
-        .await?;
 
     let (from_allowance, from_credits, left, repeated, held, bought, credits) = outcome?;
     assert_eq!((from_allowance, from_credits, left), (15 * DOLLAR, 10 * DOLLAR, 0));
