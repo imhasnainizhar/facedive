@@ -2,10 +2,10 @@ import { DEFAULT_TASK_MINUTES, MINUTES_PER_DAY, weekDays } from './dates';
 import type { IsoDate } from './dates';
 import type { IconName } from '@/components/ui';
 import type { RunFace } from '@/features/runs/RunBlock';
-import { KINDS, RUN_KIND, runKey } from './kinds';
+import { KINDS, REPORTED_KIND, RUN_KIND, runKey } from './kinds';
 import type { CalendarKind } from './kinds';
 import { wallAt, wallLine } from './zone';
-import type { Event, Run, Task } from '@/types';
+import type { Event, Reported, Run, Task } from '@/types';
 
 /** Items shorter than this are drawn this tall, so they still lay out beside what is near them. */
 export const MIN_DRAWN_MINUTES = 20;
@@ -13,6 +13,8 @@ export const MIN_DRAWN_MINUTES = 20;
 const LONG_EVENT_MINUTES = 720;
 /** A run is drawn this tall at its start; it has no planned length (docs/architecture/runs.md). */
 export const RUN_DRAWN_MINUTES = 30;
+/** Tall enough for two lines: whose schedule it is, then its name. */
+export const REPORTED_DRAWN_MINUTES = 45;
 /** What a "+N" button takes up in the hours, at its tallest: 44 pixels. */
 const MORE_MINUTES = 50;
 
@@ -45,6 +47,8 @@ export type DayItem = Span & {
     look: string;
     /** Set for an agent run: its mark is drawn in place of the checkbox. */
     run?: RunFace;
+    /** Set for a reported schedule: all that is said about it, shown and read out in place of the title alone. */
+    reported?: string;
 };
 
 export type Placed = DayItem & Lane;
@@ -124,6 +128,35 @@ function runItem(run: Run, days: readonly IsoDate[], timeZone: string): { date: 
             icon: RUN_KIND.icon(run),
             look: RUN_KIND.look(run),
             run: { state: run.state, power: run.power, stopping: run.stopping },
+        },
+    };
+}
+
+/** A reported schedule's block at its next time; null when that is not one of `days`. */
+function reportedItem(
+    schedule: Reported,
+    days: readonly IsoDate[],
+    timeZone: string,
+): { date: IsoDate; item: DayItem } | null {
+    const nextAt = Date.parse(schedule.nextAt);
+    if (Number.isNaN(nextAt)) return null;
+    const { date, minute } = wallAt(nextAt, timeZone);
+    if (!days.includes(date)) return null;
+    const words = REPORTED_KIND.words(schedule);
+    return {
+        date,
+        item: {
+            key: `reported-${schedule.id}`,
+            kind: 'reported',
+            id: schedule.id,
+            title: schedule.name,
+            startMinute: minute,
+            endMinute: Math.min(MINUTES_PER_DAY, minute + REPORTED_DRAWN_MINUTES),
+            done: false,
+            kindName: 'Reported schedule',
+            icon: REPORTED_KIND.icon,
+            look: REPORTED_KIND.look,
+            reported: words,
         },
     };
 }
@@ -216,12 +249,14 @@ export function buildWeek({
     tasks,
     events,
     runs = [],
+    reported = [],
     timeZone,
 }: {
     weekStart: IsoDate;
     tasks: readonly Task[];
     events: readonly Event[];
     runs?: readonly Run[];
+    reported?: readonly Reported[];
     timeZone: string;
 }): DayColumn[] {
     const days = weekDays(weekStart);
@@ -236,6 +271,10 @@ export function buildWeek({
     }
     for (const run of runs) {
         const placed = runItem(run, days, timeZone);
+        if (placed !== null) timed.get(placed.date)?.push(placed.item);
+    }
+    for (const schedule of reported) {
+        const placed = reportedItem(schedule, days, timeZone);
         if (placed !== null) timed.get(placed.date)?.push(placed.item);
     }
     for (const task of tasks) {

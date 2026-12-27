@@ -2,17 +2,29 @@
 
 import { GENERIC, GONE, OFFLINE, UNREADABLE, isRecord, isString, mayBeStored, send } from '@/lib/http';
 import type { Failure, Outcome } from '@/lib/http';
-import type { Power, ReasonCode, Repeats, Routine, Run, RunDetail, RunPlan, RunState } from '@/types';
+import type {
+    ListedReport,
+    Power,
+    ReasonCode,
+    Repeats,
+    Reported,
+    Routine,
+    Run,
+    RunDetail,
+    RunPlan,
+    RunState,
+} from '@/types';
 
 export { GONE, OFFLINE, UNREADABLE, mayBeStored };
 export type { Failure, Outcome };
 
 /** Every power, in the order a picker shows them. `Power` in types.ts is derived from this list. */
-export const POWERS = ['claude', 'openai', 'claude_app'] as const;
+export const POWERS = ['claude', 'openai', 'claude_app', 'own_app'] as const;
 export const REPEATS = ['never', 'daily', 'weekdays', 'weekly'] as const;
 export const RUN_STATES = [
     'planned',
     'starting',
+    'offered',
     'running',
     'waiting',
     'handed_over',
@@ -26,6 +38,8 @@ export const REASON_CODES = [
     'no_key',
     'no_routine',
     'routine_refused',
+    'not_picked_up',
+    'app_failed',
     'key_refused',
     'no_credit',
     'rate_limited',
@@ -68,6 +82,22 @@ export function isRun(value: unknown): value is Run {
     );
 }
 
+/** A schedule an app reported, as Settings lists it: it may have no next time. */
+export function isListedReport(value: unknown): value is ListedReport {
+    return (
+        isRecord(value) &&
+        isString(value.id) &&
+        isString(value.app) &&
+        isString(value.name) &&
+        isString(value.runsWhen) &&
+        isNullable(value.nextAt, isDate) &&
+        isDate(value.seenAt)
+    );
+}
+
+/** The calendar's: only schedules with a next time have a place on it. */
+export const isReported = (value: unknown): value is Reported => isListedReport(value) && value.nextAt !== null;
+
 export function isRunDetail(value: unknown): value is RunDetail {
     const fields = isRecord(value) ? value : {};
     return (
@@ -76,10 +106,12 @@ export function isRunDetail(value: unknown): value is RunDetail {
         isNullable(fields.model, isString) &&
         isNullable(fields.result, isString) &&
         isNullable(fields.url, isString) &&
+        isNullable(fields.stopRequestedAt, isDate) &&
         isNullable(fields.startedAt, isDate) &&
         isNullable(fields.finishedAt, isDate) &&
         isNullable(fields.costCents, isNumber) &&
-        isNullable(fields.spendLimitCents, isNumber)
+        isNullable(fields.spendLimitCents, isNumber) &&
+        typeof fields.appGone === 'boolean'
     );
 }
 
@@ -153,13 +185,18 @@ export type PlanChanges = Partial<Omit<NewPlan, 'key' | 'model' | 'routineId' | 
 };
 export type NewRoutine = { name: string; routineId: string; token: string };
 
+/** The answer to GET /runs: the runs, and beside them what the person's apps reported for the same days. */
+export type Listed = Outcome<Run[]> & { reported?: Reported[] };
+
 export type RunsApi = {
-    listRuns: (from: string, to: string) => Promise<Outcome<Run[]>>;
+    listRuns: (from: string, to: string) => Promise<Listed>;
     openRun: (id: string) => Promise<Outcome<RunDetail>>;
     stopRun: (id: string) => Promise<Outcome<RunDetail>>;
     againRun: (id: string, key: string) => Promise<Outcome<RunDetail>>;
     createPlan: (plan: NewPlan) => Promise<Outcome<RunPlan>>;
     openPlan: (id: string) => Promise<Outcome<RunPlan>>;
+    /** The plan that a save with this key made, cancelled or not; the code is GONE when it made none. */
+    planOfKey: (key: string) => Promise<Outcome<RunPlan>>;
     editPlan: (id: string, changes: PlanChanges) => Promise<Outcome<RunPlan>>;
     cancelPlan: (id: string) => Promise<Outcome>;
     restorePlan: (id: string) => Promise<Outcome<RunPlan>>;
@@ -176,15 +213,20 @@ async function done(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
 }
 
 export const runsApi: RunsApi = {
-    listRuns: (from, to) =>
-        checked(send('GET', `/runs?from=${from}&to=${to}`), (body) =>
-            Array.isArray(body.runs) && body.runs.every(isRun) ? body.runs : null,
-        ),
+    listRuns: async (from, to) => {
+        const result = await checked(send('GET', `/runs?from=${from}&to=${to}`), ({ runs, reported }) =>
+            Array.isArray(runs) && runs.every(isRun) && Array.isArray(reported) && reported.every(isReported)
+                ? { runs, reported }
+                : null,
+        );
+        return result.ok ? { ok: true, value: result.value.runs, reported: result.value.reported } : result;
+    },
     openRun: (id) => checked(send('GET', `/runs/${id}`), oneRun),
     stopRun: (id) => checked(send('POST', `/runs/${id}/stop`), oneRun),
     againRun: (id, key) => checked(send('POST', `/runs/${id}/again`, { key }), oneRun),
     createPlan: (plan) => checked(send('POST', '/run-plans', plan), onePlan),
     openPlan: (id) => checked(send('GET', `/run-plans/${id}`), onePlan),
+    planOfKey: (key) => checked(send('GET', `/run-plans/${key}?by=key`), onePlan),
     editPlan: (id, changes) => checked(send('PATCH', `/run-plans/${id}`, changes), onePlan),
     cancelPlan: (id) => done(send('DELETE', `/run-plans/${id}`)),
     restorePlan: (id) => checked(send('POST', `/run-plans/${id}/restore`), onePlan),
