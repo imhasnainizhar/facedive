@@ -3,8 +3,6 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
 import { agentOf } from '@/features/agent/store';
-import { TaskFiles } from '@/features/connections/TaskFiles';
-import { useGoogleSync } from '@/features/connections/useGoogleSync';
 import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useReported, useRunDays } from '@/features/runs/store';
 import { ReportedPanel } from '@/features/runs/ReportedPanel';
@@ -13,6 +11,9 @@ import { SuggestionList } from '@/features/suggestions/SuggestionList';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
 import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
 import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
+import { NeedsPro, goToPlan } from '@/features/billing/NeedsPro';
+import { useNeedsPro } from '@/features/billing/access';
+import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
@@ -142,6 +143,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const today = now?.date ?? props.today;
     const phone = useIsPhone();
     const runsOn = usePage<SharedProps>().props.runs !== null;
+    const needsPro = useNeedsPro();
+    /** The Pro feature a Basic person asked for here. */
+    const [wall, setWall] = useState<'agent' | 'runs' | null>(null);
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
     const reported = useReported(owner);
     const openedRun = useOpenRun();
@@ -173,13 +177,6 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const [opened, setOpened] = useState<Draft | null>(null);
     const [loadingDone, setLoadingDone] = useState(false);
     const draft = opened ?? data.unsaved[0] ?? null;
-    useGoogleSync({
-        weekStart,
-        timeZone,
-        events: data.events,
-        refreshEvents: data.refreshEvents,
-        isClosed: data.isClosed,
-    });
 
     const columns = useMemo(
         () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, reported, suggestions, timeZone }),
@@ -270,6 +267,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function newRun(date: IsoDate) {
+        if (needsPro) {
+            setWall('runs');
+            return;
+        }
         close();
         drafted.close();
         newRunAt(date, suggestedRunMinute(date, now));
@@ -301,6 +302,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     }
 
     function planWeek() {
+        if (needsPro) {
+            setWall('agent');
+            return;
+        }
         const { actions } = agentOf(owner);
         // Without a model the panel says what is missing.
         if (agent?.ready === true) void actions.planWeek(weekStart);
@@ -426,10 +431,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             {weekButtons}
                         </>
                     ) : null}
-                    {view === 'calendar' && agentOn && weekEnd >= today ? (
+                    {view === 'calendar' && (agentOn || needsPro) && weekEnd >= today ? (
                         <PlanWeekButton owner={owner} onPlan={planWeek} />
                     ) : null}
-                    {runsOn ? (
+                    {runsOn || needsPro ? (
                         <div className="ml-1.5">
                             <Menu
                                 label="New"
@@ -552,6 +557,14 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             {runsOn ? <RunPanel /> : null}
 
+            <Dialog
+                open={wall !== null}
+                onClose={() => setWall(null)}
+                title={wall === 'agent' ? 'Plan my week' : 'Agent run'}
+            >
+                <NeedsPro feature={wall ?? 'runs'} onSeePlan={goToPlan} className="px-5 pb-5" />
+            </Dialog>
+
             {listing ? (
                 <SuggestionList
                     suggestions={suggestions}
@@ -593,17 +606,11 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                     onDelete={() => live !== null && remove(live.kind, live.item)}
                     onClose={close}
                     onRefusedLate={refusedLate}
-                    below={
-                        live?.kind === 'task' ? (
-                            <TaskFiles
-                                key={live.item.id}
-                                files={live.item.files}
-                                title={live.item.title}
-                                onAttach={(file) => data.attach(live.item.id, file)}
-                                onDetach={(fileId) => data.detach(live.item.id, fileId)}
-                            />
-                        ) : null
-                    }
+                    onSeePlan={(kept) => {
+                        // Kept above the page, so what was typed is there again on the way back.
+                        data.keepDraft(kept);
+                        goToPlan();
+                    }}
                 />
             )}
         </div>

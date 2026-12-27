@@ -66,34 +66,22 @@ async fn the_database_lets_one_slot_start_one_run(_app: Application) -> laravel:
 }
 
 #[laravel::test(app = platform)]
-async fn runs_answer_404_on_the_platform_even_signed_in(app: Application) -> laravel::Result<()> {
+async fn basic_on_the_platform_keeps_its_runs_but_cannot_start_one(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let id = "0198f5a0-0000-7000-8000-000000000000";
 
-    for path in [
-        "/runs?from=2027-01-04&to=2027-01-10".to_owned(),
-        format!("/runs/{id}"),
-        format!("/run-plans/{id}"),
-        "/settings/runs".to_owned(),
-    ] {
-        app.get(&path).acting_as(&owner).await.assert_not_found();
+    for path in ["/runs?from=2027-01-04&to=2027-01-10", "/settings/runs"] {
+        app.get(path).acting_as(&owner).await.assert_ok();
     }
     for path in [
         "/run-plans".to_owned(),
-        format!("/runs/{id}/stop"),
         format!("/run-plans/{id}/start"),
         "/settings/runs/routines".to_owned(),
     ] {
-        app.post(&path)
-            .acting_as(&owner)
-            .json(json!({ "key": uuid7() }))
-            .await
-            .assert_not_found();
+        let refused = app.post(&path).acting_as(&owner).json(json!({ "key": uuid7() })).await;
+        refused.assert_forbidden();
+        assert_eq!(refused.json()["code"], "pro_only", "{path}");
     }
-    app.delete(format!("/run-plans/{id}/days/2027-01-04"))
-        .acting_as(&owner)
-        .await
-        .assert_not_found();
 
     Ok(())
 }
