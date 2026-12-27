@@ -2,8 +2,8 @@
 
 mod common;
 
-use app::agent::prompt;
 use app::memory::store::forget_old_hours;
+use app::memory::{habits_of, known};
 use app::models::{Memory, MemoryKind, MemorySource, OnlineHour, User};
 use common::person;
 use laravel::model::create;
@@ -41,7 +41,7 @@ async fn nobody_reaches_the_memories_of_another_person(app: Application) -> lara
     app.delete("/memories").acting_as(&eve).await.assert_no_content();
 
     assert_eq!(Memory::find_or_fail(hers.id).await?.text, "Likes mornings");
-    assert!(!prompt::context(&eve, None).await?.contains("Likes mornings"));
+    assert_eq!(known(&eve, &habits_of(&eve).await).await?, "");
 
     Ok(())
 }
@@ -71,6 +71,22 @@ async fn what_the_person_edits_becomes_their_own(app: Application) -> laravel::R
         .json(json!({ "kind": "episode", "text": "Launched" }))
         .await
         .assert_unprocessable();
+
+    let secret = json!({ "kind": "preference", "text": "Pays with 4242 4242 4242 4242" });
+    let refused = [
+        app.post("/memories").acting_as(&ada).json(secret.clone()).await,
+        app.patch(format!("/memories/{}", learned.id))
+            .acting_as(&ada)
+            .json(secret)
+            .await,
+    ];
+    for answer in refused {
+        answer.assert_unprocessable().assert_see("card numbers");
+    }
+    assert_eq!(
+        Memory::query().value(Memory::text).await?.as_deref(),
+        Some("Liked mornings")
+    );
 
     Ok(())
 }
@@ -105,7 +121,7 @@ async fn a_message_carries_only_what_still_counts(app: Application) -> laravel::
     a_memory(&ada, "Ninety days ago", Some(date(2027, 1, 10))).await?;
     a_memory(&ada, "Longer ago", Some(date(2027, 1, 9))).await?;
 
-    let context = prompt::context(&ada, None).await?;
+    let context = known(&ada, &[]).await?;
     assert!(
         context.contains("Likes mornings") && context.contains("Ninety days ago"),
         "{context}"
@@ -115,12 +131,8 @@ async fn a_message_carries_only_what_still_counts(app: Application) -> laravel::
     for place in 0..30 {
         a_memory(&ada, &format!("{place} {}", "é".repeat(290)), None).await?;
     }
-    let known = app::memory::context(&ada).await?;
-    assert!(
-        (5_000..=6_000).contains(&known.chars().count()),
-        "{}",
-        known.chars().count()
-    );
+    let length = known(&ada, &[]).await?.chars().count();
+    assert!((5_000..=6_000).contains(&length), "{length}");
 
     app.patch("/settings/memory")
         .acting_as(&ada)
@@ -128,7 +140,7 @@ async fn a_message_carries_only_what_still_counts(app: Application) -> laravel::
         .await
         .assert_ok();
     let ada = User::find_or_fail(ada.id).await?;
-    assert_eq!(app::memory::context(&ada).await?, "");
+    assert_eq!(known(&ada, &[]).await?, "");
     assert!(ada.learns, "the other switch stays");
 
     Ok(())

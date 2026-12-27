@@ -1,7 +1,7 @@
 //! A person's memories, their two switches, and the hours they were online.
 //!
-//! Whoever writes a person's memories holds that person first (`hold`), then the chats, then the memories. One order
-//! for all keeps the limit true and two writers from waiting for each other.
+//! Whoever writes a person's memories holds that person first (`hold`), then the chats, the turns and the memories. One
+//! order for all keeps the limit true and two writers from waiting for each other.
 
 use laravel::db;
 use laravel::model::{create, update};
@@ -20,6 +20,10 @@ use crate::planner::{self, OUTSIDE_CALENDAR};
 const MOST_MEMORIES: u64 = 200;
 /// How long the hours online are kept (BR-MEM-03).
 const HOURS_KEPT_DAYS: i64 = 60;
+
+/// The digits of a phone or identity number; a card has more. A date has 8.
+const LONG_NUMBER: usize = 9;
+const LONG_KEY: usize = 20;
 
 /// The body of POST /memories and PATCH /memories/{id}.
 #[laravel::input]
@@ -85,6 +89,7 @@ pub async fn edit(user: &User, id: &str, input: &MemoryInput) -> laravel::Result
         hold(user.id).await?;
         let mut memory = find_own(user, id).await?;
 
+        forget_in_turns(user.id).await?;
         update!(memory {
             kind: input.kind,
             text: text.clone(),
@@ -104,6 +109,7 @@ pub async fn delete(user: &User, id: &str) -> laravel::Result<()> {
         let memory = find_own(user, id).await?;
 
         never_read_again(user.id).await?;
+        forget_in_turns(user.id).await?;
         memory.delete().await
     })
     .await
@@ -114,6 +120,7 @@ pub async fn delete_all(user: &User) -> laravel::Result<()> {
     db::transaction(async |_| {
         hold(user.id).await?;
         never_read_again(user.id).await?;
+        forget_in_turns(user.id).await?;
         Memory::query().filter(Memory::user_id.eq(user.id)).delete().await?;
 
         let user_id = user.id;
@@ -129,9 +136,12 @@ pub async fn delete_all(user: &User) -> laravel::Result<()> {
 /// What was said while learning was off is not learned later either (BR-MEM-14).
 pub async fn switch(user: &User, switches: &MemorySwitches) -> laravel::Result<()> {
     db::transaction(async |_| {
-        let learned = hold(user.id).await?;
+        let learned = hold(user.id).await?.learns;
         if switches.learns.is_some_and(|learns| learns != learned) {
             never_read_again(user.id).await?;
+        }
+        if switches.uses == Some(false) {
+            forget_in_turns(user.id).await?;
         }
 
         let (user_id, learns, uses) = (user.id, switches.learns, switches.uses);
@@ -203,11 +213,11 @@ pub async fn forget_old_hours() -> laravel::Result<()> {
     Ok(())
 }
 
-/// Lets one transaction at a time write this person's memories, and says whether learning is on. `NO KEY`, because a
-/// message being sent refers to the person and must not wait for this.
-pub(super) async fn hold(user_id: Uuid) -> laravel::Result<bool> {
-    db::query!("SELECT learns FROM users WHERE id = {user_id} FOR NO KEY UPDATE")
-        .scalar::<bool>()
+/// Lets one transaction at a time write this person's memories or send them, and gives the person as they are now. `NO
+/// KEY`, because every new row that refers to the person would wait for this otherwise.
+pub(crate) async fn hold(user_id: Uuid) -> laravel::Result<User> {
+    db::query!("SELECT * FROM users WHERE id = {user_id} FOR NO KEY UPDATE")
+        .select_one_as::<User>()
         .await?
         .or_abort(404)
 }
@@ -245,10 +255,39 @@ pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A password that is named as one, a long number (card, identity, phone), or a long run of letters and digits (a key).
+pub(super) fn holds_a_secret(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if ["password", "passcode", "passphrase"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        return true;
+    }
+
+    // People write long numbers in groups.
+    let long_number = text
+        .split(|c: char| !(c.is_numeric() || c.is_whitespace() || matches!(c, '-' | '.')))
+        .any(|group| group.chars().filter(|c| c.is_numeric()).count() >= LONG_NUMBER);
+
+    let long_key = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '=')))
+        .any(|word| {
+            word.len() >= LONG_KEY
+                && word.contains(|c: char| c.is_ascii_digit())
+                && word.contains(|c: char| c.is_ascii_alphabetic())
+        });
+
+    long_number || long_key
+}
+
 fn checked(input: &MemoryInput) -> laravel::Result<(String, Option<Date>)> {
     let text = one_line(&input.text);
     if text.is_empty() {
         invalid!(text => "Write what Facedive should remember.");
+    }
+    if holds_a_secret(&text) {
+        invalid!(text => "Facedive does not keep passwords, keys or long numbers, such as card numbers.");
     }
 
     let happened_on = match (input.kind, input.happened_on) {
@@ -277,6 +316,16 @@ async fn find_own(user: &User, id: &str) -> laravel::Result<Memory> {
         .first()
         .await?
         .or_abort(404)
+}
+
+/// Takes what Facedive knew out of everything the person sent so far, so an older message does not carry it to a
+/// provider again (BR-MEM-12).
+pub(super) async fn forget_in_turns(user_id: Uuid) -> laravel::Result<()> {
+    db::query!("UPDATE ai_turns SET known = '' WHERE user_id = {user_id} AND known <> ''")
+        .update()
+        .await?;
+
+    Ok(())
 }
 
 /// Marks everything the person has said so far as read, so nothing deleted is learned again from it (BR-MEM-12).

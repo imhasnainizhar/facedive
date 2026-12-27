@@ -3,7 +3,7 @@
 mod common;
 
 use app::memory::habits;
-use app::models::{Event, EventSource, Tag, Task, TaskStatus, User};
+use app::models::{Event, EventSource, OnlineHour, Tag, Task, TaskStatus, User};
 use common::person;
 use laravel::model::{create, update};
 use laravel::str::uuid7;
@@ -91,6 +91,43 @@ async fn habits_are_counted_on_the_persons_clock_after_two_weeks(app: Applicatio
         told(&ada).await?,
         expected.map(|(text, basis)| (text.to_owned(), basis.to_owned()))
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn hours_online_are_told_as_being_here_after_two_weeks(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-03-01T12:00:00Z".parse::<Timestamp>()?);
+    let (ada, eve) = (person("ada@example.com").await?, person("eve@example.com").await?);
+    let here = async |user: &User, day: Date, hours: &[i32]| {
+        create!(OnlineHour {
+            user_id: user.id,
+            day,
+            hours: hours.iter().map(|hour| 1 << hour).sum::<i32>(),
+        })
+        .await
+    };
+    // From 8 to 18 with a break, one of the days until midnight.
+    for day in [1, 3, 5, 8] {
+        here(&ada, date(2027, 3, day), &[8, 9, 17]).await?;
+    }
+    here(&ada, date(2027, 3, 10), &[8, 23]).await?;
+    here(&eve, date(2027, 3, 10), &[2]).await?;
+
+    app.travel_to("2027-03-14T12:00:00Z".parse::<Timestamp>()?);
+    assert_eq!(told(&ada).await?, [], "thirteen days are too few");
+
+    app.travel_to("2027-03-15T12:00:00Z".parse::<Timestamp>()?);
+    // Today is not over, so its hours do not count yet.
+    here(&ada, date(2027, 3, 15), &[11]).await?;
+    assert_eq!(
+        told(&ada).await?,
+        [(
+            "Usually here from 08:00 to 18:00".to_owned(),
+            "from 5 days on which Facedive was open".to_owned()
+        )]
+    );
+    assert_eq!(told(&eve).await?, []);
 
     Ok(())
 }
