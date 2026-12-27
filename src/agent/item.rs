@@ -4,9 +4,9 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde_json::{Map, Value, json};
 
-use crate::http::payloads::ItemPayload;
-use crate::models::{AiChange, Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
-use crate::planner;
+use crate::http::payloads::{ItemPayload, TaskPayload};
+use crate::models::{AiChange, Event, EventSource, ItemKind, Tag, Task, TaskFile, TaskStatus, User};
+use crate::planner::{self, files};
 
 /// Fields of an item by the model's own names, as `ai_changes` stores them.
 pub type Fields = Map<String, Value>;
@@ -59,11 +59,11 @@ impl Item {
         })
     }
 
-    pub fn payload(&self) -> ItemPayload {
-        match self {
-            Item::Task(task) => ItemPayload::from(task),
+    pub async fn payload(&self) -> laravel::Result<ItemPayload> {
+        Ok(match self {
+            Item::Task(task) => ItemPayload::Task(TaskPayload::of(task).await?),
             Item::Event(event) => ItemPayload::from(event),
-        }
+        })
     }
 
     /// Every field an agent change can touch.
@@ -285,8 +285,19 @@ fn nouns(item: &Item) -> (&'static str, &'static str) {
     }
 }
 
-/// A task as one line of a list the model reads.
-pub fn task_line(task: &Task) -> String {
+/// The tasks as the lines of a list the model reads.
+pub async fn task_lines(tasks: &[Task]) -> laravel::Result<Vec<String>> {
+    let ids: Vec<Uuid> = tasks.iter().map(|task| task.id).collect();
+    let attached = files::of(&ids).await?;
+
+    Ok(tasks
+        .iter()
+        .map(|task| task_line(task, attached.get(&task.id).map_or(&[], Vec::as_slice)))
+        .collect())
+}
+
+/// Of its files the model reads the names only (BR-DRV-02).
+fn task_line(task: &Task, attached: &[TaskFile]) -> String {
     let slot = match (task.due_on, task.start_minute, task.end_minute()) {
         (Some(day), Some(start), Some(end)) => format!("{day} {}-{}", clock(start), clock(end)),
         (Some(day), ..) => day.to_string(),
@@ -299,7 +310,13 @@ pub fn task_line(task: &Task) -> String {
     };
     let tag = task.tag.map(|tag| format!(" | {}", tag_name(tag))).unwrap_or_default();
 
-    format!("{} | {slot} | {state}{tag} | {}", task.id, task.title)
+    let mut line = format!("{} | {slot} | {state}{tag} | {}", task.id, task.title);
+    if !attached.is_empty() {
+        let names: Vec<String> = attached.iter().map(|file| format!("{:?}", file.name)).collect();
+        line = format!("{line} | files: {}", names.join(", "));
+    }
+
+    line
 }
 
 /// An event as one line of a list the model reads.
@@ -314,7 +331,7 @@ pub fn event_line(user: &User, event: &Event) -> String {
     } else {
         format!("{} to {}", start.format("%Y-%m-%d %H:%M"), end.format("%Y-%m-%d %H:%M"))
     };
-    let read_only = if event.source == EventSource::Google {
+    let read_only = if event.source == EventSource::Google || !event.editable {
         " | from Google Calendar, cannot be changed"
     } else {
         ""
