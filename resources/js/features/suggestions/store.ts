@@ -182,6 +182,6 @@ export function useSuggestions(owner: string, days: Days | null) {
         accept: (ids: string[]) => store.accept(ids),
         dismiss: (ids: string[]) => store.dismiss(ids),
         undo: (changes: readonly Change[]) => store.undo(changes),
-        retry: () => void store.refresh(),
+        retry: () => store.refresh(),
     };
 }
