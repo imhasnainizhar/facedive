@@ -3,7 +3,7 @@
 import { saved } from '../settings/api';
 import type { Saved } from '../settings/api';
 import { isHabit, isMemory } from './api';
-import { isRecord, send } from '@/lib/http';
+import { isRecord, loadPageProps } from '@/lib/http';
 import type { MemorySettingsProps } from '@/types';
 
 export function parseMemorySettings(body: unknown): MemorySettingsProps | null {
@@ -16,7 +16,6 @@ export function parseMemorySettings(body: unknown): MemorySettingsProps | null {
 }
 
 export async function loadMemorySettings(assetVersion: string | null): Promise<Saved<MemorySettingsProps>> {
-    const headers: Record<string, string> = { 'X-Inertia': 'true' };
-    if (assetVersion !== null) headers['X-Inertia-Version'] = assetVersion;
-    return saved(await send('GET', '/settings/memory', undefined, { headers }), parseMemorySettings, 'memory');
+    const result = await loadPageProps('/settings/memory', assetVersion);
+    return saved(result, (props) => parseMemorySettings({ props }), 'memory');
 }

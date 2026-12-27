@@ -1,16 +1,21 @@
-// Settings > Connections: Google Calendar, Slack and Drive, each connected and disconnected by itself (BR-EXT-01).
+// Settings > Connections: Google Calendar and Slack connect and disconnect each by itself (BR-EXT-01); Drive has
+// nothing to connect here.
 
 import { usePage } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useRef, useState } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { Button, SelectControl, Switch, buttonClasses } from '@/components/ui';
-import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
 import { clock } from '@/features/calendar/dates';
-import { connectionsApi, connectionsIn, loadConnections } from '@/features/connections/api';
+import { settledFocus, useStatus } from '@/features/agent/status';
+import type { Say } from '@/features/agent/status';
+import { connectionsApi } from '@/features/connections/api';
+import { useConnections } from '@/features/connections/useConnections';
 import type { Outcome } from '@/lib/http';
 import type { Integrations, SharedProps } from '@/types';
+import { Confirm, useConfirm } from './Confirm';
+import { PaneLoading } from './PaneLoading';
 
 const DEFAULT_PLAN_MINUTE = 8 * 60;
 const PLAN_MINUTES = Array.from({ length: 96 }, (_, index) => index * 15);
@@ -20,7 +25,7 @@ function Row({ name, note, children }: { name: string; note: string; children: R
         <section
             aria-label={name}
             tabIndex={-1}
-            className="grid gap-2 border-b border-hairline py-4 outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4"
+            className="grid gap-2 border-b border-hairline py-4 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4"
         >
             <div>
                 <h3 className="text-ui font-medium">{name}</h3>
@@ -41,35 +46,33 @@ function ConnectLink({ href, label, name }: { href: string; label: string; name:
 }
 
 /** Disconnecting removes things, so the person is told what and asked once. */
-function Disconnect({ name, loses, act }: { name: string; loses: string; act: () => Promise<Outcome> }) {
-    const [asking, setAsking] = useState(false);
+function Disconnect({ name, loses, act, say }: { name: string; loses: string; act: () => Promise<Outcome>; say: Say }) {
     const [working, setWorking] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const question = useRef<HTMLDivElement>(null);
-    const starter = useRef<HTMLDivElement>(null);
-    const asked = useRef(false);
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
 
-    useEffect(() => {
-        if (asking) question.current?.focus();
-        else if (asked.current) starter.current?.querySelector('button')?.focus();
-        asked.current = asking;
-    }, [asking]);
-
-    async function confirm() {
+    async function confirm(event: MouseEvent<HTMLElement>) {
+        const pressed = event.currentTarget;
         setWorking(true);
         setError(null);
         // The buttons go with the connection; the focus stays on its row.
-        const row = question.current?.closest('section');
+        const row = pressed.closest('section');
         const result = await act();
-        if (result.ok) row?.focus();
-        else setError(result.message);
+        if (!result.ok) setError(result.message);
         setWorking(false);
+        settledFocus(
+            pressed,
+            () => row,
+            () => `${name} disconnected`,
+            say,
+        );
     }
 
     if (!asking) {
         return (
-            <div ref={starter}>
-                <Button variant="text" aria-label={`Disconnect ${name}`} onClick={() => setAsking(true)}>
+            <div>
+                <Button ref={opener} variant="text" aria-label={`Disconnect ${name}`} onClick={ask}>
                     Disconnect
                 </Button>
             </div>
@@ -77,28 +80,23 @@ function Disconnect({ name, loses, act }: { name: string; loses: string; act: ()
     }
 
     return (
-        <div
-            ref={question}
-            tabIndex={-1}
-            role="group"
-            aria-label={`Disconnect ${name}?`}
-            className="flex flex-col items-start gap-2 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
-        >
-            <p>{loses}</p>
-            <div className="flex gap-2">
-                <Button loading={working} onClick={() => void confirm()}>
-                    Disconnect
-                </Button>
-                <Button variant="text" disabled={working} onClick={() => setAsking(false)}>
-                    Keep it
-                </Button>
-            </div>
+        <>
+            <Confirm
+                ref={question}
+                label={`Disconnect ${name}?`}
+                question={loses}
+                confirmLabel="Disconnect"
+                busy={working}
+                onConfirm={(event) => void confirm(event)}
+                onKeep={keep}
+                stacked
+            />
             {error === null ? null : (
                 <p role="alert" className="text-small text-danger">
                     {error}
                 </p>
             )}
-        </div>
+        </>
     );
 }
 
@@ -140,12 +138,17 @@ function GoogleRow({
     google,
     gate,
     timeZone,
+    drive,
     onGone,
+    say,
 }: {
     google: Integrations['google'];
     gate: Gate;
     timeZone: string;
+    /** Whether Drive files can be attached here: disconnecting may take that permission with it. */
+    drive: boolean;
     onGone: () => void;
+    say: Say;
 }) {
     const connected = google.email !== null;
 
@@ -169,8 +172,11 @@ function GoogleRow({
                     )}
                     <Disconnect
                         name="Google Calendar"
-                        loses="Google's events leave Facedive. Events that Facedive put into Google stay there."
+                        loses={`Google's events leave Facedive. Events that Facedive put into Google stay there.${
+                            drive ? ' Attaching a Drive file may ask for permission again.' : ''
+                        }`}
                         act={disconnect}
+                        say={say}
                     />
                 </>
             ) : (
@@ -206,7 +212,7 @@ function PlanTime({ saved, onSaved }: { saved: number | null; onSaved: (minute: 
                 className="w-full"
             />
             {saved === null ? null : (
-                <label className="flex items-center gap-2 text-secondary">
+                <label className="flex items-center gap-2 whitespace-nowrap text-secondary">
                     At
                     <SelectControl
                         options={(PLAN_MINUTES.includes(saved) ? PLAN_MINUTES : [...PLAN_MINUTES, saved]).map(
@@ -232,10 +238,12 @@ function SlackRow({
     slack,
     gate,
     onChange,
+    say,
 }: {
     slack: Integrations['slack'];
     gate: Gate;
     onChange: (slack: Integrations['slack']) => void;
+    say: Say;
 }) {
     async function disconnect() {
         const result = await connectionsApi.disconnectSlack();
@@ -266,6 +274,7 @@ function SlackRow({
                         name="Slack"
                         loses="The daily plan stops, and Slack can no longer add tasks. Tasks already added stay."
                         act={disconnect}
+                        say={say}
                     />
                 </>
             ) : (
@@ -280,54 +289,13 @@ function SlackRow({
 /** Only mounted while the section is open, so what it shows was asked for then. */
 export function ConnectionsPane() {
     const page = usePage<SharedProps>();
-    const [connections, setConnections] = useState<Integrations | null>(() => connectionsIn(page.props));
-    const [failure, setFailure] = useState<string | null>(null);
-    const [attempt, setAttempt] = useState(0);
-    const version = page.version ?? null;
-    const missing = connections === null;
+    const { value: connections, setValue: setConnections, failure, retry } = useConnections(true);
+    const [said, say] = useStatus();
     const { user, mode, flash } = page.props;
     // What connecting came back with; only on the page it came back to.
     const sentence = page.url.startsWith('/settings/connections') ? flash.status : null;
 
-    useEffect(() => {
-        if (!missing) return;
-        let current = true;
-        void loadConnections(version).then((result) => {
-            if (!current) return;
-            if (result.ok) setConnections(result.value);
-            else setFailure(result.message);
-        });
-        return () => {
-            current = false;
-        };
-    }, [missing, version, attempt]);
-
-    if (connections === null) {
-        return (
-            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
-                {failure === null ? (
-                    <p role="status" className="flex items-center gap-2">
-                        <Spinner />
-                        Loading
-                    </p>
-                ) : (
-                    <div className="flex flex-col items-start gap-3">
-                        <p role="alert" className="text-danger">
-                            {failure}
-                        </p>
-                        <Button
-                            onClick={() => {
-                                setFailure(null);
-                                setAttempt((count) => count + 1);
-                            }}
-                        >
-                            Try again
-                        </Button>
-                    </div>
-                )}
-            </div>
-        );
-    }
+    if (connections === null) return <PaneLoading failure={failure} onRetry={retry} />;
 
     const { google, drive, slack } = connections;
     const gate: Gate = { selfHost: mode === 'self-host', paused: user?.plan === 'basic' };
@@ -348,6 +316,8 @@ export function ConnectionsPane() {
                         google={google}
                         gate={gate}
                         timeZone={user?.timezone ?? 'UTC'}
+                        drive={drive?.ready === true}
+                        say={say}
                         onGone={() =>
                             setConnections((now) =>
                                 now === null
@@ -361,6 +331,7 @@ export function ConnectionsPane() {
                     <SlackRow
                         slack={slack}
                         gate={gate}
+                        say={say}
                         onChange={(next) => setConnections((now) => (now === null ? now : { ...now, slack: next }))}
                     />
                 ) : null}
@@ -382,6 +353,9 @@ export function ConnectionsPane() {
             {!showGoogle && !showSlack && drive === null ? (
                 <p className="mt-4 text-ui text-secondary">No connections are available yet.</p>
             ) : null}
+            <div role="status" aria-live="polite" className="sr-only">
+                {said}
+            </div>
         </div>
     );
 }

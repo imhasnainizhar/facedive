@@ -51,7 +51,7 @@ export function sectionOf(url: string): SettingsSection {
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
-/** The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the others do not, so a typed key never outlives its section. */
+/** The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the others do not; so a key typed in the AI or runs pane never outlives the section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
     const { props } = usePage<SharedProps>();
     const { user, connections } = props;

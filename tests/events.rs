@@ -60,7 +60,7 @@ async fn patch_keeps_absent_fields_and_checks_the_merged_end(app: Application) -
         .await
         .assert_ok()
         .assert_exact_json(json!({ "event": {
-            "id": id, "title": "Review, moved", "startsAt": "2026-12-29T09:00:00Z", "endsAt": "2026-12-29T09:30:00Z", "source": "own", "allDay": false, "editable": true, "link": null,
+            "id": id, "title": "Review, moved", "startsAt": "2026-12-29T09:00:00Z", "endsAt": "2026-12-29T09:30:00Z", "source": "own", "allDay": false, "editable": true, "readOnlyWhy": null, "link": null,
         } }));
 
     // The start alone is fine; with the unchanged end it is not.
