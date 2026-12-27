@@ -7,19 +7,24 @@ import { NeedsPro } from '@/features/billing/NeedsPro';
 import { PlanPane } from '@/features/billing/PlanPane';
 import { useNeedsPro } from '@/features/billing/access';
 import type { SharedProps } from '@/types';
+import { WaitingMark } from '@/features/connect/WaitingMark';
 import { AiPane } from './AiPane';
+import { AppsPane } from './AppsPane';
 import { RunsPane } from './RunsPane';
 import { AccountPane } from './AccountPane';
+import { MemoryPane } from './MemoryPane';
 import { AppearancePane } from './AppearancePane';
 
-export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'runs';
+export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'memory' | 'runs' | 'apps';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
     { id: 'plan', label: 'Plan', icon: 'card' },
     { id: 'ai', label: 'AI models', icon: 'cpu' },
+    { id: 'memory', label: 'Memory', icon: 'book' },
     { id: 'runs', label: 'Agent runs', icon: 'refresh' },
+    { id: 'apps', label: 'Connected apps', icon: 'plug' },
 ];
 
 const TITLES: Record<SettingsSection, string> = {
@@ -27,28 +32,41 @@ const TITLES: Record<SettingsSection, string> = {
     account: 'Account',
     plan: 'Plan',
     ai: 'AI models',
+    memory: 'Memory',
     runs: 'Agent runs',
+    apps: 'Connected apps',
 };
 
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
     const last = url.split('?')[0]?.split('/').pop();
-    return last === 'account' || last === 'plan' || last === 'ai' || last === 'runs' ? last : 'appearance';
+    return last === 'account' ||
+        last === 'plan' ||
+        last === 'ai' ||
+        last === 'memory' ||
+        last === 'runs' ||
+        last === 'apps'
+        ? last
+        : 'appearance';
 }
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
-/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the other panes do not, so a typed key never outlives the section and a late answer finds no one. */
+/** The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the others do not, so a typed key never outlives its section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
-    const { mode, user, agent, runs } = usePage<SharedProps>().props;
+    const { mode, user, agent, runs, connections } = usePage<SharedProps>().props;
     const needsPro = useNeedsPro();
-    // Nothing about the agent is shown on the platform (BR-AGT-34), whatever the address says.
+    // Nothing about the agent or the connector is shown on the platform (BR-AGT-34, BR-MEM-22, BR-CON-01), whatever
+    // the address says.
     const shown = (item: SettingsSection) => {
         if (item === 'plan') return mode === 'platform';
         if (item === 'ai') return agent !== null && !needsPro;
+        if (item === 'memory') return agent !== null;
         if (item === 'runs') return runs !== null || needsPro;
+        if (item === 'apps') return connections !== null;
         return true;
     };
+    const waiting = connections?.waiting ?? 0;
     const sections = SECTIONS.filter((item) => shown(item.id));
     const current = shown(section) ? section : 'appearance';
 
@@ -90,6 +108,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                         >
                             <Icon name={item.icon} />
                             {item.label}
+                            {item.id === 'apps' && waiting > 0 ? <WaitingMark count={waiting} /> : null}
                         </button>
                     ))}
                 </nav>
@@ -109,6 +128,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                     </div>
                     {current === 'plan' ? <PlanPane /> : null}
                     {current === 'ai' ? <AiPane /> : null}
+                    {current === 'memory' ? <MemoryPane /> : null}
                     {current === 'runs' ? (
                         needsPro ? (
                             <NeedsPro
@@ -120,6 +140,7 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                             <RunsPane onSection={onSection} />
                         )
                     ) : null}
+                    {current === 'apps' ? <AppsPane /> : null}
                 </section>
             </div>
         </Dialog>

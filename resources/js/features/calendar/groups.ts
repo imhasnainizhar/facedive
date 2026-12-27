@@ -2,7 +2,7 @@ import { addDays, DEFAULT_START_MINUTE, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { Run, Task } from '@/types';
+import type { Reported, Run, Task } from '@/types';
 
 export type GroupKey = 'overdue' | 'today' | 'week' | 'later' | 'none' | 'done';
 
@@ -109,6 +109,20 @@ export function runRows(runs: readonly Run[], days: readonly IsoDate[], timeZone
         })
         .sort((a, b) => a.startsAt - b.startsAt)
         .map(({ run, date, minute }) => ({ run, date, minute }));
+}
+
+/** A reported schedule in the list, at its next time on the person's own clock. */
+export type ReportedRow = { schedule: Reported; date: IsoDate; minute: number };
+
+export function reportedRows(reported: readonly Reported[], days: readonly IsoDate[], timeZone: string): ReportedRow[] {
+    return [...reported]
+        .sort((a, b) => Date.parse(a.nextAt) - Date.parse(b.nextAt))
+        .flatMap((schedule) => {
+            const nextAt = Date.parse(schedule.nextAt);
+            if (Number.isNaN(nextAt)) return [];
+            const { date, minute } = wallAt(nextAt, timeZone);
+            return days.includes(date) ? [{ schedule, date, minute }] : [];
+        });
 }
 
 const SOON_MINUTES = 5;

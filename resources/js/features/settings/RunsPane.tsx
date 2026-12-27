@@ -23,8 +23,7 @@ const KEY_POWERS: readonly { id: Power; name: string; note: string }[] = [
 ];
 
 const ROW = 'grid gap-2 border-b border-hairline py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4';
-const FOCUSABLE =
-    'outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
+const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
 
 /** The settings page as data, for the dialog that sits over another page: the routines, and the powers as they are now. */
 async function loadRunSettings(

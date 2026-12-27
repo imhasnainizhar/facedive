@@ -1,4 +1,5 @@
 use laravel::auth::{Authenticatable, RememberToken};
+use laravel::db;
 use laravel::hash::PasswordHash;
 use laravel::mail::Address;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
@@ -50,6 +51,11 @@ pub struct User {
     pub ai_provider: Option<Provider>,
     pub ai_model: Option<String>,
     pub ai_model_name: Option<String>,
+    #[default]
+    pub learns: bool,
+    /// What was learned travels with their messages (BR-MEM-14).
+    #[default]
+    pub uses_memory: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -62,6 +68,16 @@ impl User {
 
     pub async fn find_by_email(email: &str) -> laravel::Result<Option<User>> {
         User::query().filter(User::email.eq(email.to_lowercase())).first().await
+    }
+
+    /// Locks the person's row until the transaction ends. `NO KEY`, because `lock_for_update` would also stop inserts that
+    /// name the person: whoever holds a row this transaction needs next, and inserts, would wait for it the other way
+    /// round.
+    pub async fn hold(id: Uuid) -> laravel::Result<()> {
+        db::query!("SELECT id FROM users WHERE id = {id} FOR NO KEY UPDATE")
+            .select()
+            .await
+            .map(drop)
     }
 
     /// The IANA time zone called `name`, spelled as the database spells it, or `None` when there is no such zone.
