@@ -6,18 +6,17 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::time_limit_of;
+use super::{LATE_MINUTES, time_limit_of};
 use crate::models::{Run, RunPlan, RunState, User};
 use crate::planner;
 use crate::runs::clock::{self, Schedule, Slot};
+use crate::runs::now;
+use crate::runs::plans::Snapshot;
 use crate::runs::reason::Reason;
-
-/// How late a slot may still start (BR-RUN-16).
-pub(super) const LATE_MINUTES: i64 = 60;
 
 /// Claims every slot that has come. A plan that cannot be claimed is reported and does not hold up the others.
 pub async fn claim_due() -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
+    let now = now();
     let due: Vec<RunPlan> = RunPlan::query()
         .filter(RunPlan::next_at.le(now) & RunPlan::deleted_at.is_null())
         .order_by(RunPlan::next_at)
@@ -37,7 +36,7 @@ pub async fn claim_due() -> laravel::Result<()> {
 /// claim (BR-RUN-03).
 async fn claim(plan_id: Uuid) -> laravel::Result<()> {
     db::transaction(async |_| {
-        let now = laravel::now().timestamp();
+        let now = now();
         let Some(mut plan) = RunPlan::query()
             .filter(RunPlan::id.eq(plan_id) & RunPlan::next_at.le(now) & RunPlan::deleted_at.is_null())
             .lock_for_update()
@@ -49,11 +48,7 @@ async fn claim(plan_id: Uuid) -> laravel::Result<()> {
         };
         let owner = User::find(plan.user_id).await?.or_abort(404)?;
         let zone = planner::zone(&owner);
-        let schedule = Schedule {
-            first_on: plan.first_on,
-            start_minute: plan.start_minute,
-            repeats: plan.repeats,
-        };
+        let schedule = Schedule::from(&plan);
 
         let mut next = plan.next_on.zip(plan.next_at).map(|(on, at)| Slot { on, at });
         while let Some(slot) = next.filter(|slot| slot.at <= now) {
@@ -91,12 +86,6 @@ async fn take(plan: &RunPlan, slot: Slot, now: Timestamp) -> laravel::Result<boo
             plan_id: plan.id,
             slot_on: Some(slot.on),
             starts_at: slot.at,
-            title: &plan.title,
-            instructions: &plan.instructions,
-            power: plan.power,
-            model: plan.model.clone(),
-            routine_id: plan.routine_id,
-            spend_limit_cents: plan.spend_limit_cents,
             state: if refused.is_some() {
                 RunState::Failed
             } else {
@@ -105,6 +94,7 @@ async fn take(plan: &RunPlan, slot: Slot, now: Timestamp) -> laravel::Result<boo
             reason: refused,
             finished_at: refused.map(|_| now),
             check_at: refused.is_none().then_some(now),
+            ..Snapshot::from(plan)
         })
         .await
     })

@@ -1,10 +1,10 @@
-//! What a person planned (docs/architecture/runs.md, "Routes"). Apart from `runs.rs` so two people can work at once.
+//! What a person planned (docs/architecture/runs.md, "Routes").
 
 use laravel::prelude::*;
 
-use crate::http::payloads::{RunDetailPayload, RunEnvelope, RunPlanEnvelope, RunPlanPayload};
-use crate::models::{Run, RunPlan, User};
-use crate::runs::plans::{self, Creation, EditRunPlan, NewRunPlan, RunKey, Started};
+use crate::http::payloads::{KeyUsedPayload, RunEnvelope, RunPlanEnvelope};
+use crate::models::{RunPlan, User};
+use crate::runs::plans::{self, Creation, EditRunPlan, NewRunPlan, RunKey};
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
@@ -13,6 +13,7 @@ pub async fn store(
     Ok(match plans::create(&user, &input).await? {
         Creation::Created(plan) => shown(&plan, StatusCode::CREATED),
         Creation::Repeated(plan) => shown(&plan, StatusCode::OK),
+        Creation::Differs(plan) => (StatusCode::CONFLICT, Json(KeyUsedPayload::from(&plan))).into_response(),
     })
 }
 
@@ -73,28 +74,11 @@ pub async fn start(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<RunKey>,
 ) -> laravel::Result<Response> {
-    Ok(match plans::start_now(&user, &id, input.key).await? {
-        Started::Started(run) => opened(&run, StatusCode::CREATED),
-        Started::Repeated(run) => opened(&run, StatusCode::OK),
-    })
+    let (run, status) = plans::start_now(&user, &id, input.key).await?.into_parts();
+
+    Ok((status, Json(RunEnvelope::from(&run))).into_response())
 }
 
 fn shown(plan: &RunPlan, status: StatusCode) -> Response {
-    (
-        status,
-        Json(RunPlanEnvelope {
-            plan: RunPlanPayload::from(plan),
-        }),
-    )
-        .into_response()
-}
-
-fn opened(run: &Run, status: StatusCode) -> Response {
-    (
-        status,
-        Json(RunEnvelope {
-            run: RunDetailPayload::from(run),
-        }),
-    )
-        .into_response()
+    (status, Json(RunPlanEnvelope::from(plan))).into_response()
 }

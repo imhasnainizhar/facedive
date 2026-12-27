@@ -1,4 +1,5 @@
 use app::models::{ClaudeRoutine, PowerKind, Repeats, Run, RunPlan, RunState, User};
+use app::runs::driver::claim_due;
 use app::runs::reason::Reason;
 use laravel::model::{create, update};
 use laravel::str::{Uuid, uuid7};
@@ -12,7 +13,7 @@ fn at(moment: &str) -> Timestamp {
     moment.parse().expect("a test moment")
 }
 
-/// Friday 1 January 2027, noon: every plan below starts after it.
+/// Friday 1 January 2027, noon: the plans below start after it, unless a test sets out to plan one that has passed.
 fn friday(app: &Application) {
     app.travel_to(at("2027-01-01T12:00:00Z"));
 }
@@ -483,6 +484,228 @@ async fn a_new_time_zone_moves_the_next_slot_but_a_claimed_slot_stays_claimed(ap
     assert_eq!(moved.next_at, Some(at("2027-01-05T00:00:00Z")));
     assert_eq!(moved.next_on, Some(date(2027, 1, 5)));
     assert_eq!((moved.power, moved.repeats), (PowerKind::Claude, Repeats::Daily));
+
+    Ok(())
+}
+
+async fn listed_on(app: &Application, owner: &User, day: &str) -> Vec<(String, String)> {
+    let answer = app.get(format!("/runs?from={day}&to={day}")).acting_as(owner).await;
+    answer.assert_ok();
+
+    answer.json()["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| {
+            (
+                run["startsAt"].as_str().unwrap().to_owned(),
+                run["state"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn a_slot_that_is_due_and_not_yet_claimed_is_still_listed_as_planned(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    app.travel_to(at("2027-01-04T09:00:02Z"));
+
+    assert_eq!(
+        listed_on(&app, &owner, "2027-01-04").await,
+        [("2027-01-04T09:00:00Z".to_owned(), "planned".to_owned())]
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_change_while_a_slot_is_due_keeps_it_unless_its_day_is_cancelled_or_its_time_changes(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let once = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    let daily = plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    app.travel_to(at("2027-01-04T09:00:02Z"));
+    let due = json!("2027-01-04T09:00:00Z");
+    let edit = async |id: &str, body: Value| {
+        let answer = app.patch(format!("/run-plans/{id}")).acting_as(&owner).json(body).await;
+        answer.assert_ok();
+        next_at(&answer)
+    };
+
+    assert_eq!(edit(&once, json!({ "title": "Renamed" })).await, due);
+    assert_eq!(edit(&daily, json!({ "title": "Renamed" })).await, due);
+    app.delete(format!("/run-plans/{daily}/days/2027-01-06"))
+        .acting_as(&owner)
+        .await
+        .assert_no_content();
+    assert_eq!(
+        next_at(&app.post(format!("/run-plans/{daily}/restore")).acting_as(&owner).await),
+        due
+    );
+    assert_eq!(
+        next_at(&app.get(format!("/run-plans/{daily}")).acting_as(&owner).await),
+        due
+    );
+
+    // Cancelling the due day takes it away, and undoing that brings it back.
+    app.delete(format!("/run-plans/{daily}/days/2027-01-04"))
+        .acting_as(&owner)
+        .await
+        .assert_no_content();
+    assert_eq!(
+        next_at(&app.get(format!("/run-plans/{daily}")).acting_as(&owner).await),
+        json!("2027-01-05T09:00:00Z")
+    );
+    let back = app
+        .post(format!("/run-plans/{daily}/days/2027-01-04/restore"))
+        .acting_as(&owner)
+        .await;
+    back.assert_ok();
+    assert_eq!(next_at(&back), due);
+
+    // A new time takes it away too.
+    assert_eq!(
+        edit(&once, json!({ "startMinute": 600 })).await,
+        json!("2027-01-04T10:00:00Z")
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_new_time_zone_keeps_the_old_moment_of_a_coming_slot_whose_new_time_has_passed(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let once = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    let daily = plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    app.travel_to(at("2027-01-04T06:00:00Z"));
+
+    // 09:00 in Tokyo was at 00:00 UTC, three hours ago.
+    app.patch("/settings/account")
+        .acting_as(&owner)
+        .json(json!({ "timezone": "Asia/Tokyo" }))
+        .await
+        .assert_ok();
+
+    for id in [&once, &daily] {
+        let plan = plan_of(id).await?;
+        assert_eq!(plan.next_at, Some(at("2027-01-04T09:00:00Z")), "{id}");
+        assert_eq!(plan.next_on, Some(date(2027, 1, 4)), "{id}");
+    }
+    // Tokyo is already on the 4th at 15:00, and the 5th comes after.
+    let listed = listed_on(&app, &owner, "2027-01-04").await;
+    assert_eq!(
+        listed
+            .iter()
+            .filter(|(starts, _)| starts == "2027-01-04T09:00:00Z")
+            .count(),
+        2
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_plan_changed_to_never_can_still_be_edited_after_its_earlier_days_ran(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let id = plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    claim(&plan_of(&id).await?, date(2027, 1, 4)).await?;
+    app.travel_to(at("2027-01-04T12:00:00Z"));
+
+    app.patch(format!("/run-plans/{id}"))
+        .acting_as(&owner)
+        .json(json!({ "repeats": "never", "firstOn": "2027-01-10" }))
+        .await
+        .assert_ok();
+
+    app.patch(format!("/run-plans/{id}"))
+        .acting_as(&owner)
+        .json(json!({ "title": "Fixed" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "plan": { "title": "Fixed", "nextAt": "2027-01-10T09:00:00Z" } }));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_known_key_with_other_content_answers_409_with_the_saved_plan(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let body = plan_body("2027-01-04", "daily");
+    let first = planned(&app, &owner, body.clone()).await;
+    first.assert_created();
+
+    let mut corrected = body.clone();
+    corrected["startMinute"] = json!(600);
+    let refused = planned(&app, &owner, corrected).await;
+
+    refused.assert_status(409);
+    assert_eq!(
+        refused.json(),
+        json!({
+            "code": "key_used",
+            "message": "This run was already saved, with other content. What is saved is in plan.",
+            "plan": first.json()["plan"],
+        })
+    );
+    // The same content with spaces around the text is the same save.
+    let mut spaced = body;
+    spaced["title"] = json!("  Summarise my week ");
+    planned(&app, &owner, spaced).await.assert_ok();
+    assert_eq!(RunPlan::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_save_sent_again_after_its_start_time_finds_the_plan_it_made(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let body = plan_body("2027-01-04", "never");
+    planned(&app, &owner, body.clone()).await.assert_created();
+    app.travel_to(at("2027-01-04T09:00:05Z"));
+
+    planned(&app, &owner, body).await.assert_ok();
+
+    assert_eq!(RunPlan::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn run_now_on_a_plan_that_does_not_repeat_is_the_planned_run_and_does_not_run_again(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let id = plan_id(&app, &owner, "2027-01-04", "never").await?;
+
+    let started = app
+        .post(format!("/run-plans/{id}/start"))
+        .acting_as(&owner)
+        .json(json!({ "key": uuid7() }))
+        .await;
+    started.assert_created();
+    assert_eq!(
+        next_at(&app.get(format!("/run-plans/{id}")).acting_as(&owner).await),
+        Value::Null
+    );
+
+    app.travel_to(at("2027-01-04T09:00:10Z"));
+    claim_due().await?;
+
+    assert_eq!(Run::query().count().await?, 1);
+    assert!(listed_on(&app, &owner, "2027-01-04").await.is_empty());
 
     Ok(())
 }
