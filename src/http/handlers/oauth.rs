@@ -14,7 +14,7 @@ use crate::config::facedive::BRAND;
 use crate::connect::clients::{self, Registration};
 use crate::connect::grants::{self, CodeExchange, CodeRequest, GrantError, OAuthError};
 use crate::connect::{self, SCOPE};
-use crate::models::{ClientKind, ConnectClient, User};
+use crate::models::{ClientKind, ConnectClient, Feature, User};
 
 /// For one network, whatever it sends. The hour is well below `ALL_REGISTRATIONS_AN_HOUR`, so that one network cannot
 /// use that up.
@@ -115,6 +115,9 @@ pub async fn show_authorize(Authenticated(user): Authenticated<User>, request: R
     if request.header("x-inertia").is_some() {
         return Ok(inertia::location(format!("{}?{query}", request.path()))?.into_response());
     }
+    if !user.can(Feature::Apps) {
+        return Fault::NeedsPro.answer();
+    }
 
     let question = match Question::read(query).await {
         Ok(question) => question,
@@ -142,6 +145,10 @@ pub async fn show_authorize(Authenticated(user): Authenticated<User>, request: R
 }
 
 pub async fn decide(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Response> {
+    if !user.can(Feature::Apps) {
+        return Fault::NeedsPro.answer();
+    }
+
     let decision: Decision = request.parse()?;
     let asked = crypt::decrypt::<Asked>(&decision.request)
         .ok()
@@ -325,6 +332,8 @@ impl Question {
 enum Fault {
     /// The person, on a page of ours: there is no address we may send them to.
     Shown(&'static str),
+    /// The person again: connecting an app is part of Pro (BR-CON-01).
+    NeedsPro,
     /// The app, at its own return address.
     Returned {
         redirect_uri: String,
@@ -347,6 +356,12 @@ impl Fault {
             Fault::Shown(message) => Ok(inertia::render("oauth/Problem", props! { message })
                 .with_status(StatusCode::BAD_REQUEST)
                 .into_response()),
+            Fault::NeedsPro => Ok(inertia::render(
+                "oauth/Problem",
+                props! { message => "Connecting an app is part of Pro. Nothing was shared.", code => "pro_only" },
+            )
+            .with_status(StatusCode::FORBIDDEN)
+            .into_response()),
             Fault::Returned {
                 redirect_uri,
                 state,

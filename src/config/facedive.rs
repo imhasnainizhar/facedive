@@ -6,7 +6,7 @@ use laravel::config::{Env, Section};
 use laravel::http::MiddlewareConfig;
 use serde::Serialize;
 
-use crate::models::Plan;
+use crate::models::{Plan, Provider};
 
 /// The product's name wherever the server writes it. The pages have their own copy.
 pub const BRAND: &str = "Facedive";
@@ -171,6 +171,17 @@ pub struct Facedive {
     #[env("FACEDIVE_RUNS_STAND_IN_URL")]
     pub runs_stand_in_url: Option<LocalAiUrl>,
 
+    /// Platform only, as the next two: Facedive's own keys, which every person's AI work uses there. A provider without
+    /// one is not offered.
+    #[env("FACEDIVE_ANTHROPIC_KEY")]
+    pub anthropic_key: Option<Secret>,
+
+    #[env("FACEDIVE_OPENAI_KEY")]
+    pub openai_key: Option<Secret>,
+
+    #[env("FACEDIVE_GOOGLE_KEY")]
+    pub google_key: Option<Secret>,
+
     /// Platform only, as the next two: all of them or none.
     #[env("STRIPE_SECRET_KEY")]
     pub stripe_secret_key: Option<Secret>,
@@ -194,15 +205,25 @@ impl Facedive {
         self.mode == Mode::Platform && plan == Plan::Basic
     }
 
-    /// The agent is shown, and its routes answer, only in self-host until plans and the AI allowance exist (BR-AGT-34).
-    pub fn agent_on(&self) -> bool {
-        self.mode == Mode::SelfHost
+    /// On the platform the AI works with Facedive's keys and each use is charged through the wallet (BR-PLN-11). In
+    /// self-host people bring their own keys, and nothing is charged.
+    pub fn pays_for_ai(&self) -> bool {
+        self.mode == Mode::Platform
     }
 
-    /// The connector, its sign-in and its settings exist only in self-host until plans exist; on the platform every
-    /// address answers 404 (BR-CON-01).
-    pub fn connector_on(&self) -> bool {
-        self.mode == Mode::SelfHost
+    /// Facedive's own key for `provider`. `None` in self-host, whatever the environment says.
+    pub fn ai_key(&self, provider: Provider) -> Option<&str> {
+        if !self.pays_for_ai() {
+            return None;
+        }
+
+        match provider {
+            Provider::Anthropic => self.anthropic_key.as_ref(),
+            Provider::Openai => self.openai_key.as_ref(),
+            Provider::Google => self.google_key.as_ref(),
+            Provider::Local => None,
+        }
+        .map(Secret::as_str)
     }
 
     /// Settings that depend on two variables, which the section's own fields cannot check one by one.

@@ -29,9 +29,9 @@ impl inertia::Middleware for HandleInertiaRequests {
         let (agent, runs, money, connections) = match &user {
             Some(user) => (
                 agent::shared(user).await?,
-                runs::shared(user).await?,
+                Some(runs::shared(user).await?),
                 MoneyPayload::of(user).await?,
-                connect::shared(user).await?,
+                Some(connect::shared(user).await?),
             ),
             None => (None, None, None, None),
         };

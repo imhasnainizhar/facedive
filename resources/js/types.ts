@@ -31,15 +31,18 @@ export type User = {
 };
 export type Flash = { status: string | null };
 /**
- * Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server;
- * `learns` that the person lets Facedive learn about them.
+ * Null when the plan has no agent. `ready` means at least one key or the local server, and on the platform a key of
+ * Facedive; `learns` that the person lets Facedive learn about them.
  */
 export type AgentState = { ready: boolean; model: Model | null; learns: boolean };
-/** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved, or an app is connected. */
+/**
+ * Null only when signed out: Basic keeps its old runs and routines in sight. A power is `ready` once its key or a routine
+ * is saved, or an app is connected; on the platform the key is Facedive's.
+ */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
 /** What is left for AI. Null in self-host and on Basic. `low` from 80 percent of the allowance; `paused` at nothing left. */
 export type Money = { state: 'ok' | 'low' | 'paused'; leftMicros: number } | null;
-/** Null on the platform: connected apps are not shown there. `waiting` counts the delete questions apps asked. */
+/** Null only when signed out: Basic keeps its connections in sight. `waiting` counts the delete questions apps asked. */
 export type ConnectionsState = { waiting: number };
 export type SharedProps = {
     mode: Mode;
