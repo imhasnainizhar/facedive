@@ -13,24 +13,12 @@ export type Task = {
     durationMinutes: number | null;
     tag: Tag | null;
     doneAt: string | null;
-    files: TaskFile[];
 };
-export type Event = {
-    id: string;
-    title: string;
-    startsAt: string;
-    endsAt: string;
-    source: 'own' | 'google';
-    allDay: boolean;
-    editable: boolean;
-    /** Why it can only be changed in Google Calendar, when there is a word for it; null for an editable one. */
-    readOnlyWhy: 'repeats' | 'guests' | 'not_yours' | 'birthday' | null;
-    link: string | null;
-};
+export type Event = { id: string; title: string; startsAt: string; endsAt: string; source: 'own' | 'google' };
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
-// Shared props on every page: `mode`, `user`, `agent`, `runs`, `connections` and `flash`.
+// Shared props on every page: `mode`, `user`, `agent`, `runs`, `money`, `connections` and `flash`.
 export type Mode = 'platform' | 'self-host';
 export type Plan = 'basic' | 'pro';
 export type User = {
@@ -43,19 +31,25 @@ export type User = {
 };
 export type Flash = { status: string | null };
 /**
- * Null on the platform: nothing about the agent is shown there. `ready` means at least one key or the local server;
- * `learns` that the person lets Facedive learn about them.
+ * Null when the plan has no agent. `ready` means at least one key or the local server, and on the platform a key of
+ * Facedive; `learns` that the person lets Facedive learn about them.
  */
 export type AgentState = { ready: boolean; model: Model | null; learns: boolean };
-/** Null on the platform: runs are not shown there. A power is `ready` once its key or a routine is saved, or an app is connected. */
+/**
+ * Null only when signed out: Basic keeps its old runs and routines in sight. A power is `ready` once its key or a routine
+ * is saved, or an app is connected; on the platform the key is Facedive's.
+ */
 export type RunsState = { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] };
-/** Null on the platform: connected apps are not shown there. `waiting` counts the delete questions apps asked. */
+/** What is left for AI. Null in self-host and on Basic. `low` from 80 percent of the allowance; `paused` at nothing left. */
+export type Money = { state: 'ok' | 'low' | 'paused'; leftMicros: number } | null;
+/** Null only when signed out: Basic keeps its connections in sight. `waiting` counts the delete questions apps asked. */
 export type ConnectionsState = { waiting: number };
 export type SharedProps = {
     mode: Mode;
     user: User | null;
     agent: AgentState | null;
     runs: RunsState | null;
+    money: Money;
     connections: ConnectionsState | null;
     flash: Flash;
 };
@@ -87,6 +81,8 @@ export type NoticeCode =
     | 'too_long'
     | 'model_gone'
     | 'no_key'
+    | 'no_money'
+    | 'needs_pro'
     | 'step_limit'
     | 'length_limit'
     | 'interrupted'
@@ -170,13 +166,23 @@ export type Reported = { id: string; app: string; name: string; runsWhen: string
 export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
 export type RunSettingsProps = { routines: Routine[] };
 
-export type TaskFile = { id: string; name: string; mime: string; link: string };
-export type Integrations = {
-    google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null };
-    drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null;
-    slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null };
+// Plans and billing (docs/architecture/billing.md), word for word. Mirrored by src/http/payloads/billing.rs. Money is
+// whole micro-dollars.
+export type PlanInfo = {
+    plan: Plan;
+    paymentsOpen: boolean;
+    renewsAt: string | null;
+    endsAt: string | null;
+    paymentFailed: boolean;
+    hasCustomer: boolean;
+    allowance: { usedMicros: number; grantedMicros: number } | null;
+    creditMicros: number;
+    heldMicros: number;
+    leftMicros: number;
+    /** `refundedMicros`: the part of the pack taken back by a refund or a dispute. */
+    purchases: { id: string; micros: number; boughtAt: string; refundedMicros: number }[];
 };
-
+export type PlanSettingsProps = { planSettings: PlanInfo };
 // Memory and the drafted week (docs/architecture/memory.md), word for word. Mirrored by src/http/payloads/memory.rs.
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export type MemorySource = (typeof MEMORY_SOURCES)[number];

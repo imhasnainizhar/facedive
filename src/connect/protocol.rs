@@ -23,6 +23,8 @@ pub const METHOD_NOT_FOUND: i64 = -32601;
 pub const INVALID_PARAMS: i64 = -32602;
 pub const HEADER_MISMATCH: i64 = -32020;
 pub const UNSUPPORTED_VERSION: i64 = -32022;
+/// Ours: the person's plan does not include connected apps (BR-CON-01).
+pub const NEEDS_PRO: i64 = -32050;
 
 const INSTRUCTIONS: &str = "Facedive is a personal planner. These tools read and change the signed-in person's own \
                             tasks and events, and every change can be undone by the person. Titles of tasks and \
