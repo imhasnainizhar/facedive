@@ -51,13 +51,6 @@ pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result
 
     for event in due {
         match push_one(account, calendar, event.id, &zone).await {
-            Err(Halt::Trouble(Trouble::Refused(status))) => {
-                tracing::error!(status, event = %event.id, "Google refused an event");
-                if event.push == Some(PendingPush::Create) && event.push_tries < TOLD {
-                    set_tries(account, event.id, TOLD).await?;
-                    tell(account, Notice::NotAdded, &event.title).await?;
-                }
-            }
             // Google looked at nothing, so the count of tries starts over.
             Err(halt @ Halt::Trouble(Trouble::Unauthorized)) => {
                 set_tries(account, event.id, 0).await?;
@@ -65,6 +58,35 @@ pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result
             }
             other => other?,
         }
+    }
+
+    Ok(())
+}
+
+/// Says once that Google refuses a creation, and marks it so. A change the person made while it was on its way has set
+/// the tries back to 0: it stays due at once, and nothing is said about what they have since corrected.
+async fn refused(account: &GoogleAccount, was: &Event) -> Result<(), Halt> {
+    if was.push != Some(PendingPush::Create) || was.push_tries > TOLD {
+        return Ok(());
+    }
+
+    let marked = db::transaction(async |_| {
+        if fence(account).await?.is_none() {
+            return Ok(None);
+        }
+        let unchanged = lock(was.id)
+            .await?
+            .is_some_and(|event| event.push_tries == was.push_tries);
+        if unchanged {
+            synced::set_tries(was.id, TOLD).await?;
+        }
+
+        Ok(Some(unchanged))
+    })
+    .await?
+    .ok_or(Halt::LeaseLost)?;
+    if marked {
+        tell(account, Notice::NotAdded, &was.title).await?;
     }
 
     Ok(())
@@ -128,7 +150,13 @@ async fn push_one(account: &GoogleAccount, calendar: &Calendar, id: Uuid, zone: 
     let Some((event, never_sent)) = begin(account, id).await? else {
         return Ok(());
     };
-    let sent = send(calendar, &event, never_sent, zone).await?;
+    let sent = match send(calendar, &event, never_sent, zone).await {
+        Err(Trouble::Refused(status)) => {
+            tracing::error!(status, event = %event.id, "Google refused an event");
+            return refused(account, &event).await;
+        }
+        sent => sent?,
+    };
 
     if let Some(notice) = store(account, &event, sent).await? {
         tell(account, notice, &event.title).await?;
