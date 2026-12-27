@@ -1,43 +1,61 @@
 //! Memories and Settings > Memory (docs/architecture/memory.md, "Types and routes").
 
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::memory::store::{MemoryInput, MemorySwitches};
-use crate::models::User;
+use crate::http::payloads::{MemoryEnvelope, MemoryPayload};
+use crate::memory::store::{self, MemoryInput, MemorySwitches};
+use crate::models::{Memory, User};
 
-pub async fn show(Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+    let settings = store::settings(&user).await?;
+
+    Ok(inertia::render("Settings", props! { memorySettings => settings }))
 }
 
 pub async fn update_settings(
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<MemorySwitches>,
-) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<MemorySwitches>,
+) -> laravel::Result<StatusCode> {
+    store::switch(&user, &input).await?;
+
+    Ok(StatusCode::OK)
 }
 
 pub async fn store(
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<MemoryInput>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<MemoryInput>,
 ) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    let memory = store::add(&user, &input).await?;
+
+    Ok((StatusCode::CREATED, shown(&memory)).into_response())
 }
 
 pub async fn update(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
-    Valid(_input): Valid<MemoryInput>,
-) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<MemoryInput>,
+) -> laravel::Result<Json<MemoryEnvelope>> {
+    Ok(shown(&store::edit(&user, &id, &input).await?))
 }
 
 pub async fn destroy(
-    Params(_id): Params<String>,
-    Authenticated(_user): Authenticated<User>,
-) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+    Params(id): Params<String>,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<StatusCode> {
+    store::delete(&user, &id).await?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn destroy_all(Authenticated(_user): Authenticated<User>) -> laravel::Result<Response> {
-    Err(laravel::abort(501))
+pub async fn destroy_all(Authenticated(user): Authenticated<User>) -> laravel::Result<StatusCode> {
+    store::delete_all(&user).await?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn shown(memory: &Memory) -> Json<MemoryEnvelope> {
+    Json(MemoryEnvelope {
+        memory: MemoryPayload::from(memory),
+    })
 }
