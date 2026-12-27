@@ -38,7 +38,7 @@ pub struct EditEvent {
     pub ends_at: Sometimes<Timestamp>,
 }
 
-/// What a panel was opened with, for the fields it sends.
+/// What a panel was opened with: for the fields it sends, and for both ends when either changes.
 #[laravel::input]
 #[serde(rename_all = "camelCase")]
 pub struct Seen {
@@ -128,11 +128,11 @@ pub async fn edit_seen(user: &User, id: &str, input: &EditEvent, seen: &Seen) ->
     .await
 }
 
-/// A field that was sent holds neither what the panel showed nor what it asks for. Only an event Google has can differ.
+/// A field in `seen`, sent or not, holds neither what the panel showed nor what it asks for. Only an event Google has
+/// can differ.
 fn changed_in_google(event: &Event, sent: &EditEvent, seen: &Seen) -> bool {
     fn differs<T: PartialEq>(stored: T, seen: Option<T>, sent: Option<T>) -> bool {
-        seen.zip(sent)
-            .is_some_and(|(seen, sent)| stored != seen && stored != sent)
+        seen.is_some_and(|seen| stored != seen && sent != Some(stored))
     }
 
     event.google_etag.is_some()
