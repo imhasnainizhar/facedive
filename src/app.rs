@@ -8,6 +8,7 @@ use crate::config::facedive::{BRAND, Facedive};
 use crate::http::middleware::{HandleInertiaRequests, keep_out_of_browser_cache};
 use crate::models::User;
 use crate::routes;
+use crate::runs;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -30,6 +31,12 @@ pub fn configure() -> ApplicationBuilder {
                 .api(routes::api::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
+        })
+        .with_ticks(|ticks, _| {
+            ticks
+                .every(5.seconds(), runs::driver::tick)
+                .name("runs")
+                .when(|host| host.is_server());
         })
         .with_errors(|errors, _| agent::refusal::render(errors))
         .with_views(|views, _| {

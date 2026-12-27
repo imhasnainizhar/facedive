@@ -1,0 +1,61 @@
+//! Why a run failed or was stopped: the codes of docs/architecture/runs.md and the sentence a person reads for each.
+
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    Missed,
+    Overlap,
+    NoKey,
+    NoRoutine,
+    KeyRefused,
+    NoCredit,
+    RateLimited,
+    Unavailable,
+    Declined,
+    ModelGone,
+    Budget,
+    TimeLimit,
+    UnknownStart,
+    EndedEarly,
+    StopUnconfirmed,
+    Other,
+}
+
+impl Reason {
+    /// What happened and what to do about it, in one sentence.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Missed => "Facedive was not running at this time. Press Run again to start it now.",
+            Self::Overlap => {
+                "The earlier run of this plan was still going, so this one did not start. Run it again once the earlier one has ended."
+            }
+            Self::NoKey => "This run needs an AI key. Add one in Settings > AI models, then run it again.",
+            Self::NoRoutine => {
+                "The routine for this run was removed. Choose another one in the plan, or add it again in Settings > Agent runs."
+            }
+            Self::KeyRefused => "The provider refused your key. Check it in Settings > AI models, then run it again.",
+            Self::NoCredit => {
+                "Your provider account is out of credit. Add credit with the provider, then run it again."
+            }
+            Self::RateLimited => "The provider asked us to slow down. Run it again in a few minutes.",
+            Self::Unavailable => "The provider did not answer for 10 minutes. Run it again later.",
+            Self::Declined => "The model declined to do this work. Change the instructions and run it again.",
+            Self::ModelGone => "The provider no longer offers this model. Choose another model in the plan.",
+            Self::Budget => {
+                "The run reached its spending limit and stopped. Raise the limit in the plan to let it go further."
+            }
+            Self::TimeLimit => "The run took longer than one hour and was stopped. Split the work into smaller runs.",
+            Self::UnknownStart => {
+                "We could not tell whether this run started, so it was not started again. Look at the provider's page before you run it again."
+            }
+            Self::EndedEarly => "The provider ended the session before the work was done. Run it again.",
+            Self::StopUnconfirmed => {
+                "You asked it to stop, but the provider did not confirm. It may still be running and costing money, so look at the provider's page."
+            }
+            Self::Other => "Something went wrong. Run it again.",
+        }
+    }
+}
