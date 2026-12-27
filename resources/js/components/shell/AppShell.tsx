@@ -6,6 +6,7 @@ import type { IconName } from '@/components/ui';
 import { BRAND_NAME } from '@/brand';
 import { AgentDock } from '@/features/agent/AgentPanel';
 import { agentOf } from '@/features/agent/store';
+import { WaitingMark } from '@/features/connect/WaitingMark';
 import { SettingsDialog } from '@/features/settings/SettingsDialog';
 import type { SettingsSection } from '@/features/settings/SettingsDialog';
 import type { SharedProps } from '@/types';
@@ -49,9 +50,15 @@ function NavLink({ row, current }: { row: NavRow; current: ShellSection }) {
     );
 }
 
-type SidebarProps = { current: ShellSection; name: string; onSettings: () => void; onAgent: (() => void) | null };
+type SidebarProps = {
+    current: ShellSection;
+    name: string;
+    waiting: number;
+    onSettings: () => void;
+    onAgent: (() => void) | null;
+};
 
-function Sidebar({ current, name, onSettings, onAgent }: SidebarProps) {
+function Sidebar({ current, name, waiting, onSettings, onAgent }: SidebarProps) {
     return (
         <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar px-1.5 pb-3 pt-2">
             <div className="mb-1.5 flex h-[34px] items-center">
@@ -102,6 +109,7 @@ function Sidebar({ current, name, onSettings, onAgent }: SidebarProps) {
             >
                 <Icon name="settings" size={18} />
                 Settings
+                {waiting > 0 ? <WaitingMark count={waiting} /> : null}
             </button>
         </nav>
     );
@@ -109,7 +117,7 @@ function Sidebar({ current, name, onSettings, onAgent }: SidebarProps) {
 
 /** The frame of every signed-in page: sidebar (a menu on phones), a 44px top bar and the page. */
 export function AppShell({ current, title, icon, children }: Props) {
-    const { user, agent } = usePage<SharedProps>().props;
+    const { user, agent, connections } = usePage<SharedProps>().props;
     const [menuOpen, setMenuOpen] = useState(false);
     const [settings, setSettings] = useState<SettingsSection | null>(null);
     const page = useRef<HTMLElement>(null);
@@ -178,6 +186,7 @@ export function AppShell({ current, title, icon, children }: Props) {
                 <Sidebar
                     current={current}
                     name={user?.name ?? 'Your'}
+                    waiting={connections?.waiting ?? 0}
                     onSettings={openSettings}
                     onAgent={agent === null ? null : openAgent}
                 />
