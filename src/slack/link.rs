@@ -208,6 +208,10 @@ async fn check(workspace: SlackWorkspace) -> laravel::Result<()> {
     if workspace.created_at > laravel::now().timestamp() - 24.hours() {
         return Ok(());
     }
+    // Slack rests while everyone of the workspace is on Basic (BR-PLN-07).
+    if !is_used_on_pro(workspace.id).await? {
+        return Ok(());
+    }
     if !cache::add(&format!("slack-access:{}", workspace.id), true, 24.hours()).await? {
         return Ok(());
     }
@@ -217,6 +221,16 @@ async fn check(workspace: SlackWorkspace) -> laravel::Result<()> {
     }
 
     Ok(())
+}
+
+async fn is_used_on_pro(workspace_id: Uuid) -> laravel::Result<bool> {
+    let people: Vec<Uuid> = SlackLink::query()
+        .filter(SlackLink::workspace_id.eq(workspace_id))
+        .pluck(SlackLink::user_id)
+        .await?;
+    let users = User::query().filter(User::id.is_in(people)).get().await?;
+
+    Ok(users.iter().any(|user| !user.limits_on()))
 }
 
 /// Marks everyone of the workspace, unless it has been given another token since `workspace` was read.

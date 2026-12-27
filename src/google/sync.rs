@@ -148,7 +148,11 @@ pub async fn step(mut account: GoogleAccount) -> laravel::Result<()> {
     let outcome = match User::find(account.user_id).await? {
         // Google Calendar is part of Pro: a person who left it keeps the connection, which rests.
         Some(user) if !user.limits_on() => sync(&mut account).await,
-        _ => return finish(&account, End::NotOnPro).await,
+        _ => {
+            // Time on Basic is no part of how long Google has refused.
+            cache::forget(&refused_since(account.user_id)).await?;
+            return finish(&account, End::NotOnPro).await;
+        }
     };
 
     let end = match outcome {
@@ -178,7 +182,7 @@ pub async fn step(mut account: GoogleAccount) -> laravel::Result<()> {
     finish(&account, end).await
 }
 
-fn refused_since(user_id: Uuid) -> String {
+pub(super) fn refused_since(user_id: Uuid) -> String {
     format!("google:refused:{user_id}")
 }
 

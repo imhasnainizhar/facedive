@@ -5,7 +5,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
 
-use super::refusal::refusal;
+use super::refusal::{pro_only, refusal};
 use super::stripe::{self, Checkout, Sale};
 use super::sync::{live_subscription, settle_page, sync_plan, wallet_of};
 use super::{CreditPack, wallet};
@@ -30,11 +30,7 @@ pub async fn upgrade(user: &User, key: Uuid) -> laravel::Result<String> {
 pub async fn buy_credits(user: &User, pack: CreditPack, key: Uuid) -> laravel::Result<String> {
     stripe::ensure_open()?;
     if user.limits_on() {
-        return Err(refusal(
-            StatusCode::FORBIDDEN,
-            "pro_only",
-            "Credits need Pro. Upgrade first.",
-        ));
+        return Err(pro_only("Credits need Pro. Upgrade first."));
     }
 
     let customer_id = customer_of(user).await?;

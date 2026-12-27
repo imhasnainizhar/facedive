@@ -2,6 +2,7 @@ use laravel::inertia;
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use crate::billing::refusal::pro_only;
 use crate::config::integrations::Integrations;
 use crate::google::oauth::{self, Answer, Refusal};
 use crate::google::{link, notices};
@@ -62,6 +63,9 @@ pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Resul
 
 /// The calendar asks on opening and every minute while in use, and hears what the person must be told (BR-GOO-06).
 pub async fn sync(Authenticated(user): Authenticated<User>) -> laravel::Result<(StatusCode, Json<Value>)> {
+    if user.limits_on() {
+        return Err(pro_only(PART_OF_PRO));
+    }
     link::wake(user.id).await?;
 
     let mut told = notices::take(user.id).await?;

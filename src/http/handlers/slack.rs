@@ -4,6 +4,7 @@ use laravel::task;
 use laravel::validation::invalid;
 use serde_json::{Value, json};
 
+use crate::billing::refusal::pro_only;
 use crate::config::integrations::Integrations;
 use crate::http::handlers::connections::back_to_settings;
 use crate::models::User;
@@ -81,6 +82,9 @@ pub async fn update(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<PlanTime>,
 ) -> laravel::Result<Json<Value>> {
+    if user.limits_on() {
+        return Err(pro_only(PART_OF_PRO));
+    }
     if !link::set_plan(&user, input.plan_minute).await? {
         invalid!(plan_minute => "Connect Slack first.");
     }
