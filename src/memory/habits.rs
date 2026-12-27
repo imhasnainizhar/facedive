@@ -35,7 +35,8 @@ struct Planned {
     items: i64,
     days: i64,
     first_day: Date,
-    usual_minutes: i32,
+    /// One value for each day, so that a full day counts no more than another. None for a weekday.
+    usual_minutes: Option<i32>,
     work_items: i64,
     work_days: i64,
     work_first_day: Option<Date>,
@@ -47,10 +48,10 @@ struct Planned {
 struct Finished {
     tag: String,
     part: String,
-    times: i64,
-    total: i64,
+    /// On which most of that tag's tasks were finished in this part of the day.
     days: i64,
     first_day: Date,
+    all_days: i64,
 }
 
 #[derive(db::FromRow)]
@@ -98,14 +99,14 @@ pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
         let Finished {
             tag,
             part,
-            times,
-            total,
+            days,
+            all_days,
             ..
         } = finished;
 
         HabitPayload {
             text: format!("Usually finishes {tag} tasks {part}"),
-            basis: format!("{times} of {total} finished {tag} tasks"),
+            basis: format!("on {days} of {all_days} days with finished {tag} tasks"),
         }
     }));
     habits.extend(
@@ -184,12 +185,20 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
                 WHERE user_id = {user_id} AND deleted_at IS NULL AND starts_at BETWEEN {since} AND {now}
             ) AS local_events
             WHERE starts_on::date = ends_on::date
+        ), lengths AS (
+            SELECT kind, percentile_disc(0.5) WITHIN GROUP (ORDER BY minutes) AS usual_minutes
+            FROM (
+                SELECT kind, percentile_disc(0.5) WITHIN GROUP (ORDER BY ends - starts) AS minutes
+                FROM planned
+                GROUP BY kind, day
+            ) AS each_day
+            GROUP BY kind
         )
         SELECT kind, weekday,
             count(*) AS items,
             count(DISTINCT day) AS days,
             min(day) AS first_day,
-            percentile_disc(0.5) WITHIN GROUP (ORDER BY ends - starts) AS usual_minutes,
+            (SELECT usual_minutes FROM lengths WHERE lengths.kind = planned.kind) AS usual_minutes,
             count(*) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_items,
             count(DISTINCT day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_days,
             min(day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_first_day,
@@ -217,25 +226,27 @@ async fn finished(user: &User) -> laravel::Result<Vec<Finished>> {
                 extract(hour FROM done_at AT TIME ZONE {zone})::int AS hour
             FROM tasks
             WHERE user_id = {user_id} AND deleted_at IS NULL AND tag IS NOT NULL AND done_at >= {since}
-        ), parts AS (
-            SELECT tag,
-                CASE
+        ), each_day AS (
+            SELECT tag, day,
+                mode() WITHIN GROUP (ORDER BY CASE
                     WHEN hour BETWEEN 5 AND 11 THEN 'in the morning'
                     WHEN hour BETWEEN 12 AND 16 THEN 'in the afternoon'
                     WHEN hour BETWEEN 17 AND 21 THEN 'in the evening'
                     ELSE 'at night'
-                END AS part
+                END) AS part
             FROM finished
+            GROUP BY tag, day
         ), counted AS (
-            SELECT tag, part, count(*) AS times FROM parts GROUP BY tag, part
-        ), totals AS (
-            SELECT tag, count(*) AS total, count(DISTINCT day) AS days, min(day) AS first_day
-            FROM finished
-            GROUP BY tag
+            SELECT tag, part,
+                count(*) AS days,
+                min(day) AS first_day,
+                (sum(count(*)) OVER (PARTITION BY tag))::bigint AS all_days
+            FROM each_day
+            GROUP BY tag, part
         )
-        SELECT tag, part, times, total, days, first_day
-        FROM counted JOIN totals USING (tag)
-        WHERE times * 2 > total
+        SELECT tag, part, days, first_day, all_days
+        FROM counted
+        WHERE days * 2 > all_days
         ORDER BY tag"
     )
     .select_as()
@@ -284,7 +295,7 @@ fn usual_length(planned: &Planned) -> Option<HabitPayload> {
     };
 
     Some(HabitPayload {
-        text: format!("{what} usually take {} minutes", planned.usual_minutes),
+        text: format!("{what} usually take {} minutes", planned.usual_minutes?),
         basis: format!("from {} {basis}", planned.items),
     })
 }
