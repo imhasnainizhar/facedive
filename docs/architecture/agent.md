@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-26
+Rev: 6 | Updated: 2026-12-27
 
 # The AI agent: contract, data and design
 
@@ -17,6 +17,7 @@ browser ◄─ GET  /agent/turns/{id}/events (SSE: whole turn, again and again) 
 | `src/agent/item.rs` | a task or an event as one thing: its fields, comparing them, and the sentences about it |
 | `src/agent/changes.rs` | `ai_changes`: record for a `Source` (a turn or a connection), undo, undo all, answer a delete question, the changes with their items as they are now |
 | `src/agent/tools.rs` | the tools the model sees; every one takes the person from the running agent, never from an argument |
+| `src/agent/input.rs` | what a person sent with a turn, checked |
 | `src/agent/run.rs` | one turn from start to end: stream, checkpoints, stop, failure, history |
 | `src/agent/prompt.rs` | the instructions and the context sent with a message |
 | `src/agent/notice.rs` | what went wrong, from a provider's error to our code; what the agent is doing now |
@@ -87,6 +88,7 @@ Dates are `YYYY-MM-DD`, times `HH:MM`, both on the person's clock; the server tu
 |---|---|
 | get_schedule | from, to (at most 31 days): tasks and events with ids, done or not |
 | find_tasks | words?, state: open \| done \| overdue \| no_date; at most 50 |
+| suggest_times | only in a drafted week, see memory.md |
 | add_task | title, date?, start?, minutes?, tag? |
 | edit_task | id, title?, date?, start?, minutes?, tag?, done?, clear?: list of date, start, tag |
 | add_event | title, date, start, end_date?, end |

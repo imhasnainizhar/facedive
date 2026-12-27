@@ -7,6 +7,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/Spinner';
 import { AnswerText } from './AnswerText';
 import { ChangeCard } from './ChangeCard';
+import { MemoryLine } from './MemoryLine';
 import type { Agent } from './store';
 import { settledFocus, useSay } from './status';
 import type { Change, NoticeCode, Turn } from '@/types';
@@ -15,7 +16,7 @@ type Props = {
     turn: Turn;
     /** The newest turn of the chat: the only one that offers Try again. */
     latest: boolean;
-    agent: Pick<Agent, 'undo' | 'undoAll' | 'answer' | 'retry' | 'newChat' | 'sending' | 'refused'>;
+    agent: Pick<Agent, 'undo' | 'undoAll' | 'answer' | 'forget' | 'retry' | 'newChat' | 'sending' | 'refused'>;
 };
 
 const NOT_RETRIED: readonly NoticeCode[] = ['too_long', 'step_limit', 'length_limit'];
@@ -98,7 +99,7 @@ export function TurnView({ turn, latest, agent }: Props) {
                 {turn.parts.map((part, at) =>
                     part.kind === 'text' ? (
                         <AnswerText key={at} text={part.text} />
-                    ) : (
+                    ) : part.kind === 'change' ? (
                         <ChangeCard
                             key={part.change.id}
                             change={part.change}
@@ -106,6 +107,8 @@ export function TurnView({ turn, latest, agent }: Props) {
                             onUndo={agent.undo}
                             onAnswer={agent.answer}
                         />
+                    ) : (
+                        <MemoryLine key={part.memory.id} memory={part.memory} onForget={agent.forget} />
                     ),
                 )}
                 {changes.length >= 2 ? (

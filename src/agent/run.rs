@@ -21,7 +21,8 @@ use crate::agent::changes;
 use crate::agent::notice::{THINKING, activity_of, classify_error};
 use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
-use crate::http::payloads::{ChangePayload, PartPayload, TurnPayload};
+use crate::http::payloads::{ChangePayload, PartPayload, RememberedPayload, TurnPayload};
+use crate::memory::store;
 use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus};
 
 const MAX_STEPS: usize = 25;
@@ -177,7 +178,9 @@ impl TurnWatch {
             self.read_at = Some(mark);
         }
 
-        Ok(Some(payload_of(&turn, &self.changes)))
+        let memories = store::remembered(turn.user_id, &memory_ids(&turn)).await?;
+
+        Ok(Some(payload_of(&turn, &self.changes, &memories)))
     }
 
     /// The runner of another process cannot tell us, so its row is read once a second.
@@ -198,21 +201,38 @@ pub async fn shown(turn: &AiTurn) -> laravel::Result<TurnPayload> {
     Ok(shown_all(std::slice::from_ref(turn)).await?.remove(0))
 }
 
-/// Turns as the person sees them, all their changes read together.
+/// Turns of one person as they see them, all their changes and memories read together.
 pub async fn shown_all(turns: &[AiTurn]) -> laravel::Result<Vec<TurnPayload>> {
     let ids: Vec<Uuid> = turns.iter().map(|turn| turn.id).collect();
     let mut changes = changes::of_turns(&ids).await?;
+    let memories = match turns.first() {
+        Some(turn) => {
+            let ids: Vec<Uuid> = turns.iter().flat_map(memory_ids).collect();
+            store::remembered(turn.user_id, &ids).await?
+        }
+        None => Vec::new(),
+    };
 
     Ok(turns
         .iter()
-        .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default()))
+        .map(|turn| payload_of(turn, &changes.remove(&turn.id).unwrap_or_default(), &memories))
         .collect())
+}
+
+fn memory_ids(turn: &AiTurn) -> Vec<Uuid> {
+    turn.parts
+        .iter()
+        .filter_map(|part| match part {
+            StoredPart::Memory { memory_id } => Some(*memory_id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A change that no part names yet comes last: a tool can finish just as the turn is stopped, and what it did must be
 /// there to undo (BH-AGT-36).
-fn payload_of(turn: &AiTurn, changes: &[ChangePayload]) -> TurnPayload {
-    let mut payload = TurnPayload::new(turn, changes);
+fn payload_of(turn: &AiTurn, changes: &[ChangePayload], memories: &[RememberedPayload]) -> TurnPayload {
+    let mut payload = TurnPayload::new(turn, changes, memories);
 
     payload.parts.extend(
         changes
@@ -314,7 +334,7 @@ impl Runner {
             turn_id: self.turn.id,
         };
         let mut answer = agent
-            .prompt(prompt::message(&self.turn.context, &self.turn.message))
+            .prompt(prompt::message(&self.turn))
             .messages(prompt::history(&self.turn).await?)
             .provider(provider)
             .model(self.turn.model.clone())

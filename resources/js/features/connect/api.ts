@@ -3,12 +3,9 @@
 
 import { isChange } from '@/features/agent/api';
 import { isListedReport } from '@/features/runs/api';
-import { isRecord, isString, send } from '@/lib/http';
+import { isDate, isRecord, isString, send, unexpected } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
 import type { AppChange, AppSettingsProps, Connection } from '@/types';
-
-/** A date the browser can read; one it cannot would break whatever formats it. */
-const isDate = (value: unknown): value is string => isString(value) && !Number.isNaN(Date.parse(value));
 
 export function isConnection(value: unknown): value is Connection {
     return (
@@ -62,9 +59,7 @@ export const connectApi: ConnectApi = {
         const result = await send('GET', `/settings/apps${query}`, undefined, { headers });
         if (!result.ok) return result;
         const apps = parseAppSettings(result.value);
-        return apps === null
-            ? { ok: false, message: 'Something went wrong. Please try again.', code: 'unreadable' }
-            : { ok: true, value: apps };
+        return apps === null ? unexpected : { ok: true, value: apps };
     },
     disconnect: async (id) => {
         const result = await send('DELETE', `/settings/apps/${id}`);
