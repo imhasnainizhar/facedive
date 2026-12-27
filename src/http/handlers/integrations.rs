@@ -16,8 +16,9 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     // Column by column: a row whose token cannot be read must still show, as access lost.
     let google = GoogleAccount::query().filter(GoogleAccount::user_id.eq(user.id));
     let email = google.value(GoogleAccount::email).await?;
-    let lost = google.value(GoogleAccount::trouble).await?.flatten() == Some(ConnectionTrouble::AccessLost)
-        || (email.is_some() && !link::is_readable(user.id).await?);
+    let trouble = google.value(GoogleAccount::trouble).await?.flatten();
+    let lost =
+        trouble == Some(ConnectionTrouble::AccessLost) || (email.is_some() && !link::is_readable(user.id).await?);
     let slack = SlackLink::find(user.id).await?;
     let team = match &slack {
         Some(link) => {
@@ -46,6 +47,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
                 google: GoogleConnectionPayload {
                     ready: apps.google().is_some(),
                     trouble: lost,
+                    unavailable: !lost && trouble == Some(ConnectionTrouble::Unavailable),
                     synced_at: google.value(GoogleAccount::synced_at).await?.flatten(),
                     email,
                 },

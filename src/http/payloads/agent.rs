@@ -202,10 +202,14 @@ pub struct ChangeEnvelope {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UndoAllPayload {
     pub changes: Vec<ChangePayload>,
     /// How many could not be undone, because the item was changed again since or the change is too old.
     pub left: u32,
+    /// The titles of the items those changes are on, each item once.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub left_titles: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

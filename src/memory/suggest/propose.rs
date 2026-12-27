@@ -14,7 +14,8 @@ use crate::agent::refusal::refuse;
 use crate::memory::store;
 use crate::models::{Suggestion, SuggestionState, Tag, User};
 use crate::planner;
-use crate::planner::tasks::{LAST_START, MAX_TITLE, MIN_LENGTH, MINUTES_PER_DAY};
+use crate::planner::TITLE_MAX;
+use crate::planner::tasks::{LAST_START, MIN_LENGTH, MINUTES_PER_DAY};
 
 pub const MAX_PROPOSED: usize = 50;
 
@@ -150,8 +151,8 @@ async fn checked(
             (Some(task.id), task.title, task.tag)
         }
         None => {
-            let title = text(proposal.title.as_deref().unwrap_or_default(), MAX_TITLE)
-                .ok_or_else(|| refuse(format!("A new block needs a title of 1 to {MAX_TITLE} characters.")))?;
+            let title = text(proposal.title.as_deref().unwrap_or_default(), TITLE_MAX)
+                .ok_or_else(|| refuse(format!("A new block needs a title of 1 to {TITLE_MAX} characters.")))?;
 
             (None, title, proposal.tag)
         }

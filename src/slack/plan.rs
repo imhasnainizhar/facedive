@@ -181,9 +181,7 @@ async fn message(user: &User, day: Date) -> laravel::Result<String> {
         .order_by(Task::created_at)
         .get()
         .await?;
-    let events = Event::query()
-        .filter(Event::user_id.eq(user.id) & Event::deleted_at.is_null())
-        .filter(Event::starts_at.lt(ends) & Event::ends_at.gt(starts))
+    let events = Event::overlapping(user.id, starts, ends)
         .order_by(Event::starts_at)
         .get()
         .await?;
@@ -199,10 +197,7 @@ async fn message(user: &User, day: Date) -> laravel::Result<String> {
         lines.push((label, event.title));
     }
     for task in tasks {
-        let label = task
-            .start_minute
-            .map(|start| format!("{:02}:{:02}", start / 60, start % 60))
-            .unwrap_or_default();
+        let label = task.start_minute.map(planner::clock).unwrap_or_default();
         lines.push((label, task.title));
     }
     // Lines that do not start with a time come first: untimed, then "until ...".

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::config::integrations::Integrations;
 use crate::google::oauth::{self, Answer, Refusal};
 use crate::google::{link, notices};
+use crate::http::handlers::connections::back_to_settings;
 use crate::models::User;
 
 const PART_OF_PRO: &str = "Google Calendar is part of Pro.";
@@ -14,7 +15,7 @@ pub async fn connect(Authenticated(user): Authenticated<User>, session: Session)
     let integrations = config.section::<Integrations>();
     let app = integrations.google().or_abort(404)?;
     if user.limits_on() {
-        return Ok(back_to_settings(PART_OF_PRO.to_owned()));
+        return Ok(back_to_settings(PART_OF_PRO));
     }
 
     Ok(inertia::location(oauth::start(&session, app, &user, route!(callback)?))?.into_response())
@@ -50,13 +51,7 @@ pub async fn callback(
         .to_owned(),
     };
 
-    Ok(back_to_settings(sentence))
-}
-
-fn back_to_settings(sentence: String) -> Response {
-    Redirect::to("/settings/connections")
-        .with("status", sentence)
-        .into_response()
+    Ok(back_to_settings(&sentence))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<StatusCode> {

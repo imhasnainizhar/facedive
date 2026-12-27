@@ -5,6 +5,7 @@ use laravel::validation::invalid;
 use serde_json::{Value, json};
 
 use crate::config::integrations::Integrations;
+use crate::http::handlers::connections::back_to_settings;
 use crate::models::User;
 use crate::slack::link::{self, Connected};
 use crate::slack::oauth::{self, Answer, Refusal};
@@ -68,12 +69,6 @@ pub async fn callback(
             "You are already connected in Slack to another Facedive account. Disconnect Slack there first.",
         ),
     })
-}
-
-fn back_to_settings(sentence: &str) -> Response {
-    Redirect::to("/settings/connections")
-        .with("status", sentence)
-        .into_response()
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>) -> laravel::Result<StatusCode> {

@@ -18,6 +18,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, Query(query): Query<
     Ok(inertia::render("Settings", props! { appSettings => app_settings }))
 }
 
+/// Where connecting Google or Slack ends, with a sentence for the person.
+pub(super) fn back_to_settings(sentence: &str) -> Response {
+    Redirect::to("/settings/connections")
+        .with("status", sentence.to_owned())
+        .into_response()
+}
+
 pub async fn destroy(
     Params(id): Params<String>,
     Authenticated(user): Authenticated<User>,

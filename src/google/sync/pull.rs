@@ -132,6 +132,8 @@ async fn store(
             .await?
             .into_iter()
             .filter_map(|event| Some((event.google_id.clone()?, event)))
+            // The query's prefix also matches a series split off from the deleted one, `<series>_R<date>`: it stays.
+            .filter(|(id, _)| full || found.contains_key(id) || is_day_of_cancelled(id, found))
             .collect();
 
         for (id, item) in found {
@@ -158,6 +160,16 @@ async fn store(
     .await?;
 
     stored.ok_or(Halt::LeaseLost)
+}
+
+/// Whether `id` is `<series>_<date>` of a series that Google named as deleted.
+fn is_day_of_cancelled(id: &str, found: &HashMap<String, Option<GoogleEvent>>) -> bool {
+    id.rsplit_once('_').is_some_and(|(series, date)| {
+        date.starts_with(|first: char| first.is_ascii_digit())
+            && found
+                .get(series)
+                .is_some_and(|item| item.as_ref().is_some_and(GoogleEvent::is_cancelled))
+    })
 }
 
 /// What one id of a reading does to the row that has it, if any.
