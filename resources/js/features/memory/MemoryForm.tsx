@@ -48,6 +48,7 @@ export function MemoryForm({
         >
             <Select
                 label="Kind"
+                disabled={saving}
                 value={values.kind}
                 options={[
                     { value: 'preference', label: 'Preference: something that lasts' },
