@@ -14,13 +14,13 @@ const pro: PlanInfo = {
     heldMicros: 0,
     leftMicros: 5_000_000,
     hasCustomer: true,
-    purchases: [{ id: 'old', micros: 5_000_000, boughtAt: '2026-12-01T00:00:00Z' }],
+    purchases: [{ id: 'old', micros: 5_000_000, refundedMicros: 0, boughtAt: '2026-12-01T00:00:00Z' }],
 };
 
 describe('back from the payment page', () => {
     it('does not call credits confirmed until the new purchase is listed, although the person is on Pro already', () => {
         const intent = { owner: 'me', kind: 'credits', seen: ['old'] } as const;
-        const bought = { id: 'new', micros: 10_000_000, boughtAt: '2026-12-27T00:00:00Z' };
+        const bought = { id: 'new', micros: 10_000_000, refundedMicros: 0, boughtAt: '2026-12-27T00:00:00Z' };
 
         expect(arrived(pro, { ...intent, seen: [...intent.seen] })).toBe(false);
         expect(arrived({ ...pro, purchases: [bought, ...pro.purchases] }, { ...intent, seen: ['old'] })).toBe(true);

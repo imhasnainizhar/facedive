@@ -32,6 +32,7 @@ const NOTICES: readonly NoticeCode[] = [
     'length_limit',
     'interrupted',
     'no_money',
+    'needs_pro',
     'other',
 ];
 

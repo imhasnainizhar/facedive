@@ -3,6 +3,7 @@
 mod common;
 
 use app::agent::providers;
+use app::billing::{CreditPack, wallet, wallet::TakenBack};
 use app::models::{Connection, Memory, MemoryKind, MemorySource, Plan, User};
 use common::{app_of, chat_of, person, rpc};
 use laravel::http::{Method, client};
@@ -301,6 +302,28 @@ async fn self_host_never_uses_facedives_keys(_app: Application) -> laravel::Resu
     let owner = person("owner@example.com").await?;
 
     assert!(providers::connected(&owner).await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = platform)]
+async fn each_bought_pack_says_how_much_of_it_was_taken_back(app: Application) -> laravel::Result<()> {
+    let user = on_pro("pro@example.com").await?;
+    for payment in ["pi_1", "pi_2"] {
+        wallet::add_credits(user.id, CreditPack::Ten, payment).await?;
+    }
+    wallet::match_money_back(user.id, "pi_1", TakenBack::Refund, "re_1", 4_000_000).await?;
+
+    let page = app.get("/settings/plan").acting_as(&user).await;
+
+    let mut taken: Vec<_> = props(&page)["planSettings"]["purchases"]
+        .as_array()
+        .expect("the purchases")
+        .iter()
+        .map(|bought| bought["refundedMicros"].as_i64())
+        .collect();
+    taken.sort_unstable();
+    assert_eq!(taken, [Some(0), Some(4_000_000)]);
 
     Ok(())
 }

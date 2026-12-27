@@ -25,7 +25,7 @@ use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
 use crate::http::payloads::{ChangePayload, PartPayload, RememberedPayload, TurnPayload};
 use crate::memory::{store, suggest};
-use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus, User};
+use crate::models::{AiChange, AiTurn, Feature, NoticeCode, StoredPart, TurnStatus, User};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
@@ -388,7 +388,7 @@ impl Runner {
                     tick.set(task::sleep(100.milliseconds()));
                 }
                 event = answer.next() => match event {
-                    Some(Ok(Event::Finished(answer))) => return Ok(Ending::of(&answer)),
+                    Some(Ok(Event::Finished(answer))) => return self.ending_of(&answer).await,
                     Some(Ok(event)) => self.take(event).await?,
                     Some(Err(error)) => {
                         if let Some(meter) = &self.meter {
@@ -400,6 +400,19 @@ impl Runner {
                 },
             }
         }
+    }
+
+    async fn ending_of(&self, answer: &Answer) -> laravel::Result<Ending> {
+        let mut ending = Ending::of(answer);
+        // Nothing is left for a Basic person either, so the meter stops their turn in the same way.
+        if ending.notice == Some(NoticeCode::NoMoney) {
+            let person = User::find(self.turn.user_id).await?.or_abort(404)?;
+            if !person.can(Feature::Agent) {
+                ending.notice = Some(NoticeCode::NeedsPro);
+            }
+        }
+
+        Ok(ending)
     }
 
     async fn take(&mut self, event: Event) -> laravel::Result<()> {

@@ -117,7 +117,7 @@ type BodyProps = EntryProps & {
     onSettings: () => void;
     linkRef: RefObject<HTMLAnchorElement | null>;
     onPlan: () => void;
-    /** A person whose plan has no agent reads and deletes their old chats, and nothing more. */
+    /** A person whose plan has no agent sends nothing: old chats are read, deleted, and their changes settled. */
     readOnly: boolean;
 };
 
@@ -196,6 +196,16 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
         if (view === 'chat' && wasList.current) (needsPro ? chatsButton.current : input.current)?.focus();
         wasList.current = view === 'chats';
     }, [view, needsPro]);
+
+    // The last old chat took the list with it, and the focus that was in it.
+    const hadOldChats = useRef(oldChats);
+    useEffect(() => {
+        const gone = hadOldChats.current && !oldChats;
+        hadOldChats.current = oldChats;
+        if (!gone || !needsPro) return;
+        if ((document.activeElement ?? document.body) === document.body) seePro.current?.focus();
+        say('Chat deleted');
+    }, [oldChats, needsPro, say]);
 
     // Escape closes the panel wherever the focus is, unless something on top of it takes the key first.
     useEffect(() => {

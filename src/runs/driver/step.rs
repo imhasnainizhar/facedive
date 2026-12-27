@@ -7,6 +7,7 @@ use laravel::task;
 use laravel::time::Timestamp;
 
 use super::{LATE_MINUTES, PROMPT_STOP_MINUTES, START_MINUTES, STEP_SECONDS, STOP_MINUTES, time_limit_of};
+use crate::agent::meter;
 use crate::models::{PowerKind, Run, RunState};
 use crate::runs::power::{Power, Seen, Trouble};
 use crate::runs::reason::Reason;
@@ -510,8 +511,9 @@ async fn store(held: &Run, change: impl FnOnce(&mut Run) + Send) -> laravel::Res
     .await
 }
 
-/// The provider's own page of a session, where it has one.
+/// The provider's own page of a session, where it has one. A run on Facedive's keys gets none: the person cannot sign in
+/// to that account.
 fn page_of(power: PowerKind, session_id: &str) -> Option<String> {
-    (power == PowerKind::Claude)
+    (power == PowerKind::Claude && !meter::is_on())
         .then(|| format!("https://platform.claude.com/workspaces/default/agents/sessions/{session_id}"))
 }
