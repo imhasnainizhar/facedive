@@ -51,7 +51,6 @@ pub struct User {
     pub ai_provider: Option<Provider>,
     pub ai_model: Option<String>,
     pub ai_model_name: Option<String>,
-    /// Facedive learns about them (BR-MEM-02).
     #[default]
     pub learns: bool,
     /// What was learned travels with their messages (BR-MEM-14).
