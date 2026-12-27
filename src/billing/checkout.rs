@@ -11,18 +11,17 @@ use super::sync::{live_subscription, settle_page, sync_plan, wallet_of};
 use super::{CreditPack, wallet};
 use crate::models::{User, Wallet};
 
-/// The address of the page to pay for Pro, after closing the one opened earlier. 409 `already_pro`, 503
-/// `payments_closed`.
+/// The address of the page to pay for Pro, after closing the one opened earlier. 409 `already_pro` or
+/// `other_subscription`, 503 `payments_closed`.
 pub async fn upgrade(user: &User, key: Uuid) -> laravel::Result<String> {
     stripe::ensure_open()?;
 
     let customer_id = customer_of(user).await?;
-    sync_plan(user.id, &customer_id).await?;
-    must_be_on_basic(user.id).await?;
+    must_have_no_subscription(user.id, &customer_id).await?;
 
     let page = hand_out(user.id, &customer_id, Sale::Pro, key).await?;
     // The page closed just now may have been paid a moment earlier.
-    must_be_on_basic(user.id).await?;
+    must_have_no_subscription(user.id, &customer_id).await?;
 
     Ok(page.url)
 }
@@ -54,11 +53,21 @@ pub async fn manage(user: &User) -> laravel::Result<String> {
     stripe::open_portal(&customer_id).await
 }
 
-async fn must_be_on_basic(user_id: Uuid) -> laravel::Result<()> {
-    match live_subscription(user_id).await? {
-        Some(_) => Err(refusal(StatusCode::CONFLICT, "already_pro", "You are on Pro already.")),
-        None => Ok(()),
+/// Asks Stripe: also a subscription that gives no Pro refuses a second one (BR-PLN-09).
+async fn must_have_no_subscription(user_id: Uuid, customer_id: &str) -> laravel::Result<()> {
+    let can_still_charge = sync_plan(user_id, customer_id).await?;
+    if live_subscription(user_id).await?.is_some() {
+        return Err(refusal(StatusCode::CONFLICT, "already_pro", "You are on Pro already."));
     }
+    if can_still_charge {
+        return Err(refusal(
+            StatusCode::CONFLICT,
+            "other_subscription",
+            "You already have a subscription. Open Manage payment to change or end it.",
+        ));
+    }
+
+    Ok(())
 }
 
 /// The person's customer at Stripe, made on the first try to pay. Of two made at once, the first one stored stays.

@@ -12,20 +12,19 @@ const isDateOrNull = (value: unknown): boolean =>
 
 export function isPlanInfo(value: unknown): value is PlanInfo {
     if (!isRecord(value)) return false;
-    const { plan, paymentsOpen, renewsAt, endsAt, paymentFailed, allowance, creditMicros, heldMicros, purchases } =
-        value;
+    const { plan, paymentsOpen, renewsAt, endsAt, paymentFailed, hasCustomer, allowance, purchases } = value;
     return (
         (plan === 'basic' || plan === 'pro') &&
         typeof paymentsOpen === 'boolean' &&
         typeof paymentFailed === 'boolean' &&
+        typeof hasCustomer === 'boolean' &&
         isDateOrNull(renewsAt) &&
         isDateOrNull(endsAt) &&
         (allowance === null ||
             (isRecord(allowance) &&
                 typeof allowance.usedMicros === 'number' &&
                 typeof allowance.grantedMicros === 'number')) &&
-        typeof creditMicros === 'number' &&
-        typeof heldMicros === 'number' &&
+        [value.creditMicros, value.heldMicros, value.leftMicros].every((micros) => typeof micros === 'number') &&
         Array.isArray(purchases) &&
         purchases.every(
             (bought) =>

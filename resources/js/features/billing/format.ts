@@ -6,10 +6,6 @@ export function dollars(micros: number): string {
 }
 
 export function longDate(instant: string, timeZone: string): string {
-    const options = { day: 'numeric', month: 'long', year: 'numeric' } as const;
-    try {
-        return new Intl.DateTimeFormat('en', { ...options, timeZone }).format(new Date(instant));
-    } catch {
-        return new Intl.DateTimeFormat('en', options).format(new Date(instant));
-    }
+    const options = { day: 'numeric', month: 'long', year: 'numeric', timeZone } as const;
+    return new Intl.DateTimeFormat('en', options).format(new Date(instant));
 }
