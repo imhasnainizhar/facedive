@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use laravel::ai::Schema;
 use laravel::db;
 use laravel::prelude::*;
-use laravel::str::{Uuid, uuid7};
+use laravel::str::uuid7;
 use laravel::time::civil::Date;
 use laravel::time::{Timestamp, ToSpan};
 use laravel::validation::{InvalidInput, Sometimes};
@@ -22,7 +22,7 @@ pub use crate::agent::changes::Source;
 use crate::agent::changes;
 use crate::agent::item::{self, Item};
 use crate::agent::refusal::refuse;
-use crate::models::{AiChange, ChangeState, Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
+use crate::models::{Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
 use crate::planner::events::{self, EditEvent, NewEvent};
 use crate::planner::tasks::{self, Creation, EditTask, NewTask};
 use crate::planner::{self, parse_id};
@@ -457,8 +457,11 @@ pub async fn edit_event(user: &User, source: Source, input: ChangeEvent) -> lara
 
 /// Asks the person whether to delete these items. Nothing is deleted by this call: the person decides inside Facedive,
 /// whoever asks (BR-AGT-02, BR-CON-13). `asked` leaves out the items a question already waits for, so that asking again
-/// never piles a second one on it.
+/// never piles a second one on it; a question about an item that was changed since is closed and asked anew.
 pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> laravel::Result<Value> {
+    if items.is_empty() {
+        return Err(refuse("Name at least one item to ask about."));
+    }
     if items.len() > MAX_ASKED_ITEMS {
         return Err(refuse(format!("Ask about at most {MAX_ASKED_ITEMS} items at a time.")));
     }
@@ -468,21 +471,12 @@ pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> la
         .collect::<laravel::Result<Vec<_>>>()?;
 
     db::transaction(async |_| {
-        let mut waiting: HashSet<Uuid> = AiChange::query()
-            .filter(
-                AiChange::user_id.eq(user.id)
-                    & AiChange::item_id.is_in(ids.clone())
-                    & AiChange::state.eq(ChangeState::Asked),
-            )
-            .get()
-            .await?
-            .into_iter()
-            .map(|question| question.item_id)
-            .collect();
+        let mut questions = changes::questions_about(user, &ids).await?;
+        let mut named = HashSet::new();
         let mut asked = Vec::new();
 
         for (ItemRef { kind, id }, uuid) in items.iter().zip(&ids) {
-            if !waiting.insert(*uuid) {
+            if !named.insert(*uuid) {
                 continue;
             }
 
@@ -502,6 +496,14 @@ pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> la
                     Item::Event(event)
                 }
             };
+
+            let mut waiting = false;
+            for question in questions.iter_mut().filter(|question| question.item_id == *uuid) {
+                waiting |= changes::still_waits(question, &item).await?;
+            }
+            if waiting {
+                continue;
+            }
 
             changes::record_ask(user, source, &item).await?;
             asked.push(json!({ "id": item.id(), "title": item.title() }));

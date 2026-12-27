@@ -57,6 +57,10 @@ fn still_running() -> laravel::Error {
     )
 }
 
+fn no_app() -> laravel::Error {
+    conflict("no_app", "Connect an app first, in Settings > Connected apps.")
+}
+
 /// Whether a slot at `at` may no longer start (BR-RUN-16).
 fn too_late(at: Timestamp) -> bool {
     at + LATE_MINUTES.minutes() < now()

@@ -1,4 +1,4 @@
-Rev: 8 | Updated: 2026-12-27
+Rev: 9 | Updated: 2026-12-27
 
 # Agent runs: contract, data and design
 
@@ -63,13 +63,13 @@ Shared prop `runs: { powers: { id: Power; ready: boolean }[]; routines: { id: st
 | GET /runs?from=&to= | dates, at most 42 days | 200 { runs: Run[] } by startsAt | 422 |
 | GET /runs/{id} | | 200 { run: RunDetail } | 404 |
 | POST /runs/{id}/stop | | 200 { run }; also when it already ended | 404 |
-| POST /runs/{id}/again | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" } |
+| POST /runs/{id}/again | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" or "no_app" } |
 | POST /run-plans | { key, title, instructions, power, model?, routineId?, spendLimitCents?, firstOn, startMinute, repeats } | 201 { plan }; same key: 200 | 422, also for a time that has passed |
 | GET /run-plans/{id}, GET /run-plans/{key}?by=key | the second finds a plan by the key it was saved with | 200 { plan } | 404 |
 | PATCH /run-plans/{id} | the fields that changed | 200 { plan } | 404; 422; 409 { code: "already_started" } for a run that does not repeat |
 | DELETE /run-plans/{id}, POST /run-plans/{id}/restore | | 204; 200 { plan } | 404; 409 time_passed |
 | DELETE /run-plans/{id}/days/{date}, POST .../days/{date}/restore | | 204; 200 { plan } | 404 not a coming day; 409 time_passed |
-| POST /run-plans/{id}/start | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" } |
+| POST /run-plans/{id}/start | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" or "no_app" } |
 | GET /settings/runs | | page Settings, section runs, props runSettings: { routines: Routine[] } | 404 on the platform |
 | POST /settings/runs/routines | { name, routineId, token } | 201 { routine } | 422 |
 | DELETE /settings/runs/routines/{id} | | 204 | 404 |

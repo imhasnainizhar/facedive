@@ -17,9 +17,16 @@ export const QUIET_POLL_MS = 60_000;
 export type Days = { from: string; to: string };
 export type NewRun = { date: string; minute: number };
 
-type State = { runs: readonly Run[]; reported: readonly Reported[]; open: Run | null; fresh: NewRun | null };
+type State = {
+    runs: readonly Run[];
+    reported: readonly Reported[];
+    open: Run | null;
+    fresh: NewRun | null;
+    /** Goes up when a run's stored detail changed without its state doing so. */
+    revision: number;
+};
 
-const EMPTY: State = { runs: [], reported: [], open: null, fresh: null };
+const EMPTY: State = { runs: [], reported: [], open: null, fresh: null, revision: 0 };
 
 const sameRun = (a: Run, b: Run) => runKey(a) === runKey(b);
 
@@ -152,6 +159,7 @@ export function createRunsStore({
             if (visible()) void load();
             else stopTimer();
         },
+        detailsChanged: () => set({ revision: state.revision + 1 }),
         open: (run: Run) => set({ open: run, fresh: null }),
         newAt: (date: string, minute: number) => set({ fresh: { date, minute }, open: null }),
         close: () => set({ open: null, fresh: null }),
@@ -203,6 +211,8 @@ export function useReported(owner: string): readonly Reported[] {
 }
 
 export const refreshRuns = (): Promise<void> => store.refresh();
+/** An open run reads its detail again: a disconnected app leaves a handed-over run in the same state. */
+export const reloadRunDetail = (): void => store.detailsChanged();
 /** Open a run in the side panel; a coming slot (`id` null) opens its plan. */
 export const openRun = (run: Run): void => store.open(run);
 /** Close whatever the run panel shows: the open run or the form for a new one. */
@@ -221,6 +231,14 @@ export function useOpenRun(): Run | null {
         store.subscribe,
         () => store.read().open,
         () => null,
+    );
+}
+
+export function useRunRevision(): number {
+    return useSyncExternalStore(
+        store.subscribe,
+        () => store.read().revision,
+        () => 0,
     );
 }
 

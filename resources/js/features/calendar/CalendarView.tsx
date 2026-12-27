@@ -138,6 +138,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const reported = useReported(owner);
     const openedRun = useOpenRun();
     const [openedReport, setOpenedReport] = useState<Reported | null>(null);
+    // As the latest poll has it; the copy stands in once it is no longer among the days shown.
+    const shownReport = reported.find(({ id }) => id === openedReport?.id) ?? openedReport;
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
     const [weekday, setWeekday] = useState<number | null>(null);
     const chosen =
@@ -387,7 +389,11 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                 id="calendar-view"
                 role="tabpanel"
                 aria-labelledby={`tab-${view}`}
-                className={cx('flex min-h-0 flex-1 flex-col', view === 'calendar' && 'md:-mx-8')}
+                tabIndex={-1}
+                className={cx(
+                    'flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                    view === 'calendar' && 'md:-mx-8',
+                )}
             >
                 {view === 'calendar' ? (
                     <>
@@ -449,10 +455,10 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             {runsOn ? <RunPanel /> : null}
 
-            {openedReport === null ? null : (
+            {shownReport === null ? null : (
                 <ReportedPanel
-                    key={openedReport.id}
-                    schedule={openedReport}
+                    key={shownReport.id}
+                    schedule={shownReport}
                     timeZone={timeZone}
                     onClose={() => setOpenedReport(null)}
                 />

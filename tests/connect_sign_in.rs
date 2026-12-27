@@ -668,7 +668,13 @@ async fn a_reset_that_cannot_end_the_connections_changes_nothing(app: Applicatio
 }
 
 async fn register(app: &Application, redirect_uris: &[String]) -> TestResponse {
+    register_from(app, 1, redirect_uris).await
+}
+
+/// Registers an app from the nth network.
+async fn register_from(app: &Application, network: u8, redirect_uris: &[String]) -> TestResponse {
     app.post("/oauth/register")
+        .with_ip([203, 0, 113, network])
         .json(json!({ "client_name": "Notes", "redirect_uris": redirect_uris }))
         .await
 }
@@ -744,11 +750,11 @@ async fn strangers_cannot_fill_the_database_with_registrations(app: Application)
     let first = register(&app, &[notes.to_owned()]).await;
     let client_id = first.json()["client_id"].as_str().expect("a client_id").to_owned();
     let mut accepted = 1;
-    // Within the limit of one network all along: only the one for the whole installation can refuse these.
-    for _ in 0..30 {
+    // Within the limits of each network all along: only the one for the whole installation can refuse these.
+    for minute in 0..30 {
         app.travel(1.minute());
         for _ in 0..9 {
-            let status = register(&app, &[notes.to_owned()]).await.status();
+            let status = register_from(&app, 10 + minute, &[notes.to_owned()]).await.status();
             accepted += usize::from(status == 201);
         }
     }
@@ -760,9 +766,85 @@ async fn strangers_cannot_fill_the_database_with_registrations(app: Application)
 
     let question = authorize(&[("client_id", &client_id), ("redirect_uri", notes)]);
     app.get(&question).acting_as(&user).await.assert_ok();
-    app.travel(25.hours());
+    app.travel(8.days());
     grants::end_idle().await?;
     app.get(&question).acting_as(&user).await.assert_status(400);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn junk_registrations_do_not_keep_another_network_from_registering(app: Application) -> laravel::Result<()> {
+    app.freeze_second();
+    let notes = ["https://notes.example/back".to_owned()];
+
+    for _ in 0..15 {
+        app.travel(1.minute());
+        for _ in 0..10 {
+            register_from(&app, 1, &notes).await;
+        }
+    }
+    register_from(&app, 2, &notes).await.assert_created();
+
+    for network in 10..25 {
+        for _ in 0..10 {
+            register_from(&app, network, &[]).await.assert_status(400);
+        }
+    }
+    register_from(&app, 2, &notes).await.assert_created();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_app_that_never_connected_is_kept_for_a_week_and_while_it_signs_in(app: Application) -> laravel::Result<()> {
+    let user = person("owner@example.com").await?;
+    let notes = "https://notes.example/back";
+    let registered = register(&app, &[notes.to_owned()]).await;
+    let client_id = registered.json()["client_id"].as_str().expect("a client_id").to_owned();
+    let own = [("client_id", client_id.as_str()), ("redirect_uri", notes)];
+
+    app.travel(6.days());
+    grants::end_idle().await?;
+    app.get(authorize(&own)).acting_as(&user).await.assert_ok();
+
+    app.travel(2.days());
+    let request = asked(&app, &user, &authorize(&own)).await;
+    let code = answer(&press(&app, &user, &request, "true").await, "code").expect("a code");
+    grants::end_idle().await?;
+    pair(&app.post("/oauth/token").form(exchange(&code, &own)).await);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_app_is_kept_for_90_days_after_its_connection_ended(app: Application) -> laravel::Result<()> {
+    let user = person("owner@example.com").await?;
+    let notes = "https://notes.example/back";
+    let registered = register(&app, &[notes.to_owned()]).await;
+    let client_id = registered.json()["client_id"].as_str().expect("a client_id").to_owned();
+    let own = [("client_id", client_id.as_str()), ("redirect_uri", notes)];
+    let request = asked(&app, &user, &authorize(&own)).await;
+    let code = answer(&press(&app, &user, &request, "true").await, "code").expect("a code");
+    let tokens = pair(&app.post("/oauth/token").form(exchange(&code, &own)).await);
+
+    app.travel(80.days());
+    let renewed = [
+        ("grant_type", "refresh_token"),
+        own[0],
+        ("refresh_token", &tokens.refresh),
+    ];
+    pair(&app.post("/oauth/token").form(renewed).await);
+    app.travel(20.days());
+    let connection = Connection::live_of(&user).await?.remove(0);
+    grants::end(&user, &connection.id.to_string()).await?;
+
+    app.travel(89.days());
+    grants::end_idle().await?;
+    app.get(authorize(&own)).acting_as(&user).await.assert_ok();
+    app.travel(2.days());
+    grants::end_idle().await?;
+    app.get(authorize(&own)).acting_as(&user).await.assert_status(400);
 
     Ok(())
 }
