@@ -25,6 +25,8 @@ pub enum Reason {
     StopUnconfirmed,
     NotPickedUp,
     AppFailed,
+    NeedsPro,
+    NoMoney,
     Other,
 }
 
@@ -72,6 +74,10 @@ impl Reason {
             }
             Self::AppFailed => {
                 "Your app said that it could not do this work. Read what it sent back, then run it again."
+            }
+            Self::NeedsPro => "This run did not start because agent runs are part of Pro.",
+            Self::NoMoney => {
+                "This run did not start because its spending limit is more than the AI usage and credit that are left. Buy credits or lower the limit, then run it again."
             }
             Self::Other => "Something went wrong. Run it again.",
         }

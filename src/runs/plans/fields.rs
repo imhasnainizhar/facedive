@@ -7,6 +7,7 @@ use laravel::validation::{InvalidInput, Sometimes};
 use crate::models::{ClaudeRoutine, PowerKind, Repeats, RunPlan, User};
 use crate::planner::{self, OUTSIDE_CALENDAR};
 use crate::runs::clock::Schedule;
+use crate::runs::power;
 use crate::runs::{DEFAULT_SPEND_LIMIT_CENTS, INSTRUCTIONS_MAX, TITLE_MAX};
 
 #[laravel::input]
@@ -127,6 +128,9 @@ impl Fields {
                 }
                 Some(model) if model.chars().count() > 100 => {
                     errors.add("model", "Use at most 100 characters.");
+                }
+                Some(model) if !power::offers(fields.power, model) => {
+                    errors.add("model", "Choose one of the models on the list.");
                 }
                 Some(_) => {}
             }
