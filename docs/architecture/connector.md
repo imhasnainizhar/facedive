@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # The connector: MCP server and sign-in for apps
 
@@ -30,7 +30,33 @@ app ─ POST /mcp, Bearer token ─► connection ─► tool ─► planner ─
 | ai_changes (changed) | turn_id becomes nullable, connection_id added | exactly one of turn_id and connection_id set; unique (turn_id, position) stays | CON-13, 16 |
 | connect_calls | connection_id, fingerprint, item_kind, item_id, created_at | primary key (connection_id, fingerprint) | CON-15 |
 
-Later in the same milestone: `reported_schedules` (connection_id, name, when it runs in words, next_at, seen_at) and power `own_app` on run_plans and runs, with `connection_id`, `taken_at`.
+| reported_schedules | id, connection_id, name, runs_when, next_at null, seen_at | connection_id cascades; name 1 to 200; runs_when 1 to 200 | RUN-08, CON-23 |
+| run_plans, runs (changed) | power gains `own_app`; runs gains state `offered`, connection_id | with own_app: no model, limit or routine; `offered` only with own_app; connection_id only with own_app, set null when the connection goes; `offered` has check_at and no finished_at | CON-18, 19 |
+
+## Work in the person's own app
+```
+planned ─ its time ─► offered ─ take_due_work ─► running ─ finish_work ─► done | failed (app_failed)
+                        │ 2 hours                  │ 1 hour ─► handed_over ─ finish_work ─► done | failed
+                        └─► failed (not_picked_up) └ Stop ─► stopped
+```
+| Tool | Arguments | Answer |
+|---|---|---|
+| take_due_work | none | the oldest offered run: { run_id, title, instructions, planned_for } and how many are left, or "Nothing is due" |
+| finish_work | run_id, result (1 to 50,000 characters), failed? | saved; refused for a run this connection did not take, or one that was stopped |
+| report_schedules | schedules: [{ name, runs_when, next_at? }] | how many are shown |
+
+```ts
+type Power = ... | 'own_app'      // ready when the person has a live connection
+type RunState = ... | 'offered'   // "Waiting for your app"
+type ReasonCode = ... | 'not_picked_up' | 'app_failed'
+type Reported = { id: string; app: string; name: string; runsWhen: string; nextAt: string; seenAt: string }
+```
+GET /runs also answers `reported: Reported[]`, those whose next_at is in the days asked for. appSettings gains `reported: Reported[]` with every one, where nextAt may be null.
+
+- **Taking is one locked update** (`FOR UPDATE SKIP LOCKED`), so two apps asking at once never get the same work. A lost answer is not given again: the run ends as handed over (BR-CON-19), because doing it twice is worse.
+- **The driver claims an `own_app` slot like any other** and only moves it on when time runs out. It calls no provider, so `own_app` has no Power implementation. Overlap, Run now, Again, cancel and missed work as for every run.
+- **Rejected: showing it as `waiting`**, which means the person must act.
+
 
 ## Addresses
 | Method and path | Answer |

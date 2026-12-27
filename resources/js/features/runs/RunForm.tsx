@@ -60,6 +60,12 @@ const POWER_COPY: Record<Power, PowerCopy> = {
         needs: 'Needs a routine from your Claude app.',
         where: { href: '/settings/runs', label: 'Settings > Agent runs' },
     },
+    own_app: {
+        name: 'In my own app',
+        line: 'Waits until your app asks Facedive for due work. The app does it on your own plan and sends the result back.',
+        needs: 'Needs a connected app.',
+        where: { href: '/settings/apps', label: 'Settings > Connected apps' },
+    },
 };
 
 const START_MINUTES = Array.from({ length: 96 }, (_, index) => index * 15);
@@ -396,7 +402,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                             )}
                         </Row>
                     </>
-                ) : (
+                ) : power === 'claude_app' ? (
                     <Row label="Routine" error={errors.routineId}>
                         {({ id, describedBy, invalid }) => (
                             <SelectControl
@@ -416,7 +422,7 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
                             />
                         )}
                     </Row>
-                )}
+                ) : null}
 
                 <Row label={values.repeats === 'never' ? 'Day' : 'Starts on'} error={errors.date}>
                     {({ id, describedBy, invalid }) => (
@@ -470,7 +476,9 @@ export function RunForm({ target, seed, timeZone, onSaved }: Props) {
             ) : null}
             {creating ? (
                 <p className="mt-4 px-2 text-ui text-secondary">
-                    Runs work on their own, use your provider account and can cost money.
+                    {power === 'own_app'
+                        ? 'Your app does this on your own plan with it. If no app asks within two hours, the run fails.'
+                        : 'Runs work on their own, use your provider account and can cost money.'}
                 </p>
             ) : null}
 

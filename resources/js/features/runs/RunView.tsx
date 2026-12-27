@@ -93,6 +93,7 @@ export function RunView({ run, timeZone, onEdit }: Props) {
     const detail = loaded?.detail ?? null;
     const plan = loaded?.plan ?? null;
     const live = isLive(run.state);
+    const own = run.power === 'own_app';
     const link = webAddress(detail?.url ?? null);
     const repeats = plan !== null && plan.repeats !== 'never';
     const model = detail?.model ?? plan?.model ?? null;
@@ -201,7 +202,30 @@ export function RunView({ run, timeZone, onEdit }: Props) {
 
             {run.state === 'handed_over' ? (
                 <p className="px-2 text-ui text-secondary">
-                    Handed over to your Claude app. Facedive cannot see whether it finished.
+                    {own
+                        ? 'Your app took this and has not sent a result back. It can still send one, and the run then shows as done.'
+                        : 'Handed over to your Claude app. Facedive cannot see whether it finished.'}
+                </p>
+            ) : null}
+            {own && run.state === 'offered' ? (
+                <p className="px-2 text-ui text-secondary">
+                    Your app gets this the next time it asks for due work. If none asks within two hours of its time,
+                    the run fails.
+                </p>
+            ) : null}
+            {own && run.state === 'running' && !run.stopping ? (
+                <p className="px-2 text-ui text-secondary">
+                    Your app has this. The result shows here when it sends it.
+                </p>
+            ) : null}
+            {own && isLive(run.state) ? (
+                <p className="px-2 text-ui text-secondary">
+                    Stop ends this run in Facedive. Facedive cannot stop your app itself.
+                </p>
+            ) : null}
+            {own && run.state === 'stopped' ? (
+                <p className="px-2 text-ui text-secondary">
+                    Stopped in Facedive. If your app had already started, Facedive could not stop the app itself.
                 </p>
             ) : null}
             {run.state === 'waiting' && !run.stopping && detail !== null ? (
@@ -262,9 +286,14 @@ export function RunView({ run, timeZone, onEdit }: Props) {
             {detail?.result !== null && detail?.result !== undefined && detail.result.trim() !== '' ? (
                 <section className="flex flex-col gap-1">
                     <h3 className="px-2 text-ui font-medium text-secondary">Result</h3>
-                    <div className="px-2">
-                        <AnswerText text={detail.result} />
-                    </div>
+                    {own ? (
+                        // Another program wrote this: shown exactly as it came, with no links or formatting.
+                        <p className="whitespace-pre-wrap break-words px-2 text-ui text-text">{detail.result}</p>
+                    ) : (
+                        <div className="px-2">
+                            <AnswerText text={detail.result} />
+                        </div>
+                    )}
                 </section>
             ) : null}
 
