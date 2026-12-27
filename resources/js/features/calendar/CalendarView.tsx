@@ -19,7 +19,7 @@ import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
-import { editTarget, newDraft } from './form';
+import { editTarget, newDraft, seenOf } from './form';
 import type { Draft, FormValues, PanelTarget } from './form';
 import { groupTasks, reportedRows, runRows, suggestedRunMinute } from './groups';
 import { ItemPanel } from './ItemPanel';
@@ -30,7 +30,7 @@ import { buildWeek } from './placement';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
-import type { CalendarProps, Reported, Run, SharedProps } from '@/types';
+import type { CalendarProps, Event, Reported, Run, SharedProps } from '@/types';
 
 export type CalendarMode = 'calendar' | 'list';
 
@@ -318,13 +318,19 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         void data.update('task', id, { status: task.status === 'done' ? 'todo' : 'done' }).then(report);
     }
 
-    function saveItem<K extends ItemKind>(kind: K, item: ItemOf[K], values: FormValues): Promise<Outcome> {
-        return data.update(kind, item.id, KINDS[kind].form.patch(item, values, timeZone));
+    function saveItem<K extends ItemKind>(
+        kind: K,
+        item: ItemOf[K],
+        values: FormValues,
+        seen: Event | null,
+    ): Promise<Outcome> {
+        const patch = KINDS[kind].form.patch(item, values, timeZone);
+        return data.update(kind, item.id, patch, seen === null ? undefined : seenOf(seen, patch));
     }
 
-    async function submit({ key, kind, target }: Draft, values: FormValues): Promise<Outcome> {
+    async function submit({ key, kind, target }: Draft, values: FormValues, seen: Event | null): Promise<Outcome> {
         const outcome = await (target.mode === 'edit'
-            ? saveItem(target.kind, target.item, values)
+            ? saveItem(target.kind, target.item, values, seen)
             : data.create(kind, key, KINDS[kind].form.fields(values, timeZone)));
         // A draft that was kept after a refusal and is saved now, perhaps with its panel gone, must not come back.
         if (outcome.ok) data.dropDraft(key);

@@ -8,6 +8,8 @@ import type { Failure, Outcome } from '@/lib/http';
 import type { Event, Limit, Tag, Task } from '@/types';
 
 export { GONE };
+/** The code of an event save refused because Google holds a later change (BR-GOO-06). */
+export const CHANGED_IN_GOOGLE = 'changed_in_google';
 export type { Failure, Outcome };
 
 const TAGS: readonly string[] = ['work', 'personal', 'admin', 'health'];
@@ -94,6 +96,17 @@ async function oneEvent(sending: Promise<Outcome<unknown>>): Promise<Outcome<Sav
         : unexpected();
 }
 
+/** Google's version of the event, when the save was refused for it. */
+export function googleVersion({ body }: Failure): Event | null {
+    return isRecord(body) && body.code === CHANGED_IN_GOOGLE && isEvent(body.item) ? body.item : null;
+}
+
+function inOurWords<T>(result: Outcome<T>): Outcome<T> {
+    if (result.ok || googleVersion(result) === null) return result;
+    const message = 'This event was changed since you opened it. The newer version is shown now.';
+    return { ...result, code: CHANGED_IN_GOOGLE, message };
+}
+
 async function nothing(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
     const result = await sending;
     return result.ok ? { ok: true, value: undefined } : result;
@@ -101,7 +114,8 @@ async function nothing(sending: Promise<Outcome<unknown>>): Promise<Outcome> {
 
 type KindApi<K extends ItemKind> = {
     create: (key: string, fields: FieldsOf[K]) => Promise<Outcome<Saved<ItemOf[K]>>>;
-    update: (id: string, patch: PatchOf[K]) => Promise<Outcome<Saved<ItemOf[K]>>>;
+    /** `seen`: what an event held, field for field of the patch, when the person was shown it. */
+    update: (id: string, patch: PatchOf[K], seen?: Partial<EventFields>) => Promise<Outcome<Saved<ItemOf[K]>>>;
     remove: (id: string) => Promise<Outcome>;
     restore: (id: string) => Promise<Outcome<Saved<ItemOf[K]>>>;
 };
@@ -116,7 +130,10 @@ export const itemApi: ItemApi = {
     },
     event: {
         create: (key, fields) => oneEvent(send('POST', '/events', { key, ...fields })),
-        update: (id, patch) => oneEvent(send('PATCH', `/events/${id}`, patch)),
+        update: async (id, patch, seen) => {
+            const body = seen === undefined ? patch : { ...patch, seen };
+            return inOurWords(await oneEvent(send('PATCH', `/events/${id}`, body)));
+        },
         remove: (id) => nothing(send('DELETE', `/events/${id}`)),
         restore: (id) => oneEvent(send('POST', `/events/${id}/restore`)),
     },

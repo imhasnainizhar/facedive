@@ -1,8 +1,8 @@
 // The person's changes to tasks and events: shown at once, sent one at a time per item, settled by the answer. It
 // lives above the page, so a change, its Undo and what a person typed outlast a move to another page.
 
-import { GONE, itemApi } from './api';
-import type { Failure, FieldsOf, ItemApi, Outcome, PatchOf } from './api';
+import { GONE, googleVersion, itemApi } from './api';
+import type { EventFields, Failure, FieldsOf, ItemApi, Outcome, PatchOf } from './api';
 import { begin, isGone, learn, settle } from './changes';
 import type { Change, FileChange, Overlay } from './changes';
 import type { Draft } from './form';
@@ -94,11 +94,18 @@ export function createStore({
         return request;
     }
 
-    function update<K extends ItemKind>(kind: K, id: string, patch: PatchOf[K]): Promise<Outcome> {
+    function update<K extends ItemKind>(
+        kind: K,
+        id: string,
+        patch: PatchOf[K],
+        seen?: Partial<EventFields>,
+    ): Promise<Outcome> {
         if (Object.keys(patch).length === 0) return Promise.resolve(OK);
         return run(kind, id, { type: 'patch', patch: KINDS[kind].form.drawnPatch(patch) }, async (real) => {
-            const saved = await api[kind].update(real, patch);
+            const saved = await api[kind].update(real, patch, seen);
             if (saved.ok) return { outcome: OK, row: saved.value.item };
+            const theirs = googleVersion(saved);
+            if (theirs !== null) applyFromAgent('event', theirs.id, theirs);
             return saved.code === GONE ? { outcome: saved, row: null } : { outcome: saved };
         });
     }
@@ -136,7 +143,10 @@ export function createStore({
         });
     }
 
-    /** The agent changed an item, or removed it (row null): shown at once, under whatever the person has not saved. */
+    /**
+     * The server says what an item is now, or that it is gone (row null), outside the answer to a save: shown at once,
+     * under whatever the person has not saved.
+     */
     function applyFromAgent<K extends ItemKind>(kind: K, id: string, row: ItemOf[K] | null): void {
         if (closed) return;
         setChanges(kind, learn<ItemOf[K]>(state.changes[kind], { id: realId(id), row, at: tick() }));
