@@ -19,7 +19,6 @@ use crate::models::{AiKey, ClaudeRoutine, Connection, PowerKind, Provider, User}
 pub const DEFAULT_SPEND_LIMIT_CENTS: i32 = 200;
 
 /// The longest a title may be, and the longest instructions, after surrounding spaces are removed (BR-RUN-09).
-pub const TITLE_MAX: usize = 200;
 pub const INSTRUCTIONS_MAX: usize = 10_000;
 
 pub fn now() -> Timestamp {

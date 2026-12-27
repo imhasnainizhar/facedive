@@ -18,7 +18,7 @@ use crate::models::{TaskCreation, User};
 pub use done::{DoneCursor, DonePage};
 pub use trash::{TRASH_DAYS, purge_trash, trash_cutoff};
 
-/// The longest title of a task or an event.
+/// The longest title of a task, an event or a run.
 pub const TITLE_MAX: usize = 200;
 
 /// New tasks a Basic person may create in one calendar month (BR-TSK-08).
@@ -33,6 +33,13 @@ pub const OUTSIDE_CALENDAR: &str = "Choose a date from 1900 to 2199.";
 
 pub fn in_calendar(day: Date) -> bool {
     (FIRST_DAY..=LAST_DAY).contains(&day)
+}
+
+/// A minute of the day as `HH:MM`.
+pub fn clock(minute: impl Into<i32>) -> String {
+    let minute = minute.into();
+
+    format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
 /// A change as it was and as it is now, for callers that must record or undo it.
