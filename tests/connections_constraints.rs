@@ -187,7 +187,6 @@ async fn the_database_refuses_what_the_slack_and_google_tables_forbid(_app: Appl
         );
     }
 
-    // Removing the task takes its files with it.
     db::query!("DELETE FROM tasks").statement().await?;
     let files = db::query!("SELECT count(*) FROM task_files").scalar::<i64>().await?;
     assert_eq!(files, Some(0));

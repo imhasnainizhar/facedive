@@ -1,5 +1,4 @@
-//! Both calendars against a Google in memory: nothing doubled, nothing lost, whatever goes wrong on the way.
-
+mod common;
 #[path = "common/stand_in_google.rs"]
 mod stand_in_google;
 
@@ -7,10 +6,13 @@ use std::future::poll_fn;
 use std::pin::pin;
 use std::task::Poll;
 
+use app::agent::changes;
+use app::agent::tools::{self, ItemRef};
 use app::google::sync::{lease_next, step};
-use app::models::{Event, EventSource, GoogleAccount, User};
+use app::models::{ConnectionTrouble, Event, EventSource, GoogleAccount, ItemKind, Task, User};
+use app::planner::purge_trash;
 use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager};
+use laravel::db::{self, AssertSqlSafe, DatabaseManager};
 use laravel::foundation::ApplicationBuilder;
 use laravel::model::{create, update};
 use laravel::str::uuid7;
@@ -43,12 +45,12 @@ async fn connect(user: &User) -> laravel::Result<GoogleAccount> {
         access_token: "access-0",
         refresh_token: "refresh-1",
         expires_at: laravel::now().timestamp() + 24.hours(),
-        sync_at: laravel::now().timestamp(),
+        next_sync_at: laravel::now().timestamp(),
     })
     .await
 }
 
-/// A connected person at `NOW`, already synced once with an empty calendar.
+/// A person connected at `NOW`, not yet synced.
 async fn connected(app: &Application) -> laravel::Result<(User, Google)> {
     app.travel_to(at(NOW));
     let user = User::factory().create().await?;
@@ -60,7 +62,7 @@ async fn connected(app: &Application) -> laravel::Result<(User, Google)> {
 /// The next sync, a minute after whatever happened last.
 async fn sync(app: &Application) -> laravel::Result<()> {
     app.travel(1.minutes());
-    update!(GoogleAccount::query() { sync_at: laravel::now().timestamp() }).await?;
+    update!(GoogleAccount::query() { next_sync_at: laravel::now().timestamp() }).await?;
     if let Some(account) = lease_next().await? {
         step(account).await?;
     }
@@ -98,7 +100,6 @@ async fn told(app: &Application, user: &User) -> usize {
         .len()
 }
 
-/// Live events by title, as both the calendar and the agent see them.
 async fn live() -> laravel::Result<Vec<Event>> {
     Event::query()
         .filter(Event::deleted_at.is_null())
@@ -133,14 +134,13 @@ async fn our_own_push_does_not_come_back_as_a_change_and_changes_go_both_ways(ap
     let after = live().await?.remove(0);
     assert_eq!((after.updated_at, google.now().writes), (pushed.updated_at, writes));
 
-    // From here to there, the time alone.
     edit(&app, &user, &id, json!({ "startsAt": "2027-03-11T10:30:00Z" }))
         .await
         .assert_ok();
     sync(&app).await?;
     assert_eq!(google.live()[0]["start"]["dateTime"], "2027-03-11T10:30:00Z");
 
-    // From there to here: a change, a new event and a deletion.
+    // From there to here: a change and a new event.
     google.put(&google_id(&id), json!({ "summary": "Review, renamed" }));
     google.put(
         "dentist",
@@ -170,7 +170,6 @@ async fn our_own_push_does_not_come_back_as_a_change_and_changes_go_both_ways(ap
     sync(&app).await?;
     assert!(google.live().is_empty());
 
-    // Undo brings the same one back.
     app.post(format!("/events/{dentist}/restore"))
         .acting_as(&user)
         .await
@@ -325,7 +324,6 @@ async fn expired_access_is_renewed_in_the_middle_and_withdrawn_access_is_said(ap
     sync(&app).await?;
     assert_eq!(titles().await?, ["Review, moved"], "what was here must stay");
 
-    // Connected again: the change that waited arrives, and nothing is doubled.
     google.now().withdrawn = false;
     sign_in(&app, &user).await;
     sync(&app).await?;
@@ -648,7 +646,7 @@ async fn at_the_same_time(app: &Application) -> laravel::Result<()> {
     let (user, google) = connected(app).await?;
     let _http = google.answer();
 
-    // Two ticks: one of them gets the account, the event is made once.
+    // Four ticks at once: one gets the account, the event is made once.
     let id = review(app, &user).await;
     let tick = async || {
         while let Some(account) = lease_next().await? {
@@ -686,7 +684,7 @@ async fn at_the_same_time(app: &Application) -> laravel::Result<()> {
     );
     google.now().forgotten = u64::MAX;
     app.travel(1.minutes());
-    update!(GoogleAccount::query() { sync_at: laravel::now().timestamp() }).await?;
+    update!(GoogleAccount::query() { next_sync_at: laravel::now().timestamp() }).await?;
     interrupted(
         || google.now().full_reads == 2,
         async || {
@@ -698,6 +696,309 @@ async fn at_the_same_time(app: &Application) -> laravel::Result<()> {
     assert_eq!(titles().await?, ["Third"]);
     assert_eq!(GoogleAccount::query().count().await?, 0);
     assert_eq!(told(app, &user).await, 0);
+
+    // A step that lost its lease while Google refused its token leaves the count of tries alone.
+    connect(&user).await?;
+    google.now().access = "another".to_owned();
+    interrupted(
+        || google.now().refused == 1,
+        async || {
+            update!(GoogleAccount::query() { lease_until: None::<Timestamp> }).await?;
+            Ok(())
+        },
+    )
+    .await?;
+    let tries: i16 = live().await?.iter().map(|event| event.push_tries).sum();
+    assert_eq!(tries, 1);
+
+    Ok(())
+}
+
+async fn connection(app: &Application, user: &User) -> Value {
+    let shown = app.get("/settings/connections").acting_as(user).await;
+
+    shown
+        .assert_inertia()
+        .prop("connectionSettings.google")
+        .expect("the connection")
+        .clone()
+}
+
+fn guests() -> Value {
+    json!({ "attendees": [{ "self": true }, { "email": "bob@example.com" }] })
+}
+
+#[laravel::test(app = google_app)]
+async fn an_event_that_got_guests_since_is_left_and_the_rest_is_undone(app: Application) -> laravel::Result<()> {
+    app.travel_to(at(NOW));
+    let (user, agent) = common::agent_for("ada@example.com").await?;
+    connect(&user).await?;
+    let google = Google::new();
+    let _http = google.answer();
+    let day = || "2027-03-11".to_owned();
+    tools::add_task(&agent, "Pack".into(), Some(day()), None, None, None).await?;
+    let added = tools::add_event(&agent, "Review".into(), day(), "10:00".into(), None, "11:00".into()).await?;
+    let id = common::id_of(&added);
+    sync(&app).await?;
+    let ask = ItemRef {
+        kind: ItemKind::Event,
+        id: id.clone(),
+    };
+    tools::ask_to_delete(&agent, vec![ask]).await?;
+    google.put(&google_id(&id), guests());
+    sync(&app).await?;
+
+    let question = changes::for_turn(agent.turn_id).await?.pop().expect("the question");
+    let refused = changes::answer(&user, &question.id.to_string(), true)
+        .await
+        .expect_err("read-only");
+    assert_eq!(refused.status().as_u16(), 409);
+    let undone = changes::undo_all(&user, &agent.turn_id.to_string()).await?;
+    assert_eq!((undone.changes.len(), undone.left), (1, 1));
+    assert_eq!(Task::query().filter(Task::deleted_at.is_null()).count().await?, 0);
+    assert_eq!(titles().await?, ["Review"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_connected_app_cannot_change_a_read_only_google_event(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+    let mut meeting = timed("Planning", "2027-03-12T14:00:00Z", "2027-03-12T15:00:00Z");
+    meeting["attendees"] = guests()["attendees"].clone();
+    google.put("meeting", meeting);
+    sync(&app).await?;
+    let (_, token) = common::app_of(&user, "Claude").await?;
+    let id = live().await?.remove(0).id;
+
+    let change = json!({ "id": id, "title": "Mine" });
+    let (answer, refused) = common::tool(&app, &token, "edit_event", change).await;
+    assert!(refused, "{answer}");
+    sync(&app).await?;
+    assert_eq!(
+        (google.titles(), titles().await?),
+        (vec!["Planning".to_owned()], vec!["Planning".to_owned()])
+    );
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_read_only_event_says_why_and_one_without_an_organizer_is_read_only(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+    let put = |title: &str, fields: Value| {
+        google.put(title, timed(title, "2027-03-12T10:00:00Z", "2027-03-12T11:00:00Z"));
+        google.put(title, fields);
+    };
+    put(
+        "birthday",
+        json!({ "eventType": "birthday", "recurringEventId": "born" }),
+    );
+    put("guests", guests());
+    put("mine", json!({}));
+    put("nobody", json!({ "organizer": null }));
+    put("repeats", json!({ "recurringEventId": "weekly" }));
+    put("theirs", json!({ "organizer": { "email": "bob@example.com" } }));
+    sync(&app).await?;
+
+    let page = app.get("/calendar?week=2027-03-12").acting_as(&user).await;
+    let page = page.assert_inertia();
+    let mut shown: Vec<(String, bool, Value)> = page
+        .prop("events")
+        .and_then(Value::as_array)
+        .expect("events")
+        .iter()
+        .map(|event| {
+            (
+                event["title"].as_str().unwrap_or_default().to_owned(),
+                event["editable"] == true,
+                event["readOnlyWhy"].clone(),
+            )
+        })
+        .collect();
+    shown.sort_by(|a, b| a.0.cmp(&b.0));
+    let expected = [
+        ("birthday", false, json!("birthday")),
+        ("guests", false, json!("guests")),
+        ("mine", true, Value::Null),
+        ("nobody", false, Value::Null),
+        ("repeats", false, json!("repeats")),
+        ("theirs", false, json!("not_yours")),
+    ]
+    .map(|(title, editable, why)| (title.to_owned(), editable, why));
+    assert_eq!(shown, expected);
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn only_a_403_that_means_lost_consent_ends_the_connection(app: Application) -> laravel::Result<()> {
+    for (reason, lost, sentences) in [
+        ("accessNotConfigured", false, 1),
+        ("somethingNew", false, 0),
+        ("insufficientPermissions", true, 0),
+    ] {
+        let (user, google) = connected(&app).await?;
+        let _http = google.answer();
+
+        google.now().forbidden = Some(reason);
+        sync(&app).await?;
+        assert_eq!(connection(&app, &user).await["trouble"], lost, "{reason}");
+        assert_eq!(told(&app, &user).await, sentences, "{reason}");
+
+        // Once it is over, the sync goes on by itself unless access was lost.
+        google.now().forbidden = None;
+        google.put("fair", timed("Fair", "2027-03-12T10:00:00Z", "2027-03-12T11:00:00Z"));
+        app.travel(20.minutes());
+        sync(&app).await?;
+        assert_eq!(titles().await?.len(), usize::from(!lost), "{reason}");
+
+        user.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_token_that_cannot_be_read_stops_nobody_else(app: Application) -> laravel::Result<()> {
+    let (ada, google) = connected(&app).await?;
+    let _http = google.answer();
+    let bob = User::factory().create().await?;
+    connect(&bob).await?;
+    let id = ada.id;
+    db::query!("UPDATE google_accounts SET access = 'sealed-before', refresh = 'sealed-before' WHERE user_id = {id}")
+        .statement()
+        .await?;
+    let workspace = uuid7();
+    db::query!(
+        "INSERT INTO slack_workspaces (id, team_id, team_name, bot_user_id, token)
+         VALUES ({workspace}, 'T1', 'Acme', 'B1', 'sealed-before')"
+    )
+    .statement()
+    .await?;
+    db::query!("INSERT INTO slack_links (user_id, workspace_id, slack_user_id) VALUES ({id}, {workspace}, 'U1')")
+        .statement()
+        .await?;
+    review(&app, &bob).await;
+
+    while let Some(account) = lease_next().await? {
+        step(account).await?;
+    }
+
+    assert_eq!(google.titles(), ["Review"]);
+    assert_eq!(connection(&app, &ada).await["trouble"], true);
+    app.delete("/google").acting_as(&ada).await.assert_no_content();
+    assert_eq!(GoogleAccount::query().count().await?, 1);
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_deletion_google_has_not_had_outlives_the_trash(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+    let id = review(&app, &user).await;
+    sync(&app).await?;
+    update!(GoogleAccount::query() { trouble: Some(ConnectionTrouble::AccessLost) }).await?;
+    app.delete(format!("/events/{id}"))
+        .acting_as(&user)
+        .await
+        .assert_no_content();
+
+    app.travel((31 * 24).hours());
+    purge_trash().await?;
+    sign_in(&app, &user).await;
+    sync(&app).await?;
+
+    assert!(google.live().is_empty() && live().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_creation_google_refuses_is_said_once(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+    google.now().no_inserts = true;
+    review(&app, &user).await;
+
+    sync(&app).await?;
+    assert_eq!(told(&app, &user).await, 1);
+    app.travel(61.minutes());
+    sync(&app).await?;
+    assert_eq!((told(&app, &user).await, google.now().writes), (0, 0));
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn access_is_not_given_back_while_a_connection_of_the_same_google_person_stays(
+    app: Application,
+) -> laravel::Result<()> {
+    let (ada, google) = connected(&app).await?;
+    let _http = google.answer();
+
+    // The box for events left empty, on a page that still offered to connect.
+    google.now().scope = "openid email".to_owned();
+    sign_in(&app, &ada).await;
+    // Another account connected to the same Google person disconnects.
+    let other = User::factory().create().await?;
+    connect(&other).await?;
+    app.delete("/google").acting_as(&other).await.assert_no_content();
+    assert_eq!(google.now().revoked, [""; 0]);
+
+    app.delete("/google").acting_as(&ada).await.assert_no_content();
+    assert_eq!(google.now().revoked, ["refresh-1"]);
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_series_deleted_in_google_takes_its_days_with_it(app: Application) -> laravel::Result<()> {
+    let (_, google) = connected(&app).await?;
+    let _http = google.answer();
+    for date in ["20270311", "20270312"] {
+        let mut day = timed("Standup", "2027-03-11T10:00:00Z", "2027-03-11T11:00:00Z");
+        day["recurringEventId"] = json!("standup");
+        google.put(&format!("standup_{date}"), day);
+    }
+    sync(&app).await?;
+
+    google.cancel("standup");
+    sync(&app).await?;
+
+    assert!(live().await?.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_wake_during_a_step_makes_it_end_due_again(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+
+    let account = lease_next().await?.expect("due");
+    told(&app, &user).await;
+    step(account).await?;
+
+    assert!(lease_next().await?.is_some());
+
+    Ok(())
+}
+
+#[laravel::test(app = google_app)]
+async fn a_wake_does_not_cut_the_pause_after_no_answer(app: Application) -> laravel::Result<()> {
+    let (user, google) = connected(&app).await?;
+    let _http = google.answer();
+    google.now().silent = true;
+    sync(&app).await?;
+
+    told(&app, &user).await;
+    assert!(lease_next().await?.is_none());
+    app.travel(1.minutes());
+    assert!(lease_next().await?.is_some());
 
     Ok(())
 }

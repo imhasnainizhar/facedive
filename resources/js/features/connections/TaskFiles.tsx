@@ -1,14 +1,15 @@
-// The Drive files of one task: open, remove, attach. Each change is sent at once; there is nothing to save.
+// Each change is sent at once; there is nothing to save.
 
 import { usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, useToast } from '@/components/ui';
 import { Spinner } from '@/components/ui/Spinner';
 import type { Outcome } from '@/lib/http';
-import type { Integrations, SharedProps, TaskFile } from '@/types';
-import { googleLink, loadConnections } from './api';
+import type { SharedProps, TaskFile } from '@/types';
+import { googleLink } from './api';
 import type { NewTaskFile } from './api';
 import { PickerProblem, pickDriveFile } from './picker';
+import { useConnections } from './useConnections';
 
 /** The most files one task holds (BR-DRV-01). */
 const MAX_FILES = 10;
@@ -21,38 +22,17 @@ type Props = {
     onDetach: (fileId: string) => Promise<Outcome>;
 };
 
-/** Whether this person may attach here, asked when a task is opened. Null while unknown. */
-function useDrive(): { drive: Integrations['drive']; failed: boolean; retry: () => void } | null {
-    const page = usePage<SharedProps>();
-    const paused = page.props.user?.plan === 'basic';
-    const [state, setState] = useState<{ drive: Integrations['drive']; failed: boolean } | null>(null);
-    const [attempt, setAttempt] = useState(0);
-    const version = page.version ?? null;
-
-    useEffect(() => {
-        if (paused) return;
-        let current = true;
-        void loadConnections(version).then((result) => {
-            if (!current) return;
-            setState(result.ok ? { drive: result.value.drive, failed: false } : { drive: null, failed: true });
-        });
-        return () => {
-            current = false;
-        };
-    }, [paused, version, attempt]);
-
-    if (paused || state === null) return null;
-    return {
-        ...state,
-        retry: () => {
-            setState(null);
-            setAttempt((count) => count + 1);
-        },
-    };
+/** The focus fell to the page (Google's window took it, or its button is gone): it goes to `target`. */
+function returnFocus(target: () => HTMLElement | null) {
+    setTimeout(() => {
+        if (document.activeElement === document.body) target()?.focus();
+    }, 0);
 }
 
 export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
-    const found = useDrive();
+    // Asked when a task is opened; on Basic nobody is asked.
+    const paused = usePage<SharedProps>().props.user?.plan === 'basic';
+    const connections = useConnections(!paused);
     const toast = useToast();
     const [busy, setBusy] = useState<'opening' | 'attaching' | null>(null);
     const [removing, setRemoving] = useState<readonly string[]>([]);
@@ -60,6 +40,7 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
     const [said, setSaid] = useState('');
     const open = useRef(true);
     const box = useRef<HTMLElement>(null);
+    const attachButton = useRef<HTMLButtonElement>(null);
 
     useEffect(() => {
         open.current = true;
@@ -68,7 +49,9 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
         };
     }, []);
 
-    const drive = found?.drive?.ready === true ? found.drive : null;
+    const found = paused ? null : (connections.value?.drive ?? null);
+    const drive = found?.ready === true ? found : null;
+    const failed = !paused && connections.failure !== null;
     const full = files.length >= MAX_FILES;
 
     function refused(message: string) {
@@ -85,15 +68,16 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
             const picked = await pickDriveFile(drive, () => open.current);
             if (picked !== null) {
                 setBusy('attaching');
-                const known = files.length;
                 const result = await onAttach(picked);
                 if (!result.ok) refused(result.message);
-                else if (open.current) setSaid(known < MAX_FILES ? `${picked.name} attached` : '');
+                else if (open.current) setSaid(`${picked.name} attached`);
             }
         } catch (problem) {
             refused(problem instanceof PickerProblem ? problem.message : 'Could not open Google Drive. Try again.');
         }
-        if (open.current) setBusy(null);
+        if (!open.current) return;
+        setBusy(null);
+        returnFocus(() => attachButton.current ?? box.current);
     }
 
     async function remove(file: TaskFile) {
@@ -105,21 +89,21 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
             if (result.ok) {
                 setSaid(`${file.name} removed`);
                 // The row and its button are gone; the focus stays in the list.
-                if (document.activeElement === document.body) box.current?.focus();
+                returnFocus(() => box.current);
             }
         }
         if (!result.ok) refused(result.message);
     }
 
     const canAttach = drive !== null;
-    if (files.length === 0 && !canAttach && found?.failed !== true) return null;
+    if (files.length === 0 && !canAttach && !failed) return null;
 
     return (
         <section
             ref={box}
             tabIndex={-1}
             aria-label="Files"
-            className="mx-4 mb-8 flex flex-col gap-1 border-t border-hairline pt-4 outline-none focus-visible:outline-2 focus-visible:outline-accent-text sm:mx-8"
+            className="mx-4 mb-8 flex flex-col gap-1 border-t border-hairline pt-4 focus-visible:outline-2 focus-visible:outline-accent-text sm:mx-8"
         >
             <h3 className="px-2 text-small font-medium text-secondary">Files</h3>
             {files.length === 0 ? null : (
@@ -162,7 +146,7 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
             )}
             {canAttach && !full ? (
                 <div className="mt-1">
-                    <Button variant="text" loading={busy !== null} onClick={() => void attach()}>
+                    <Button ref={attachButton} variant="text" loading={busy !== null} onClick={() => void attach()}>
                         {busy === null ? <Icon name="plus" size={14} /> : null}
                         {busy === null ? 'Attach from Drive' : busy === 'opening' ? 'Opening Drive' : 'Attaching'}
                     </Button>
@@ -171,10 +155,10 @@ export function TaskFiles({ files, title, onAttach, onDetach }: Props) {
             {canAttach && full ? (
                 <p className="px-2 text-small text-secondary">A task holds at most {MAX_FILES} files.</p>
             ) : null}
-            {found?.failed ? (
+            {failed ? (
                 <div className="flex flex-wrap items-center gap-2 px-2">
                     <p className="text-small text-secondary">Could not check Google Drive.</p>
-                    <Button variant="text" onClick={found.retry}>
+                    <Button variant="text" onClick={connections.retry}>
                         Try again
                     </Button>
                 </div>

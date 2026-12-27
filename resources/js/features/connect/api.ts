@@ -3,7 +3,7 @@
 
 import { isChange } from '@/features/agent/api';
 import { isListedReport } from '@/features/runs/api';
-import { isDate, isRecord, isString, send, unexpected } from '@/lib/http';
+import { isDate, isRecord, isString, loadPageProps, send, unexpected } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
 import type { AppChange, AppSettingsProps, Connection } from '@/types';
 
@@ -53,12 +53,10 @@ export type ConnectApi = {
 
 export const connectApi: ConnectApi = {
     loadApps: async (version, after) => {
-        const headers: Record<string, string> = { 'X-Inertia': 'true' };
-        if (version !== null) headers['X-Inertia-Version'] = version;
         const query = after === undefined ? '' : `?after=${encodeURIComponent(after)}`;
-        const result = await send('GET', `/settings/apps${query}`, undefined, { headers });
+        const result = await loadPageProps(`/settings/apps${query}`, version);
         if (!result.ok) return result;
-        const apps = parseAppSettings(result.value);
+        const apps = parseAppSettings({ props: result.value });
         return apps === null ? unexpected : { ok: true, value: apps };
     },
     disconnect: async (id) => {

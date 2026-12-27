@@ -53,6 +53,12 @@ export async function done(sending: Promise<Outcome<unknown>>): Promise<Outcome>
     return result.ok ? { ok: true, value: undefined } : result;
 }
 
+/** A page's props as data, for whoever is not on it. `version` is the asset version of the page that asks. */
+export function loadPageProps(path: string, version: string | null): Promise<Outcome<Record<string, unknown>>> {
+    const headers = { 'X-Inertia': 'true', ...(version === null ? {} : { 'X-Inertia-Version': version }) };
+    return checked(send('GET', path, undefined, { headers }), ({ props }) => (isRecord(props) ? props : null));
+}
+
 export function xsrfToken(): string {
     const match = /(?:^|; )XSRF-TOKEN=([^;]*)/.exec(document.cookie);
     return match?.[1] === undefined ? '' : decodeURIComponent(match[1]);

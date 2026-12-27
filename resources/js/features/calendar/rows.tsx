@@ -11,7 +11,7 @@ import type { PropertyIcon } from './icons';
 import type { ItemKind } from './kinds';
 import { TAG_LABEL, TAGS } from './tints';
 import { googleLink } from '@/features/connections/api';
-import type { Tag } from '@/types';
+import type { Event, Tag } from '@/types';
 
 type RowsProps = {
     values: FormValues;
@@ -188,7 +188,7 @@ function TaskRows(props: RowsProps) {
 
 const OUTPUT_CLASSES = 'block px-2 py-[7px] text-ui text-text pointer-coarse:py-3';
 
-/** An event that fills whole days has days to choose, and no time or length. */
+/** An all-day event has a first day to choose; how many days it covers is only shown. */
 function AllDayRows({ values, errors, readOnly, change }: RowsProps) {
     const days = values.days ?? 1;
 
@@ -222,8 +222,16 @@ function EventRows(props: RowsProps) {
     return props.values.days === undefined ? <WhenRows {...props} optional={false} /> : <AllDayRows {...props} />;
 }
 
+const ONLY_IN_GOOGLE = 'can only be changed in Google Calendar.';
+const READ_ONLY_WORDS: Record<NonNullable<Event['readOnlyWhy']>, string> = {
+    repeats: `This event repeats, so it ${ONLY_IN_GOOGLE}`,
+    guests: `This event has guests, so it ${ONLY_IN_GOOGLE}`,
+    not_yours: `This event is someone else\u2019s, so it ${ONLY_IN_GOOGLE}`,
+    birthday: `This is a birthday, so it ${ONLY_IN_GOOGLE}`,
+};
+
 /** Where an event from Google opens, and why it cannot be changed here when it cannot (BR-GOO-03, 04). */
-export function GoogleSource({ link, editable }: { link: string | null; editable: boolean }) {
+export function GoogleSource({ link, editable, readOnlyWhy }: Pick<Event, 'link' | 'editable' | 'readOnlyWhy'>) {
     const safe = googleLink(link);
 
     return (
@@ -248,7 +256,7 @@ export function GoogleSource({ link, editable }: { link: string | null; editable
             </Property>
             {editable ? null : (
                 <p className="mt-2 px-2 text-small text-secondary">
-                    This event can only be changed in Google Calendar.
+                    {readOnlyWhy === null ? `This event ${ONLY_IN_GOOGLE}` : READ_ONLY_WORDS[readOnlyWhy]}
                 </p>
             )}
         </>

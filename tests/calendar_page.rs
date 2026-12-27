@@ -165,7 +165,7 @@ async fn the_week_is_the_persons_own_and_shows_exactly_what_the_contract_says(ap
     );
     assert_eq!(
         props["events"][1],
-        json!({ "id": props["events"][1]["id"], "title": "Across the boundary", "startsAt": "2026-12-27T14:30:00Z", "endsAt": "2026-12-27T15:30:00Z", "source": "own", "allDay": false, "editable": true, "link": null })
+        json!({ "id": props["events"][1]["id"], "title": "Across the boundary", "startsAt": "2026-12-27T14:30:00Z", "endsAt": "2026-12-27T15:30:00Z", "source": "own", "allDay": false, "editable": true, "readOnlyWhy": null, "link": null })
     );
 
     // Any day names its week; one that is not a date falls back to this week.
