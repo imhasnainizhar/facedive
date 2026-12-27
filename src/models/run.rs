@@ -15,6 +15,8 @@ use crate::runs::reason::Reason;
 pub enum RunState {
     Planned,
     Starting,
+    /// Waits for the person's own app to take the work (BR-CON-18).
+    Offered,
     Running,
     Waiting,
     HandedOver,
@@ -27,7 +29,7 @@ pub enum RunState {
 
 impl RunState {
     /// The driver follows a run in these states: it has a `check_at` and no `finished_at`.
-    pub const LIVE: [RunState; 3] = [Self::Starting, Self::Running, Self::Waiting];
+    pub const LIVE: [RunState; 4] = [Self::Starting, Self::Offered, Self::Running, Self::Waiting];
 
     pub fn is_live(self) -> bool {
         Self::LIVE.contains(&self)
@@ -54,6 +56,8 @@ pub struct Run {
     pub state: RunState,
     pub session_id: Option<String>,
     pub url: Option<String>,
+    /// The connected app that took the work: the only one that can send its result (BR-CON-21).
+    pub connection_id: Option<Uuid>,
     /// Written before the work is sent, so a lost answer is never taken for "not sent".
     pub sent_at: Option<Timestamp>,
     /// When the person pressed Stop or the time limit was reached; the 2 minutes to confirm it count from here.
