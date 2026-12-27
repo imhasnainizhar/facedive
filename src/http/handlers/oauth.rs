@@ -11,16 +11,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::facedive::BRAND;
-use crate::connect::clients::{self, Registration, RegistrationError};
+use crate::connect::clients::{self, Registration};
 use crate::connect::grants::{self, CodeExchange, CodeRequest, GrantError, OAuthError};
 use crate::connect::{self, SCOPE};
 use crate::models::{ClientKind, ConnectClient, User};
 
-/// For one network.
+/// For one network, whatever it sends. The hour is well below `ALL_REGISTRATIONS_AN_HOUR`, so that one network cannot
+/// use that up.
 const REGISTRATIONS_A_MINUTE: u32 = 10;
+const REGISTRATIONS_AN_HOUR: u32 = 20;
 
-/// For the whole installation, because a stranger can have many networks.
-const REGISTRATIONS_AN_HOUR: u32 = 100;
+/// For the whole installation, because a stranger can have many networks. Only valid registrations count.
+const ALL_REGISTRATIONS_AN_HOUR: u32 = 100;
 
 /// The length of a SHA-256 in unpadded Base64.
 const CHALLENGE_CHARS: usize = 43;
@@ -66,9 +68,11 @@ pub async fn authorization_server() -> Json<Value> {
 }
 
 pub async fn register(request: Request) -> laravel::Result<Response> {
-    let limit = Limit::per_minute(REGISTRATIONS_A_MINUTE);
-    rate_limit::attempt(&format!("connect-register:{}", request.ip_network()), limit).await??;
-    rate_limit::attempt("connect-register", Limit::per_hour(REGISTRATIONS_AN_HOUR)).await??;
+    let network = request.ip_network();
+    let a_minute = Limit::per_minute(REGISTRATIONS_A_MINUTE);
+    rate_limit::attempt(&format!("connect-register:{network}"), a_minute).await??;
+    let an_hour = Limit::per_hour(REGISTRATIONS_AN_HOUR);
+    rate_limit::attempt(&format!("connect-register-hour:{network}"), an_hour).await??;
 
     let body = request
         .content()
@@ -81,13 +85,13 @@ pub async fn register(request: Request) -> laravel::Result<Response> {
         ));
     };
 
-    let client = match clients::register(&registration).await {
-        Ok(client) => client,
-        Err(RegistrationError::BadAddress(why)) => {
-            return Ok(oauth_error(400, "invalid_redirect_uri", Some(why)));
-        }
-        Err(RegistrationError::Failed(error)) => return Err(error),
+    let registration = match registration.check() {
+        Ok(registration) => registration,
+        Err(why) => return Ok(oauth_error(400, "invalid_redirect_uri", Some(why))),
     };
+    rate_limit::attempt("connect-register", Limit::per_hour(ALL_REGISTRATIONS_AN_HOUR)).await??;
+
+    let client = clients::register(registration).await?;
 
     Ok(Json(json!({
         "client_id": client.client_id,
