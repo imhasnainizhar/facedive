@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-27
+Rev: 6 | Updated: 2026-12-27
 
 # The connector: MCP server and sign-in for apps
 
@@ -55,7 +55,7 @@ GET /runs also answers `reported: Reported[]`, those whose next_at is in the day
 
 - **Taking is one locked update** (`FOR UPDATE SKIP LOCKED`), so two apps asking at once never get the same work. A lost answer is not given again: the run ends as handed over (BR-CON-19), because doing it twice is worse.
 - **The driver claims an `own_app` slot like any other** and only moves it on when time runs out. It calls no provider, so `own_app` has no Power implementation. Overlap, Run now, Again, cancel and missed work as for every run.
-- **Offered counts as started for edits**: the app gets the words as they were at its time, and a change holds for the runs after it. Cancelling the plan or that day withdraws an offer nobody took.
+- **Offered counts as started for edits**: the app gets the words as they were at its time, and a change holds for the runs after it. Cancelling the plan or that day withdraws an offer nobody took. Undo within an hour of the run's time offers it again until the time it would have ended; later it answers 409 `time_passed`, as for other runs.
 - **Sending the same result again is answered as saved**; a different one is refused.
 - **Ending a connection hands its unfinished runs over in the same transaction**; `RunDetail` says when the app is gone, and the disconnect question says how many runs are under way.
 - **A report keeps the id of a schedule with the same name**, so an open panel and the focus stay where they are.

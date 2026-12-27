@@ -29,6 +29,9 @@ export function isLive(state: RunState): boolean {
     return state === 'starting' || state === 'offered' || state === 'running' || state === 'waiting';
 }
 
+/** After this long without an answer the page says that a stop is not confirmed yet. */
+export const STOP_LATE_MS = 2 * 60_000;
+
 /** The word for a run: a stop asked for but not yet confirmed is its own word. */
 export function runWord({ state, stopping }: Pick<Run, 'state' | 'stopping'>): string {
     return stopping ? 'Stopping' : RUN_STATE[state].word;

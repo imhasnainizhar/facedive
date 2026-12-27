@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{LATE_MINUTES, opening, time_limit_of};
+use super::{LATE_MINUTES, opening, step, time_limit_of};
 use crate::models::{Run, RunPlan, RunState, User};
 use crate::planner;
 use crate::runs::clock::{self, Schedule, Slot};
@@ -56,6 +56,10 @@ async fn claim(plan_id: Uuid) -> laravel::Result<()> {
                 break;
             }
             next = clock::next_slot_after(&schedule, &zone, slot.at)?;
+            // After a move to a zone further west, the day just claimed has a second, later moment.
+            while let Some(same_day) = next.filter(|next| next.on <= slot.on) {
+                next = clock::next_slot_after(&schedule, &zone, same_day.at)?;
+            }
         }
 
         update!(plan {
@@ -73,8 +77,9 @@ async fn take(plan: &RunPlan, slot: Slot, now: Timestamp) -> laravel::Result<boo
         Some(Reason::Missed)
     } else {
         match newest_live_run(plan).await? {
-            // Left over from before the server was off. The next steps end it, which is not worth failing this slot for.
-            Some(run) if time_limit_of(&run) <= now => return Ok(false),
+            // Left over from before the server was off. The next steps end it, which is not worth failing this slot for,
+            // unless the provider does not confirm the stop: then it may be going for a long time yet.
+            Some(run) if time_limit_of(&run) <= now && !step::stop_drags_on(&run, now) => return Ok(false),
             Some(_) => Some(Reason::Overlap),
             None => None,
         }
