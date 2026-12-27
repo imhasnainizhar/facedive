@@ -1,13 +1,14 @@
 //! OpenAI's managed agent sessions, with the person's own API key (docs/architecture/runs.md, "Provider calls").
 
-use laravel::http::client::{self, PendingRequest};
+use laravel::http::client::PendingRequest;
 use serde_json::{Value, json};
 
 use crate::models::Run;
 use crate::runs::power::{Power, Seen, Trouble};
 use crate::runs::powers::http::{
-    AGENT_INSTRUCTIONS, DEFAULT_SPEND_CENTS, Kind, MAX_PAGES, call, cents, encode, finished, partial, safe_id, work_of,
+    self, Kind, MAX_PAGES, call, cents, encode, is_credit_code, limit_of, safe_id, session_of,
 };
+use crate::runs::powers::work::{AGENT_INSTRUCTIONS, finished, partial, work_of};
 use crate::runs::reason::Reason;
 
 pub const BASE_URL: &str = "https://api.openai.com/v1";
@@ -19,11 +20,11 @@ pub struct OpenAi {
 
 impl OpenAi {
     fn get(&self, path: &str) -> PendingRequest {
-        self.headed(client::get(format!("{}{path}", self.base_url)))
+        self.headed(http::get(format!("{}{path}", self.base_url)))
     }
 
     fn post(&self, path: &str, body: Value) -> PendingRequest {
-        self.headed(client::post(format!("{}{path}", self.base_url))).json(body)
+        self.headed(http::post(format!("{}{path}", self.base_url))).json(body)
     }
 
     fn headed(&self, request: PendingRequest) -> PendingRequest {
@@ -134,24 +135,15 @@ fn next_after(page: &Value) -> Option<String> {
 fn reason_of(code: &str) -> Reason {
     match code {
         "session_budget_exceeded" => Reason::Budget,
-        "usage_limit_exceeded"
-        | "project_spend_limit_exceeded"
-        | "organization_spend_limit_exceeded"
-        | "organization_usage_limit_exceeded"
-        | "billing_not_active"
-        | "credit_balance_exhausted" => Reason::NoCredit,
+        code if is_credit_code(code) => Reason::NoCredit,
         "rate_limit_exceeded" => Reason::RateLimited,
         "authentication_error" => Reason::KeyRefused,
         "resource_not_found" => Reason::ModelGone,
         "cyber_policy" | "misalignment_policy_violation" => Reason::Declined,
         "flex_unavailable" | "server_overloaded" | "connection_failed" | "server_error" | "request_timeout"
-        | "internal_error" => Reason::Unavailable,
+        | "internal_error" => Reason::ProviderTrouble,
         _ => Reason::Other,
     }
-}
-
-fn session_of(run: &Run) -> Result<&str, Trouble> {
-    run.session_id.as_deref().ok_or(Trouble::No(Reason::Other))
 }
 
 impl Power for OpenAi {
@@ -177,7 +169,7 @@ impl Power for OpenAi {
                 "agent": { "model": model, "instructions": AGENT_INSTRUCTIONS, "tools": [{ "type": "web_search" }] },
                 "environment": { "type": "openai_hosted" },
                 "metadata": { "run_id": run.id.to_string() },
-                "spend_control": { "limit": run.spend_limit_cents.unwrap_or(DEFAULT_SPEND_CENTS) },
+                "spend_control": { "limit": limit_of(run)? },
                 "stream": false,
             }),
         );
@@ -233,7 +225,7 @@ impl Power for OpenAi {
                 cost_cents,
             }),
             Some("failed") => failed(reason_of(turn["error"]["code"].as_str().unwrap_or_default())).await,
-            Some("cancelled") if run.stop_requested => Ok(Seen::Stopped {
+            Some("cancelled") if run.stop_requested_at.is_some() => Ok(Seen::Stopped {
                 result: partial(&self.written_in(id, Some(turn)).await?),
                 cost_cents,
             }),

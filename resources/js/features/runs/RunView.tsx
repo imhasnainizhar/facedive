@@ -204,6 +204,14 @@ export function RunView({ run, timeZone, onEdit }: Props) {
                     Handed over to your Claude app. Facedive cannot see whether it finished.
                 </p>
             ) : null}
+            {run.state === 'waiting' && !run.stopping && detail !== null ? (
+                <p className="px-2 text-ui text-secondary">
+                    The agent is waiting for an answer that Facedive cannot give.{' '}
+                    {link !== null
+                        ? `Open the run in ${POWER_MARK[run.power].word} with the link below and answer it there.`
+                        : 'Stop this run, put the answer in the instructions, then run it again.'}
+                </p>
+            ) : null}
             {run.reason !== null ? (
                 <p role="alert" className="rounded-row bg-selected px-3 py-2 text-ui text-danger">
                     {run.reason.message}

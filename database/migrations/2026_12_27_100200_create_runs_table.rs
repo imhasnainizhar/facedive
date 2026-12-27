@@ -51,9 +51,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             CONSTRAINT runs_routine_only_for_claude_app CHECK (routine_id IS NULL OR power = 'claude_app'),
             CONSTRAINT runs_reason_valid CHECK (
                 reason IS NULL OR reason IN (
-                    'missed', 'overlap', 'no_key', 'no_routine', 'key_refused', 'no_credit', 'rate_limited',
-                    'unavailable', 'declined', 'model_gone', 'budget', 'time_limit', 'unknown_start', 'ended_early',
-                    'stop_unconfirmed', 'other'
+                    'missed', 'overlap', 'no_key', 'no_routine', 'routine_refused', 'key_refused', 'no_credit',
+                    'rate_limited', 'unavailable', 'provider_trouble', 'declined', 'model_gone', 'budget',
+                    'time_limit', 'unknown_start', 'ended_early', 'stop_unconfirmed', 'other'
                 )
             ),
             CONSTRAINT runs_reason_iff_failed_or_timed_out CHECK (
