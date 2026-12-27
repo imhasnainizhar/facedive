@@ -1,5 +1,3 @@
-// When something happened, in the words of a list of connected apps.
-
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;

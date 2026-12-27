@@ -127,6 +127,8 @@ export type RunDetail = Run & {
     finishedAt: string | null;
     costCents: number | null;
     spendLimitCents: number | null;
+    /** The app that took the run is disconnected, so no result can come. */
+    appGone: boolean;
 };
 export type RunPlan = {
     id: string;
@@ -150,7 +152,15 @@ export type RunSettingsProps = { routines: Routine[] };
 
 // Connected apps (docs/architecture/connector.md), word for word. Mirrored by src/http/payloads/connect.rs.
 /** `host` is the site the app's answers go to. */
-export type Connection = { id: string; name: string; host: string; connectedAt: string; lastUsedAt: string | null };
+export type Connection = {
+    id: string;
+    name: string;
+    host: string;
+    connectedAt: string;
+    lastUsedAt: string | null;
+    /** The runs this app has taken and not finished. */
+    workUnderWay: number;
+};
 /** A change an app made or a delete it asked about: a `Change` with the app's name and when it happened. */
 export type AppChange = Change & { app: string; at: string };
 export type AppSettingsProps = {

@@ -1,5 +1,9 @@
 // What the consent page tells a person about an app (BH-CON-07). The app's words are shown as text and never trusted.
 
+import { cleanName } from '@/lib/text';
+
+export { cleanName };
+
 /** The one scope there is (docs/architecture/connector.md); any other is shown as asked, never left out. */
 const PLANNER = 'planner';
 
@@ -7,11 +11,12 @@ export const MAY_PLANNER: readonly string[] = [
     'Read your tasks and events',
     'Add tasks and events, and change the ones it finds',
     'Ask to delete something. You answer inside Facedive; it cannot delete on its own',
+    'Take the runs you planned for your own app, read their instructions and send back results',
 ];
 
 export const MAY_NOT: readonly string[] = [
     'Delete anything without your yes',
-    'Reach anything but your tasks and events',
+    'Reach anything but your tasks, your events and the runs you planned for your own app',
 ];
 
 export type Permission = { text: string; known: boolean };
@@ -27,13 +32,4 @@ export function permissionsOf(scopes: readonly string[]): Permission[] {
         else lines.push({ text: `Something Facedive does not know: ${cleanName(scope, scope)}`, known: false });
     }
     return lines;
-}
-
-/** Control and format characters: a line break, a zero-width space, or an override that reverses the text after it. */
-const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
-
-/** The name an app gave itself, made safe to show on one line; `fallback` when nothing readable is left. */
-export function cleanName(name: string, fallback = 'An app without a name'): string {
-    const cleaned = name.replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
-    return cleaned === '' ? fallback : cleaned;
 }
