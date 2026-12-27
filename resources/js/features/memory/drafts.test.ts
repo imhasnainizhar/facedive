@@ -48,6 +48,34 @@ describe('Remember this', () => {
         expect(editMemory).toHaveBeenCalledWith('m1', { kind: 'preference', text: 'Likes evenings' });
         expect(saved.ok && saved.value.text).toBe('Likes evenings');
     });
+
+    it('stores it once when the form is sent again while the first send is under way', async () => {
+        const { drafts, addMemory, keys } = setup();
+        const answers: (() => void)[] = [];
+        addMemory.mockImplementation(
+            () => new Promise((resolve) => answers.push(() => resolve({ ok: true, value: stored }))),
+        );
+        drafts.open(NEW);
+        const sends = [drafts.save(NEW, values), drafts.save(NEW, values)];
+
+        for (const answer of answers) answer();
+        await Promise.all(sends);
+
+        expect(keys()).toEqual(['key-1', 'key-1']);
+        expect(drafts.read()).toEqual({ open: null, drafts: {} });
+    });
+
+    it('keeps what was typed while an earlier send was under way as another memory', async () => {
+        const { drafts, keys } = setup();
+        drafts.open(NEW);
+        const sending = drafts.save(NEW, values);
+        drafts.write(NEW, { ...values, text: 'Likes evenings' });
+        await sending;
+
+        expect(drafts.read().drafts[NEW]?.text).toBe('Likes evenings');
+        await drafts.save(NEW, { ...values, text: 'Likes evenings' });
+        expect(keys()).toEqual(['key-1', 'key-2']);
+    });
 });
 
 describe('a half-typed memory', () => {

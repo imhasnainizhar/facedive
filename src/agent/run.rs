@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use laravel::ai::ProviderError;
 use laravel::ai::{Agent, Event, FinishReason, Message, ProviderTarget, Response as Answer, Step, Stop, StoppedBy};
+use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -22,8 +23,8 @@ use crate::agent::notice::{THINKING, activity_of, classify_error};
 use crate::agent::prompt;
 use crate::agent::tools::PlannerAgent;
 use crate::http::payloads::{ChangePayload, PartPayload, RememberedPayload, TurnPayload};
-use crate::memory::store;
-use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus};
+use crate::memory::{store, suggest};
+use crate::models::{AiChange, AiTurn, NoticeCode, StoredPart, TurnStatus, User};
 
 const MAX_STEPS: usize = 25;
 const MAX_STEP_TOKENS: u32 = 16_000;
@@ -319,7 +320,7 @@ impl Runner {
         self.turn.activity = None;
         self.turn.finished_at = Some(laravel::now().timestamp());
         // Not written when someone closed or deleted the turn meanwhile: then the row is what counts.
-        if self.write().await? {
+        if self.write_ending().await? {
             self.seen.send_replace(self.turn);
         }
 
@@ -459,9 +460,28 @@ impl Runner {
         self.turn.cache_write_tokens += count(step.usage.cache_write_input_tokens.unwrap_or(0));
     }
 
+    /// A draft that is done replaces the earlier ones, also when it suggested nothing and so never called the tool that
+    /// does (BR-MEM-21).
+    async fn write_ending(&self) -> laravel::Result<bool> {
+        if self.turn.status != TurnStatus::Done || self.turn.draft_first.is_none() {
+            return self.write().await;
+        }
+
+        db::transaction(async |_| {
+            User::hold(self.turn.user_id).await?;
+            let written = self.write().await?;
+            if written {
+                suggest::replace_earlier(self.turn.user_id, self.turn.id).await?;
+            }
+
+            Ok(written)
+        })
+        .await
+    }
+
     /// Writes the turn as it is now, so that a crash after any write leaves a turn that can be shown and replayed.
     /// `false` means the turn is no longer this runner's to go on with: it was stopped, closed or deleted.
-    async fn write(&mut self) -> laravel::Result<bool> {
+    async fn write(&self) -> laravel::Result<bool> {
         let mut row = AiTurn::query().filter(AiTurn::id.eq(self.turn.id) & AiTurn::status.eq(TurnStatus::Running));
         if self.turn.is_running() {
             row = row.filter(AiTurn::stop_requested.eq(false));

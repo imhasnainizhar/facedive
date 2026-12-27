@@ -1,5 +1,5 @@
 use laravel::ai::Schema;
-use laravel::db;
+use laravel::db::{self, Builder};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::str::Uuid;
@@ -47,13 +47,8 @@ pub async fn suggest_times(user: &User, turn_id: Uuid, proposed: Vec<ProposedTim
 
     db::transaction(async |_| {
         store::hold(user.id).await?;
-        let open = || {
-            Suggestion::query()
-                .filter(Suggestion::user_id.eq(user.id))
-                .filter(Suggestion::state.eq(SuggestionState::Open))
-        };
-        open().filter(Suggestion::turn_id.ne(turn_id)).delete().await?;
-        let mut kept = open().filter(Suggestion::turn_id.eq(turn_id)).get().await?;
+        replace_earlier(user.id, turn_id).await?;
+        let mut kept = open_of(user.id).filter(Suggestion::turn_id.eq(turn_id)).get().await?;
         let calendar = Calendar::load(user, draft.first, draft.last).await?;
         let mut refused = Vec::new();
 
@@ -88,6 +83,20 @@ pub async fn suggest_times(user: &User, turn_id: Uuid, proposed: Vec<ProposedTim
         }))
     })
     .await
+}
+
+/// Ends the open suggestions of earlier drafts (BR-MEM-21). The caller holds the person.
+pub async fn replace_earlier(user_id: Uuid, turn_id: Uuid) -> laravel::Result<()> {
+    open_of(user_id)
+        .filter(Suggestion::turn_id.ne(turn_id))
+        .delete()
+        .await?;
+
+    Ok(())
+}
+
+fn open_of(user_id: Uuid) -> Builder<Suggestion> {
+    Suggestion::query().filter(Suggestion::user_id.eq(user_id) & Suggestion::state.eq(SuggestionState::Open))
 }
 
 struct Block {

@@ -7,6 +7,7 @@ use app::memory::learn::{self, Learned, Learner, Lesson, LessonAction};
 use app::models::{AiChat, AiKey, AiTurn, Memory, MemoryKind, MemorySource, Provider, StoredPart, TurnStatus, User};
 use common::{chat_of, person};
 use laravel::ai::{Agent, Reply};
+use laravel::db;
 use laravel::http::client;
 use laravel::model::create;
 use laravel::str::uuid7;
@@ -499,6 +500,72 @@ async fn a_message_that_counts_as_read_costs_no_request_and_the_next_one_is_read
         asked.contains("Never before ten") && !asked.contains("Plan my week"),
         "{asked}"
     );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_chat_waits_while_another_of_the_same_person_is_read_but_not_for_a_retry(
+    app: Application,
+) -> laravel::Result<()> {
+    let (user, first) = learner(&app).await?;
+    let second = chat_of(&user).await?;
+    let (_other, theirs) = learner_called(&app, "eve@example.com").await?;
+    for (chat, message) in [
+        (&first, "I like mornings"),
+        (&second, "Forget it"),
+        (&theirs, "I like tea"),
+    ] {
+        says(chat, message).await?;
+    }
+
+    app.travel(6.minutes());
+    // Another server is reading the first chat.
+    let (id, until) = (first.id, laravel::now().timestamp() + 3.minutes());
+    db::query!("UPDATE ai_chats SET learning_until = {until} WHERE id = {id}")
+        .update()
+        .await?;
+    let fake = Learner::fake().reply(Learned::default());
+    learn::tick().await?;
+    fake.assert_prompted_times(1);
+    assert!(fake.recorded()[0].text.contains("I like tea"));
+    drop(fake);
+
+    // That server is gone. The first chat of the two has to wait for a retry, and the second does not wait for that.
+    app.travel(4.minutes());
+    let http = client::fake().with(ANTHROPIC, 429);
+    learn::tick().await?;
+    http.assert_sent_count(2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_failed_before_a_deletion_does_not_count_for_what_is_said_after_it(
+    app: Application,
+) -> laravel::Result<()> {
+    let (user, chat) = learner(&app).await?;
+    let memory = a_memory(&user, "Likes mornings", MemorySource::Chat).await?;
+    let http = client::fake().with(ANTHROPIC, 429);
+    says(&chat, "I like tea").await?;
+    app.travel(6.minutes());
+    learn::tick().await?;
+    app.travel(11.minutes());
+    learn::tick().await?;
+    http.assert_sent_count(2);
+
+    app.delete(format!("/memories/{}", memory.id))
+        .acting_as(&user)
+        .await
+        .assert_no_content();
+    app.travel(1.second());
+    says(&chat, "I like coffee").await?;
+    app.travel(6.minutes());
+    for _ in 0..4 {
+        learn::tick().await?;
+        app.travel(11.minutes());
+    }
+    http.assert_sent_count(5);
 
     Ok(())
 }

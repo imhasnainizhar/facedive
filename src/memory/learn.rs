@@ -102,35 +102,61 @@ pub async fn tick() -> laravel::Result<()> {
     Ok(())
 }
 
+/// One chat of a person at a time: their next one must see what was learned from this one.
 async fn lease_next() -> laravel::Result<Option<AiChat>> {
     let now = laravel::now().timestamp();
-    let (quiet_since, until) = (now - QUIET_MINUTES.minutes(), now + LEASE_SECONDS.seconds());
+    let until = now + LEASE_SECONDS.seconds();
+
+    while let Some(found) = next_due(now).await? {
+        let leased = db::transaction(async |_| {
+            User::hold(found.user_id).await?;
+            // Another server may have leased a chat of this person before they were held.
+            let Some(chat) = next_due(now).await?.filter(|chat| chat.id == found.id) else {
+                return Ok(None);
+            };
+            let id = chat.id;
+            db::query!("UPDATE ai_chats SET learning_until = {until} WHERE id = {id}")
+                .update()
+                .await?;
+
+            Ok::<_, laravel::Error>(Some(chat))
+        })
+        .await?;
+        if leased.is_some() {
+            return Ok(leased);
+        }
+    }
+
+    Ok(None)
+}
+
+async fn next_due(now: Timestamp) -> laravel::Result<Option<AiChat>> {
+    let quiet_since = now - QUIET_MINUTES.minutes();
 
     // A running turn writes `beat_at` every second; one whose server died goes quiet like a finished one.
     db::query!(
-        "UPDATE ai_chats SET learning_until = {until}
-         WHERE id = (
-            SELECT chat.id
-            FROM ai_chats chat
-            JOIN users person ON person.id = chat.user_id
-            WHERE person.learns
-                AND (chat.learning_until IS NULL OR chat.learning_until <= {now})
-                AND EXISTS (
-                    SELECT 1 FROM ai_turns turn
-                    WHERE turn.chat_id = chat.id
-                        AND turn.created_at > coalesce(chat.learned_until, '-infinity')
-                )
-                AND NOT EXISTS (
-                    SELECT 1 FROM ai_turns turn
-                    WHERE turn.chat_id = chat.id AND coalesce(turn.finished_at, turn.beat_at) > {quiet_since}
-                )
-            ORDER BY chat.updated_at
-            LIMIT 1
-            FOR UPDATE OF chat SKIP LOCKED
-         )
-         RETURNING *"
+        "SELECT chat.*
+         FROM ai_chats chat
+         JOIN users person ON person.id = chat.user_id
+         WHERE person.learns
+            AND (chat.learn_after IS NULL OR chat.learn_after <= {now})
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_chats being_read
+                WHERE being_read.user_id = chat.user_id AND being_read.learning_until > {now}
+            )
+            AND EXISTS (
+                SELECT 1 FROM ai_turns turn
+                WHERE turn.chat_id = chat.id
+                    AND turn.created_at > coalesce(chat.learned_until, '-infinity')
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_turns turn
+                WHERE turn.chat_id = chat.id AND coalesce(turn.finished_at, turn.beat_at) > {quiet_since}
+            )
+         ORDER BY chat.updated_at
+         LIMIT 1"
     )
-    .update_returning_as::<AiChat>()
+    .select_one_as()
     .await
 }
 
@@ -211,9 +237,12 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
 pub async fn count_as_read(turn: &AiTurn) -> laravel::Result<()> {
     let (chat_id, moment) = (turn.chat_id, turn.created_at);
 
-    db::query!("UPDATE ai_chats SET learned_until = greatest(learned_until, {moment}) WHERE id = {chat_id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE ai_chats SET learned_until = {moment}, learn_after = NULL, learning_tries = 0
+         WHERE id = {chat_id} AND (learned_until IS NULL OR learned_until < {moment})"
+    )
+    .update()
+    .await?;
 
     Ok(())
 }
@@ -284,7 +313,7 @@ async fn move_on(chat: &AiChat, last: &AiTurn) -> laravel::Result<bool> {
     let (id, was, now) = (chat.id, chat.learned_until, last.created_at);
 
     let moved = db::query!(
-        "UPDATE ai_chats SET learned_until = {now}, learning_until = NULL, learning_tries = 0
+        "UPDATE ai_chats SET learned_until = {now}, learning_until = NULL, learn_after = NULL, learning_tries = 0
          WHERE id = {id} AND learned_until IS NOT DISTINCT FROM {was}"
     )
     .update()
@@ -293,12 +322,18 @@ async fn move_on(chat: &AiChat, last: &AiTurn) -> laravel::Result<bool> {
     Ok(moved > 0)
 }
 
+/// Not when the chat was marked as read meanwhile: what comes after that has all its tries.
 async fn try_later(chat: &AiChat) -> laravel::Result<()> {
-    let (id, next) = (chat.id, laravel::now().timestamp() + RETRY_MINUTES.minutes());
+    let (id, was) = (chat.id, chat.learned_until);
+    let next = laravel::now().timestamp() + RETRY_MINUTES.minutes();
 
-    db::query!("UPDATE ai_chats SET learning_until = {next}, learning_tries = learning_tries + 1 WHERE id = {id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE ai_chats
+         SET learning_until = NULL, learn_after = {next}, learning_tries = learning_tries + 1
+         WHERE id = {id} AND learned_until IS NOT DISTINCT FROM {was}"
+    )
+    .update()
+    .await?;
 
     Ok(())
 }

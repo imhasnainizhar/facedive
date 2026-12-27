@@ -27,6 +27,10 @@ function says(memory: Memory, input: MemoryInput): boolean {
     );
 }
 
+function sameValues(a: MemoryValues, b: MemoryValues): boolean {
+    return a.kind === b.kind && a.text === b.text && a.happenedOn === b.happenedOn;
+}
+
 type Options = { api?: Pick<MemoryApi, 'addMemory' | 'editMemory'>; key?: () => string };
 
 export type Drafts = ReturnType<typeof createDrafts>;
@@ -77,8 +81,9 @@ export function createDrafts({ api = memoryApi, key = newKey }: Options = {}) {
                 result = await api.editMemory(result.value.id, input);
             }
             const now = state.drafts[id];
-            if (!result.ok || now === undefined) return result;
-            if (now === sent) drop((each) => each === id);
+            // Another key: this one is stored and done with, and a new memory was begun since.
+            if (!result.ok || now?.key !== sent.key) return result;
+            if (sameValues(now, sent)) drop((each) => each === id);
             // Typed on while it was on its way: that is another memory.
             else if (id === NEW) set({ ...state, drafts: { ...state.drafts, [id]: { ...now, key: key() } } });
             return result;

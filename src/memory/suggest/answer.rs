@@ -2,7 +2,6 @@ use laravel::db::{self, Builder};
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::str::{Uuid, uuid7};
-use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::Sometimes;
 
@@ -12,7 +11,7 @@ use crate::agent::changes;
 use crate::agent::item::Item;
 use crate::http::payloads::{ChangePayload, UndoAllPayload};
 use crate::memory::store;
-use crate::models::{AiChange, AiTurn, Suggestion, SuggestionState, Task, TurnStatus, User};
+use crate::models::{AiChange, Suggestion, SuggestionState, Task, User};
 use crate::planner;
 use crate::planner::tasks::{self, Creation, EditTask, NewTask};
 
@@ -31,27 +30,12 @@ pub struct SuggestionIds {
     pub ids: Vec<Uuid>,
 }
 
-/// The person's open suggestions in the order of the week. A finished draft ends those of earlier ones, also when it
-/// suggested nothing and so never called the tool that deletes them (BR-MEM-21).
-async fn still_open(user: &User) -> laravel::Result<Builder<Suggestion>> {
-    let finished: Option<Timestamp> = AiTurn::query()
-        .filter(AiTurn::user_id.eq(user.id) & AiTurn::draft_first.is_not_null())
-        .filter(AiTurn::status.eq(TurnStatus::Done))
-        .max(AiTurn::created_at)
-        .await?;
-
-    let mut open = Suggestion::query()
+/// The person's open suggestions in the order of the week.
+fn still_open(user: &User) -> Builder<Suggestion> {
+    Suggestion::query()
         .filter(Suggestion::user_id.eq(user.id) & Suggestion::state.eq(SuggestionState::Open))
         .order_by(Suggestion::due_on.asc())
-        .order_by(Suggestion::start_minute.asc());
-    if let Some(finished) = finished {
-        let since = AiTurn::query()
-            .filter(AiTurn::user_id.eq(user.id) & AiTurn::created_at.ge(finished))
-            .select_column(AiTurn::id);
-        open = open.filter(Suggestion::turn_id.is_in(since));
-    }
-
-    Ok(open)
+        .order_by(Suggestion::start_minute.asc())
 }
 
 /// Those that could still be accepted. A blocker that goes away brings its suggestion back.
@@ -62,7 +46,6 @@ pub async fn open_between(user: &User, from: Date, to: Date) -> laravel::Result<
     }
 
     let open = still_open(user)
-        .await?
         .filter(Suggestion::due_on.between(from, to))
         .get()
         .await?;
@@ -86,13 +69,12 @@ fn tasks_of(suggestions: &[Suggestion]) -> Vec<Uuid> {
     suggestions.iter().filter_map(|suggestion| suggestion.task_id).collect()
 }
 
-/// The person first, so that a second press waits and then finds nothing open. Then every task before the first write:
-/// adding a block locks the person against every insert, also that of an edit that holds one of these tasks.
+/// The person first, so that a second press waits and then finds nothing open. Then every task, so that none gets a time
+/// elsewhere between the check and the write.
 pub async fn accept(user: &User, ids: &[Uuid]) -> laravel::Result<UndoAllPayload> {
     db::transaction(async |_| {
         store::hold(user.id).await?;
         let open = still_open(user)
-            .await?
             .filter(Suggestion::id.is_in(ids.to_vec()))
             .get()
             .await?;
