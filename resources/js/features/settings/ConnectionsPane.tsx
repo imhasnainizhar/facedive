@@ -133,7 +133,7 @@ function unavailable(ready: boolean, variables: string, { selfHost, paused }: Ga
 }
 
 const PAUSED = 'Paused until you are on Pro again.';
-const UNREACHABLE = "Google Calendar can't be reached for this account right now. Facedive keeps trying.";
+const UNREACHABLE = "Google Calendar can't be reached right now. Facedive keeps trying.";
 
 function GoogleRow({
     google,

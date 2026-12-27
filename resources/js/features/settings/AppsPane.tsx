@@ -119,7 +119,8 @@ function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
     const [ending, setEnding] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const { asking, question, ask, keep } = useConfirm(() => row.current, say);
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
 
     async function end(event: MouseEvent<HTMLElement>) {
         const pressed = event.currentTarget;
@@ -160,6 +161,7 @@ function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
                 </div>
                 {asking ? null : (
                     <Button
+                        ref={opener}
                         aria-label={`Disconnect ${name}`}
                         onClick={(event) => {
                             ask(event);

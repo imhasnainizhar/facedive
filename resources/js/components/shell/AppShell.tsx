@@ -162,14 +162,20 @@ export function AppShell({ current, title, icon, children }: Props) {
         return () => wide.removeEventListener('change', onChange);
     }, []);
 
-    function openSettings() {
+    // The dialog gives the focus back to whatever had it; a row of the phone's menu is hidden by then.
+    function leaveMenuForDialog() {
+        if (menuOpen) menuButton.current?.focus();
         setMenuOpen(false);
+    }
+
+    function openSettings() {
+        leaveMenuForDialog();
         // The Settings page is the dialog already; a second one would stack on it.
         if (current !== 'settings') setSettings('appearance');
     }
 
     function openSection(section: SettingsSection) {
-        setMenuOpen(false);
+        leaveMenuForDialog();
         if (current !== 'settings') setSettings(section);
         else router.visit(`/settings/${section}`);
     }

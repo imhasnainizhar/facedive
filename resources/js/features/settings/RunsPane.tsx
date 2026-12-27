@@ -61,7 +61,8 @@ function RoutineRow({
     const [removing, setRemoving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const { asking, question, ask, keep } = useConfirm(() => row.current, say);
+    const opener = useRef<HTMLButtonElement>(null);
+    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
 
     async function remove() {
         setRemoving(true);
@@ -85,7 +86,7 @@ function RoutineRow({
                     </div>
                 </div>
                 {asking ? null : (
-                    <Button variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
+                    <Button ref={opener} variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
                         Remove
                     </Button>
                 )}

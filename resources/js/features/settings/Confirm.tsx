@@ -1,7 +1,7 @@
 // "Ask once, Keep it": the question a person answers before something is removed.
 
 import { useId, useRef, useState } from 'react';
-import type { MouseEvent, Ref } from 'react';
+import type { KeyboardEvent, MouseEvent, Ref, SyntheticEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { cx } from '@/components/ui/cx';
 import { settledFocus } from '@/features/agent/status';
@@ -22,7 +22,7 @@ export function useConfirm(home: () => HTMLElement | null, say: Say) {
         );
     }
 
-    function keep(event: MouseEvent<HTMLElement>) {
+    function keep(event: SyntheticEvent<HTMLElement>) {
         setAsking(false);
         settledFocus(event.currentTarget, home, () => '', say);
     }
@@ -41,7 +41,7 @@ type Props = {
     keepLabel?: string;
     busy: boolean;
     onConfirm: (event: MouseEvent<HTMLElement>) => void;
-    onKeep: (event: MouseEvent<HTMLElement>) => void;
+    onKeep: (event: SyntheticEvent<HTMLElement>) => void;
     /** The buttons stay under the question, where the row is too narrow to hold both side by side. */
     stacked?: boolean;
     className?: string;
@@ -62,6 +62,14 @@ export function Confirm({
 }: Props) {
     const id = useId();
 
+    // Taken before the dialog around it hears of it: this Escape is for the question, the next one for the dialog.
+    function escape(event: KeyboardEvent<HTMLElement>) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) onKeep(event);
+    }
+
     return (
         <div
             ref={ref}
@@ -69,6 +77,7 @@ export function Confirm({
             role="group"
             aria-label={label}
             aria-describedby={id}
+            onKeyDown={escape}
             className={cx(
                 'flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text',
                 stacked ? 'items-start' : 'sm:flex-row sm:items-center sm:gap-3',
