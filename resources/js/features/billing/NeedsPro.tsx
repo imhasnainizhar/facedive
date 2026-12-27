@@ -9,6 +9,9 @@ const SENTENCES = {
     runs: 'Agent runs are part of Pro.',
     apps: 'Connected apps are part of Pro.',
     memory: 'Memory is part of Pro.',
+    google: 'Google Calendar is part of Pro.',
+    slack: 'Slack is part of Pro.',
+    drive: 'Google Drive is part of Pro.',
 } as const;
 
 type Props = {

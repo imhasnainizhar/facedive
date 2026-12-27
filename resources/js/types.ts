@@ -30,7 +30,6 @@ export type Event = {
 export type Limit = { used: number; max: number };
 export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
-// Shared props on every page: `mode`, `user`, `agent`, `runs`, `money`, `connections` and `flash`.
 export type Mode = 'platform' | 'self-host';
 export type Plan = 'basic' | 'pro';
 export type User = {
@@ -66,7 +65,6 @@ export type SharedProps = {
     flash: Flash;
 };
 
-// Props of the pages that take some beside the shared ones.
 export type RegisterProps = { signupOpen: boolean };
 export type CalendarProps = {
     /** Differs on every full load, and is absent from a visit that asks for `weekStart` alone. */
@@ -176,7 +174,6 @@ export type Routine = { id: string; name: string; routineId: string; lastFour: s
 export type Reported = { id: string; app: string; name: string; runsWhen: string; nextAt: string; seenAt: string };
 /** As Settings lists every reported schedule, one without a next time included. */
 export type ListedReport = Omit<Reported, 'nextAt'> & { nextAt: string | null };
-export type RunSettingsProps = { routines: Routine[] };
 
 export type TaskFile = { id: string; name: string; mime: string; link: string };
 export type Integrations = {
@@ -220,7 +217,6 @@ export type Memory = {
     updatedAt: string;
 };
 export type Habit = { text: string; basis: string };
-/** The "Remembered" line of a turn. */
 export type Remembered = { id: string; text: string; forgotten: boolean };
 export type MemorySettingsProps = {
     memories: Memory[];

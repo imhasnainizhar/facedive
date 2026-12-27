@@ -59,7 +59,7 @@ Ask through `User::limits_on()` and the paid check of billing. In self-host none
 | Thing | On Basic |
 |---|---|
 | Connecting Google or Slack | back to Settings with a sentence that Pro is needed; nothing is stored |
-| POST /google/sync, PATCH /slack | 403 `needs_pro` |
+| POST /google/sync, PATCH /slack | 403 `pro_only` |
 | Disconnecting either | allowed |
 | Reading from and writing to Google | rests: the account is skipped, no trouble is set, waiting pushes stay. Back on Pro it goes on by itself, pushes first |
 | Events that came from Google | stay visible as they are |
