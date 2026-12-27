@@ -1,17 +1,20 @@
 // Settings > Connected apps (BH-CON-06, BH-CON-09, BH-CON-16): the address to paste, the apps that are connected, the
 // delete questions they asked, what they changed, and the schedules they reported.
-// Only mounted when the shared prop `connections` is not null.
+// Mounted when the shared prop `connections` is not null, and for a Basic person, who keeps what they had.
 
 import { usePage } from '@inertiajs/react';
 import { useId, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
+import { Spinner } from '@/components/ui/Spinner';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
 import { cx } from '@/components/ui/cx';
 import { agentApi, notDeleted } from '@/features/agent/api';
 import { ChangeCard, changeWords } from '@/features/agent/ChangeCard';
 import { SayProvider, settledFocus, useStatus } from '@/features/agent/status';
 import type { Say } from '@/features/agent/status';
+import { useNeedsPro } from '@/features/billing/access';
+import { NeedsPro } from '@/features/billing/NeedsPro';
 import { isLocalAddress } from '@/features/connect/address';
 import { connectApi } from '@/features/connect/api';
 import { ago } from '@/features/connect/time';
@@ -20,8 +23,6 @@ import type { Problem } from '@/features/connect/useApps';
 import { cleanName } from '@/lib/text';
 import { useCopy } from '@/lib/useCopy';
 import { RepeatingTask, ReportedSchedules } from './AppsWork';
-import { Confirm, useConfirm } from './Confirm';
-import { PaneLoading } from './PaneLoading';
 import type { AppChange, Change, Connection, SharedProps } from '@/types';
 
 const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
@@ -115,12 +116,35 @@ type RowProps = {
 };
 
 function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
+    const questionId = useId();
     const name = cleanName(connection.name);
+    const [asking, setAsking] = useState(false);
     const [ending, setEnding] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const opener = useRef<HTMLButtonElement>(null);
-    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
+    const question = useRef<HTMLDivElement>(null);
+
+    function ask(event: MouseEvent<HTMLElement>) {
+        setAsking(true);
+        onAsk();
+        settledFocus(
+            event.currentTarget,
+            () => question.current,
+            () => '',
+            say,
+        );
+    }
+
+    function keep(event: MouseEvent<HTMLElement>) {
+        setAsking(false);
+        setError(null);
+        settledFocus(
+            event.currentTarget,
+            () => row.current,
+            () => '',
+            say,
+        );
+    }
 
     async function end(event: MouseEvent<HTMLElement>) {
         const pressed = event.currentTarget;
@@ -160,32 +184,36 @@ function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
                     </p>
                 </div>
                 {asking ? null : (
-                    <Button
-                        ref={opener}
-                        aria-label={`Disconnect ${name}`}
-                        onClick={(event) => {
-                            ask(event);
-                            onAsk();
-                        }}
-                    >
+                    <Button aria-label={`Disconnect ${name}`} onClick={ask}>
                         Disconnect
                     </Button>
                 )}
             </div>
             {asking ? (
-                <Confirm
+                <div
                     ref={question}
-                    label={`Disconnect ${name}?`}
-                    question={`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
-                    confirmLabel="Disconnect"
-                    confirmName={`Disconnect ${name}, confirm`}
-                    busy={ending}
-                    onConfirm={(event) => void end(event)}
-                    onKeep={(event) => {
-                        setError(null);
-                        keep(event);
-                    }}
-                />
+                    tabIndex={-1}
+                    role="group"
+                    aria-label={`Disconnect ${name}?`}
+                    aria-describedby={questionId}
+                    className="flex flex-col gap-2 focus-visible:outline-2 focus-visible:outline-accent-text sm:flex-row sm:items-center sm:gap-3"
+                >
+                    <p id={questionId} className="flex-1 text-ui">
+                        {`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
+                    </p>
+                    <div className="flex gap-2">
+                        <Button
+                            loading={ending}
+                            aria-label={`Disconnect ${name}, confirm`}
+                            onClick={(event) => void end(event)}
+                        >
+                            Disconnect
+                        </Button>
+                        <Button variant="text" disabled={ending} onClick={keep}>
+                            Keep it
+                        </Button>
+                    </div>
+                </div>
             ) : null}
             {error === null ? null : (
                 <p role="alert" className="text-small text-danger">
@@ -225,7 +253,8 @@ function ChangeList({ changes, now, refused, problem, onUndo, onAnswer }: Change
     );
 }
 
-export function AppsPane() {
+export function AppsPane({ onPlan }: { onPlan: () => void }) {
+    const basic = useNeedsPro();
     const page = usePage<SharedProps>();
     const { apps, failure, retry, refused, problem, decide, recount, ended, more, loadingMore, moreFailure } =
         useApps();
@@ -270,7 +299,30 @@ export function AppsPane() {
         );
     }
 
-    if (apps === null) return <PaneLoading failure={failure} onRetry={retry} />;
+    const needs = basic ? (
+        <NeedsPro feature="apps" onSeePlan={onPlan} className="mt-3 border-t border-hairline pt-5" />
+    ) : null;
+
+    if (apps === null) {
+        return (
+            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
+                {needs}
+                {failure === null ? (
+                    <p role="status" className="flex items-center gap-2">
+                        <Spinner />
+                        Loading
+                    </p>
+                ) : (
+                    <div className="flex flex-col items-start gap-3">
+                        <p role="alert" className="text-danger">
+                            {failure}
+                        </p>
+                        <Button onClick={retry}>Try again</Button>
+                    </div>
+                )}
+            </div>
+        );
+    }
 
     const decided = {
         refused,
@@ -285,9 +337,13 @@ export function AppsPane() {
     return (
         <SayProvider value={say}>
             <div ref={pane}>
-                <Address address={apps.address} say={say} />
-                <Steps />
-                <RepeatingTask say={say} />
+                {needs ?? (
+                    <>
+                        <Address address={apps.address} say={say} />
+                        <Steps />
+                        <RepeatingTask say={say} />
+                    </>
+                )}
 
                 {apps.asked.length === 0 ? null : (
                     <section aria-labelledby="apps-asked">
@@ -307,7 +363,7 @@ export function AppsPane() {
                     </h3>
                     {apps.connections.length === 0 ? (
                         <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                            No app is connected. Follow the steps above to add one.
+                            {basic ? 'No app is connected.' : 'No app is connected. Follow the steps above to add one.'}
                         </p>
                     ) : (
                         <ul className="mt-2 border-t border-hairline">
@@ -333,7 +389,9 @@ export function AppsPane() {
                     </h3>
                     {apps.changes.length === 0 ? (
                         <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
-                            Nothing yet. What connected apps add or change shows up here, newest first, with Undo.
+                            {basic
+                                ? 'Nothing yet.'
+                                : 'Nothing yet. What connected apps add or change shows up here, newest first, with Undo.'}
                         </p>
                     ) : (
                         <ChangeList changes={apps.changes} {...decided} />

@@ -58,13 +58,14 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
     }
 
     const { state, undoable } = change;
+    const words = changeWords(change);
 
     return (
         <div
             ref={card}
             tabIndex={-1}
             role="group"
-            aria-label={`${changeWords(change)}: ${change.title}`}
+            aria-label={`${words}: ${change.title}`}
             className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             <Icon
@@ -79,7 +80,7 @@ export function ChangeCard({ change, refusal, onUndo, onAnswer }: Props) {
                     {change.title}
                 </p>
                 <p className="break-words text-small text-secondary">
-                    {changeWords(change)}
+                    {words}
                     {change.detail === '' ? '' : ` · ${change.detail}`}
                 </p>
             </div>

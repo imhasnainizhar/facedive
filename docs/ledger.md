@@ -48,3 +48,7 @@ the project uses them), constraint (scope, limits).
 | U-39 | "start making next phases." (the go for step 3 and the phases after it, without waiting for a key; merges into main still each wait for their own yes) | working | active | |
 | U-40 | "i want as much possible as much things done before afternoon. i m going to sleep" (work on through the phases unattended; decide open points, mark them ASSUMED and list them at the end) | working | active | |
 | U-41 | "now draft roadmap for me here" (a roadmap in the chat) | working | done 2026-12-27 | |
+| U-42 | "next time use smaller models for smaller tasks and simpler tasks like sonnet for straight coding and non complex tasks" (applies from the next agent on; those already running finish as they are) | working | active | |
+| U-43 | "use sonnet for working" (all agent work runs on sonnet, complex work too; widens U-42) | working | active | |
+| U-44 | "make multiple commits and keep each pr small." (finished work reaches main through small pull requests, each with several focused commits; merging each still waits for the user's yes) | working | active, with U-33 and U-36 | |
+| U-45 | "them merge each pr." (go-ahead to open the small pull requests for the finished steps 3, 4 and 5 and merge each into main) | working | active, answers the open merge question | |

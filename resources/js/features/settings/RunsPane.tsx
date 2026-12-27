@@ -1,14 +1,16 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent } from 'react';
 import { Button } from '@/components/ui/Button';
+import { Spinner } from '@/components/ui/Spinner';
 import { TextField } from '@/components/ui/TextField';
 import { settledFocus, useStatus } from '@/features/agent/status';
+import { billingWall, useAsksForKeys, useNeedsPro } from '@/features/billing/access';
+import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
 import { isPower, isRoutine, runsApi } from '@/features/runs/api';
 import { isReady } from '@/features/runs/state';
-import { isRecord, loadPageProps } from '@/lib/http';
+import { isRecord, send } from '@/lib/http';
 import type { Power, RunsState, Routine, SharedProps } from '@/types';
-import { Confirm, useConfirm } from './Confirm';
-import { PaneLoading } from './PaneLoading';
 import type { SettingsSection } from './SettingsDialog';
 
 type Powers = RunsState['powers'];
@@ -29,24 +31,25 @@ const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] f
 async function loadRunSettings(
     version: string | null,
 ): Promise<{ ok: true; routines: Routine[]; powers: Powers | null } | { ok: false; message: string }> {
-    const result = await loadPageProps('/settings/runs', version);
+    const headers: Record<string, string> = { 'X-Inertia': 'true' };
+    if (version !== null) headers['X-Inertia-Version'] = version;
+    const result = await send('GET', '/settings/runs', undefined, { headers });
     if (!result.ok) return { ok: false, message: result.message };
-    const props = result.value;
-    const settings = isRecord(props.runSettings) ? props.runSettings : null;
+    const props = isRecord(result.value) && isRecord(result.value.props) ? result.value.props : null;
+    const settings = props !== null && isRecord(props.runSettings) ? props.runSettings : null;
     const routines = settings?.routines;
     if (!Array.isArray(routines) || !routines.every(isRoutine)) {
         return { ok: false, message: 'Something went wrong. Please try again.' };
     }
-    const shared = isRecord(props.runs) ? props.runs.powers : null;
+    const shared = props !== null && isRecord(props.runs) ? props.runs.powers : null;
     return { ok: true, routines, powers: isPowers(shared) ? shared : null };
 }
 
 /** Brings the shared prop `runs` in line with what was just saved or removed, without a reload. */
 function shareRoutines(routines: Routine[]) {
-    router.replaceProp('runs', (old: unknown) => ({
-        ...(isRecord(old) ? old : {}),
-        routines: routines.map(({ id, name }) => ({ id, name })),
-    }));
+    router.replaceProp('runs', (old: unknown) =>
+        isRecord(old) ? { ...old, routines: routines.map(({ id, name }) => ({ id, name })) } : old,
+    );
 }
 
 function RoutineRow({
@@ -58,11 +61,31 @@ function RoutineRow({
     onRemoved: (id: string) => void;
     say: (text: string) => void;
 }) {
+    const [asking, setAsking] = useState(false);
     const [removing, setRemoving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const row = useRef<HTMLLIElement>(null);
-    const opener = useRef<HTMLButtonElement>(null);
-    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
+    const question = useRef<HTMLDivElement>(null);
+
+    function ask(event: MouseEvent<HTMLElement>) {
+        setAsking(true);
+        settledFocus(
+            event.currentTarget,
+            () => question.current,
+            () => '',
+            say,
+        );
+    }
+
+    function keep(event: MouseEvent<HTMLElement>) {
+        setAsking(false);
+        settledFocus(
+            event.currentTarget,
+            () => row.current,
+            () => '',
+            say,
+        );
+    }
 
     async function remove() {
         setRemoving(true);
@@ -86,21 +109,31 @@ function RoutineRow({
                     </div>
                 </div>
                 {asking ? null : (
-                    <Button ref={opener} variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
+                    <Button variant="text" aria-label={`Remove ${routine.name}`} onClick={ask}>
                         Remove
                     </Button>
                 )}
             </div>
             {asking ? (
-                <Confirm
+                <div
                     ref={question}
-                    label={`Remove ${routine.name}?`}
-                    question="Remove this routine? Plans that use it cannot start until you pick another."
-                    confirmLabel="Remove routine"
-                    busy={removing}
-                    onConfirm={() => void remove()}
-                    onKeep={keep}
-                />
+                    tabIndex={-1}
+                    role="group"
+                    aria-label={`Remove ${routine.name}?`}
+                    className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3 ${FOCUSABLE}`}
+                >
+                    <p className="flex-1 text-ui">
+                        Remove this routine? Plans that use it cannot start until you pick another.
+                    </p>
+                    <div className="flex gap-2">
+                        <Button loading={removing} onClick={() => void remove()}>
+                            Remove routine
+                        </Button>
+                        <Button variant="text" disabled={removing} onClick={keep}>
+                            Keep it
+                        </Button>
+                    </div>
+                </div>
             ) : null}
             {error === null ? null : (
                 <p role="alert" className="text-small text-danger">
@@ -111,9 +144,12 @@ function RoutineRow({
     );
 }
 
-/** Settings > Agent runs. Only mounted when the shared prop `runs` is not null. What is typed lives here only. */
+/** Settings > Agent runs, where a Basic person can only see and remove their routines. What is typed lives here only. */
 export function RunsPane({ onSection }: { onSection: (section: SettingsSection) => void }) {
     const page = usePage<SharedProps>();
+    const basic = useNeedsPro();
+    const keys = useAsksForKeys();
+    const sharedRuns = page.props.runs !== null;
     const version = page.version ?? null;
     const initial = (page.props as Record<string, unknown>).runSettings;
     const [routines, setRoutines] = useState<Routine[] | null>(() =>
@@ -128,7 +164,7 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
     const [token, setToken] = useState('');
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState<Record<string, string>>({});
-    const [general, setGeneral] = useState<string | null>(null);
+    const [general, setGeneral] = useState<{ message: string; code: string | null } | null>(null);
     const [said, say] = useStatus();
     const form = useRef<HTMLFormElement>(null);
     const list = useRef<HTMLDivElement>(null);
@@ -144,12 +180,12 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
             setFailure(null);
             setRoutines(result.routines);
             shareRoutines(result.routines);
-            if (result.powers !== null) router.replaceProp('runs.powers', result.powers);
+            if (result.powers !== null && sharedRuns) router.replaceProp('runs.powers', result.powers);
         });
         return () => {
             current = false;
         };
-    }, [version, attempt]);
+    }, [version, attempt, sharedRuns]);
 
     async function save() {
         if (saving) return;
@@ -172,7 +208,7 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
                 ...(found.token === undefined ? {} : { token: found.token }),
             };
             setErrors(fields);
-            if (Object.keys(fields).length === 0) setGeneral(result.message);
+            if (Object.keys(fields).length === 0) setGeneral(result);
             // The first field that was refused takes the focus; the token stays as it was typed.
             setTimeout(() => form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(), 0);
             return;
@@ -199,64 +235,107 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
         );
     }
 
+    const needs = basic ? <NeedsPro feature="runs" onSeePlan={() => onSection('plan')} /> : null;
+    const wall = billingWall(general?.code);
+
     if (routines === null) {
         return (
-            <PaneLoading
-                failure={failure}
-                onRetry={() => {
-                    setFailure(null);
-                    setAttempt((count) => count + 1);
-                }}
-            />
+            <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
+                {needs}
+                {failure === null ? (
+                    <p role="status" className="flex items-center gap-2">
+                        <Spinner />
+                        Loading
+                    </p>
+                ) : (
+                    <div className="flex flex-col items-start gap-3">
+                        <p className="text-danger">{failure}</p>
+                        <Button
+                            onClick={() => {
+                                setFailure(null);
+                                setAttempt((count) => count + 1);
+                            }}
+                        >
+                            Try again
+                        </Button>
+                    </div>
+                )}
+            </div>
         );
     }
 
     const ready = (id: Power) => isReady(page.props.runs, id);
+    const routineList = (
+        <div ref={list} tabIndex={-1} className={`mt-2 border-t border-hairline ${FOCUSABLE}`}>
+            {routines.length === 0 ? (
+                <p className="border-b border-hairline py-4 text-ui text-secondary">
+                    {basic ? 'No routine is connected.' : 'No routine is connected yet.'}
+                </p>
+            ) : (
+                <ul>
+                    {routines.map((routine) => (
+                        <RoutineRow key={routine.id} routine={routine} onRemoved={removed} say={say} />
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+
+    if (basic) {
+        return (
+            <div>
+                <div className="mt-3 border-t border-hairline pt-5">{needs}</div>
+                <h3 className="mt-6 text-body font-semibold">Claude routines</h3>
+                {routineList}
+                <div role="status" aria-live="polite" className="sr-only">
+                    {said}
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div>
             <p className="mt-3 text-ui text-secondary">
-                Runs start on their own at the time you plan, on your own account with the provider. They can cost
-                money.
+                {keys
+                    ? 'Runs start on their own at the time you plan, on your own account with the provider. They can cost money.'
+                    : 'Runs start on their own at the time you plan. Claude and OpenAI runs count toward your AI usage.'}
             </p>
 
-            <h3 className="mt-6 text-body font-semibold">What can run a task</h3>
-            <div className="mt-2 border-t border-hairline">
-                {KEY_POWERS.map(({ id, name: label, note }) => (
-                    <div key={id} className={ROW}>
-                        <div className="sm:pt-1.5">
-                            <div className="text-ui font-medium">{label}</div>
-                            <div className="mt-0.5 text-small text-secondary">{note}</div>
-                        </div>
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                            <span className="min-h-9 flex-1 text-ui sm:flex sm:items-center">
-                                {ready(id) ? 'Ready' : 'Needs a key first'}
-                            </span>
-                            {ready(id) ? null : (
-                                <Button aria-label={`Add the ${label} in AI models`} onClick={() => onSection('ai')}>
-                                    Add it in AI models
-                                </Button>
-                            )}
-                        </div>
+            {keys ? (
+                <>
+                    <h3 className="mt-6 text-body font-semibold">What can run a task</h3>
+                    <div className="mt-2 border-t border-hairline">
+                        {KEY_POWERS.map(({ id, name: label, note }) => (
+                            <div key={id} className={ROW}>
+                                <div className="sm:pt-1.5">
+                                    <div className="text-ui font-medium">{label}</div>
+                                    <div className="mt-0.5 text-small text-secondary">{note}</div>
+                                </div>
+                                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                                    <span className="min-h-9 flex-1 text-ui sm:flex sm:items-center">
+                                        {ready(id) ? 'Ready' : 'Needs a key first'}
+                                    </span>
+                                    {ready(id) ? null : (
+                                        <Button
+                                            aria-label={`Add the ${label} in AI models`}
+                                            onClick={() => onSection('ai')}
+                                        >
+                                            Add it in AI models
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                        ))}
                     </div>
-                ))}
-            </div>
+                </>
+            ) : null}
 
             <h3 className="mt-6 text-body font-semibold">Claude routines</h3>
             <p className="mt-1 text-ui text-secondary">
                 A routine you made in your own Claude app starts runs on your Claude plan.
             </p>
-            <div ref={list} tabIndex={-1} className={`mt-2 border-t border-hairline ${FOCUSABLE}`}>
-                {routines.length === 0 ? (
-                    <p className="border-b border-hairline py-4 text-ui text-secondary">No routine is connected yet.</p>
-                ) : (
-                    <ul>
-                        {routines.map((routine) => (
-                            <RoutineRow key={routine.id} routine={routine} onRemoved={removed} say={say} />
-                        ))}
-                    </ul>
-                )}
-            </div>
+            {routineList}
 
             <h4 className="mt-5 text-ui font-semibold">Connect a routine</h4>
             <ol className="mt-2 flex list-decimal flex-col gap-1 pl-5 text-ui text-secondary">
@@ -317,9 +396,11 @@ export function RunsPane({ onSection }: { onSection: (section: SettingsSection) 
                         setErrors(({ token: _gone, ...rest }) => rest);
                     }}
                 />
-                {general === null ? null : (
+                {general === null ? null : wall !== null ? (
+                    <PlanNotice wall={wall} onPlan={() => onSection('plan')} />
+                ) : (
                     <p role="alert" className="text-small text-danger">
-                        {general}
+                        {general.message}
                     </p>
                 )}
                 <div>

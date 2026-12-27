@@ -9,9 +9,13 @@ use serde_json::{Value, json};
 use crate::connect::clients::DOCUMENT_HOSTS;
 use crate::connect::protocol::{self, Message, Reply};
 use crate::connect::{self, SCOPE, grants};
+use crate::models::Feature;
 
 /// Per connection (BR-CON-17).
 const REQUESTS_PER_MINUTE: u32 = 120;
+
+const NEEDS_PRO: &str = "Connected apps are part of Facedive Pro, and this person is not on Pro. Nothing was read or \
+                         changed. Ask them to upgrade in Facedive, in Settings > Plan.";
 
 pub async fn post(request: Request) -> laravel::Result<Response> {
     if let Some(origin) = request.header("origin")
@@ -57,6 +61,17 @@ pub async fn post(request: Request) -> laravel::Result<Response> {
         let refusal = protocol::error(message.id.as_ref(), protocol::HEADER_MISMATCH, &problem, None);
 
         return Ok(answer(StatusCode::BAD_REQUEST, refusal));
+    }
+
+    // The connection stays, so coming back to Pro needs no new sign-in.
+    if !caller.user.can(Feature::Apps) {
+        return Ok(match &message.id {
+            Some(id) => answer(
+                StatusCode::OK,
+                protocol::error(Some(id), protocol::NEEDS_PRO, NEEDS_PRO, None),
+            ),
+            None => StatusCode::ACCEPTED.into_response(),
+        });
     }
 
     Ok(match protocol::handle(&caller, message).await? {
