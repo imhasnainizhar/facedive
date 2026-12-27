@@ -1,0 +1,96 @@
+//! Habits are counted on the person's clock, and only once there is enough to count (BR-MEM-08).
+
+mod common;
+
+use app::memory::habits;
+use app::models::{Event, EventSource, Tag, Task, TaskStatus, User};
+use common::person;
+use laravel::model::{create, update};
+use laravel::str::uuid7;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::civil::{Date, date};
+
+/// 18:00 on that day in New York is the next day in UTC, and winter there ends within the window.
+fn new_york(day: Date, hour: i64, minutes: i64) -> laravel::Result<Timestamp> {
+    let midnight = day.to_zoned_datetime(laravel::time::tz::TimeZone::get("America/New_York")?)?;
+
+    Ok(midnight.timestamp() + hour.hours() + minutes.minutes())
+}
+
+async fn told(user: &User) -> laravel::Result<Vec<(String, String)>> {
+    let habits = habits::of(user).await?;
+
+    Ok(habits.into_iter().map(|habit| (habit.text, habit.basis)).collect())
+}
+
+#[laravel::test]
+async fn habits_are_counted_on_the_persons_clock_after_two_weeks(app: Application) -> laravel::Result<()> {
+    // The clocks change on 14 March.
+    app.travel_to(new_york(date(2027, 2, 24), 12, 0)?);
+    let mut ada = person("ada@example.com").await?;
+    update!(ada {
+        timezone: "America/New_York"
+    })
+    .await?;
+    let eve = person("eve@example.com").await?;
+
+    // Six Tuesdays with an evening call from 20:00 to 21:00, which is Wednesday in UTC.
+    let tuesdays = [
+        date(2027, 2, 16),
+        date(2027, 2, 23),
+        date(2027, 3, 2),
+        date(2027, 3, 9),
+        date(2027, 3, 16),
+        date(2027, 3, 23),
+    ];
+    for owner in [&ada, &eve] {
+        for day in tuesdays {
+            create!(Event {
+                user: owner,
+                idempotency_key: uuid7(),
+                title: "Call",
+                starts_at: new_york(day, 20, 0)?,
+                ends_at: new_york(day, 21, 0)?,
+                source: EventSource::Own,
+            })
+            .await?;
+        }
+    }
+    // Five Thursdays of admin at 9:00 for 45 minutes, done at 13:30, which is the evening in UTC.
+    for week in 0..5 {
+        let day = date(2027, 2, 18).checked_add((7 * week).days())?;
+        create!(Task {
+            user: &ada,
+            title: "Invoices",
+            status: TaskStatus::Done,
+            done_at: Some(new_york(day, 13, 30)?),
+            due_on: Some(day),
+            start_minute: Some(540),
+            duration_minutes: Some(45),
+            tag: Some(Tag::Admin),
+        })
+        .await?;
+    }
+
+    app.travel_to(new_york(date(2027, 3, 9), 12, 0)?);
+    assert_eq!(told(&ada).await?, [], "thirteen days are too few");
+
+    app.travel_to(new_york(date(2027, 3, 24), 12, 0)?);
+    let expected = [
+        ("Usually plans work between 09:00 and 21:00", "from 11 tasks and events"),
+        ("Tuesdays are usually the busiest", "6 of 11 tasks and events"),
+        (
+            "Usually finishes admin tasks in the afternoon",
+            "5 of 5 finished admin tasks",
+        ),
+        ("Admin tasks usually take 45 minutes", "from 5 admin tasks"),
+        ("Events usually take 60 minutes", "from 6 events"),
+    ];
+    assert_eq!(
+        told(&ada).await?,
+        expected.map(|(text, basis)| (text.to_owned(), basis.to_owned()))
+    );
+
+    Ok(())
+}
