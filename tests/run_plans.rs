@@ -197,9 +197,7 @@ async fn a_single_run_that_started_cannot_be_edited_and_one_that_has_not_can(app
 }
 
 #[laravel::test]
-async fn a_single_plan_restored_after_its_time_has_no_next_slot_and_a_repeating_one_has(
-    app: Application,
-) -> laravel::Result<()> {
+async fn a_single_plan_is_not_restored_after_its_time_and_a_repeating_one_is(app: Application) -> laravel::Result<()> {
     friday(&app);
     let owner = person("UTC").await?;
     let single = plan_id(&app, &owner, "2027-01-04", "never").await?;
@@ -222,8 +220,7 @@ async fn a_single_plan_restored_after_its_time_has_no_next_slot_and_a_repeating_
     app.travel_to(at("2027-01-10T08:00:00Z"));
 
     let single_back = app.post(format!("/run-plans/{single}/restore")).acting_as(&owner).await;
-    single_back.assert_ok();
-    assert_eq!(next_at(&single_back), Value::Null);
+    single_back.assert_conflict().assert_json_path("code", "time_passed");
     let daily_back = app.post(format!("/run-plans/{daily}/restore")).acting_as(&owner).await;
     daily_back.assert_ok();
     assert_eq!(next_at(&daily_back), json!("2027-01-10T09:00:00Z"));
@@ -706,6 +703,139 @@ async fn run_now_on_a_plan_that_does_not_repeat_is_the_planned_run_and_does_not_
 
     assert_eq!(Run::query().count().await?, 1);
     assert!(listed_on(&app, &owner, "2027-01-04").await.is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn run_now_pressed_again_after_a_lost_answer_finds_its_run_even_when_that_has_ended(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let id = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    let key = uuid7();
+    let press = async || {
+        app.post(format!("/run-plans/{id}/start"))
+            .acting_as(&owner)
+            .json(json!({ "key": key }))
+            .await
+    };
+
+    let first = press().await;
+    first.assert_created();
+    press().await.assert_ok();
+    let mut run = Run::query().first().await?.or_abort(404)?;
+    update!(run {
+        state: RunState::Done,
+        finished_at: Some(laravel::now().timestamp()),
+        check_at: None::<Timestamp>
+    })
+    .await?;
+
+    let again = press().await;
+    again.assert_ok();
+    assert_eq!(again.json()["run"]["id"], first.json()["run"]["id"]);
+    assert_eq!(Run::query().count().await?, 1, "the work would be paid for twice");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn undo_brings_back_a_slot_that_passed_less_than_an_hour_ago_and_says_when_it_is_too_late(
+    app: Application,
+) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let once = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    let daily = plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    let whole = format!("/run-plans/{once}");
+    let day = format!("/run-plans/{daily}/days/2027-01-04");
+
+    app.travel_to(at("2027-01-04T08:59:55Z"));
+    for path in [&whole, &day] {
+        app.delete(path).acting_as(&owner).await.assert_no_content();
+    }
+    app.travel_to(at("2027-01-04T10:00:01Z"));
+    for path in [&whole, &day] {
+        app.post(format!("{path}/restore"))
+            .acting_as(&owner)
+            .await
+            .assert_status(409)
+            .assert_json_path("code", "time_passed");
+    }
+    app.travel_to(at("2027-01-04T09:00:02Z"));
+    for path in [&whole, &day] {
+        let back = app.post(format!("{path}/restore")).acting_as(&owner).await;
+        back.assert_ok();
+        assert_eq!(next_at(&back), json!("2027-01-04T09:00:00Z"), "{path}");
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_due_run_still_starts_when_only_its_repeat_is_changed(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let id = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    app.travel_to(at("2027-01-04T09:00:02Z"));
+
+    let edited = app
+        .patch(format!("/run-plans/{id}"))
+        .acting_as(&owner)
+        .json(json!({ "repeats": "daily" }))
+        .await;
+
+    edited.assert_ok();
+    assert_eq!(next_at(&edited), json!("2027-01-04T09:00:00Z"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_slot_claimed_after_a_move_west_does_not_come_a_second_time(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let once = plan_id(&app, &owner, "2027-01-04", "never").await?;
+    let daily = plan_id(&app, &owner, "2027-01-04", "daily").await?;
+    app.travel_to(at("2027-01-04T09:00:02Z"));
+    app.patch("/settings/account")
+        .acting_as(&owner)
+        .json(json!({ "timezone": "America/New_York" }))
+        .await
+        .assert_ok();
+
+    claim_due().await?;
+
+    assert_eq!(plan_of(&once).await?.next_at, None);
+    assert_eq!(plan_of(&daily).await?.next_at, Some(at("2027-01-05T14:00:00Z")));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_finds_the_plan_it_made_for_its_owner_only(app: Application) -> laravel::Result<()> {
+    friday(&app);
+    let owner = person("UTC").await?;
+    let stranger = person("UTC").await?;
+    let body = plan_body("2027-01-04", "never");
+    let path = format!("/run-plans/{}?by=key", body["key"].as_str().unwrap());
+
+    app.get(&path).acting_as(&owner).await.assert_not_found();
+    let made = planned(&app, &owner, body).await;
+    let found = app.get(&path).acting_as(&owner).await;
+    found.assert_ok();
+    assert_eq!(found.json(), made.json());
+    app.get(&path).acting_as(&stranger).await.assert_not_found();
+
+    // A cancelled plan used its key up all the same.
+    let id = made.json()["plan"]["id"].as_str().unwrap().to_owned();
+    app.delete(format!("/run-plans/{id}"))
+        .acting_as(&owner)
+        .await
+        .assert_no_content();
+    app.get(&path).acting_as(&owner).await.assert_ok();
 
     Ok(())
 }

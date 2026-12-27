@@ -130,19 +130,16 @@ impl Fields {
                 }
                 Some(_) => {}
             }
-            if fields.routine_id.is_some() {
-                errors.add("routineId", "Only a run in your own Claude app uses a routine.");
-            }
         } else {
             if fields.model.is_some() {
-                errors.add("model", "A run in your own Claude app has no model to choose.");
+                errors.add("model", "A run in your own app has no model to choose.");
             }
             if fields.spend_limit_cents.is_some() {
-                errors.add(
-                    "spendLimitCents",
-                    "A run in your own Claude app has no spending limit to set.",
-                );
+                errors.add("spendLimitCents", "A run in your own app has no spending limit to set.");
             }
+        }
+
+        if fields.power == PowerKind::ClaudeApp {
             let theirs = match fields.routine_id {
                 Some(id) => ClaudeRoutine::owned(user.id, id).await?.is_some(),
                 None => false,
@@ -150,6 +147,8 @@ impl Fields {
             if !theirs {
                 errors.add("routineId", "Choose one of your routines.");
             }
+        } else if fields.routine_id.is_some() {
+            errors.add("routineId", "Only a run through a routine of your Claude app uses one.");
         }
 
         if !errors.is_empty() {
