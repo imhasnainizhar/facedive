@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-27
+Rev: 6 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 
@@ -6,7 +6,7 @@ Serves rules/slack-and-google.md. Facts were read on 2026-12-27 from Google's di
 
 ## Shape
 ```
-Google:  tick ─► account whose sync_at has passed, leased ─► push our waiting changes ─► pull what changed since the last token
+Google:  tick ─► account whose next_sync_at has passed, leased ─► push our waiting changes ─► pull what changed since the last token
 Slack:   POST /slack/command, /slack/interact ─ signature ─► the linked person ─► planner ─► answer within 3 s
          tick ─► people whose plan is due ─► one message to that person
 Drive:   Google's picker in the browser ─► name, kind and link ─► POST /tasks/{id}/files
@@ -25,8 +25,8 @@ Drive:   Google's picker in the browser ─► name, kind and link ─► POST /
 ## Data
 | Table | Fields | Constraints | Serves |
 |---|---|---|---|
-| google_accounts | user_id, google_sub, email, access (encrypted), refresh (encrypted), expires_at, sync_token, full_sync_at, sync_at, synced_at, lease_until, trouble, connected_at | primary key user_id; trouble in access_lost or null | EXT-02, 03 |
-| events (added) | google_id, google_etag, google_link, all_day bool, editable bool, push null, push_tries, copied bool | unique (user_id, google_id); push in create, change, delete; an all-day event starts and ends at midnight in the person's zone (a trigger, because the zone is on users) | GOO-02 to 07 |
+| google_accounts | user_id, google_sub, email, access (encrypted), refresh (encrypted), expires_at, sync_token, full_sync_at, next_sync_at, synced_at, lease_until, trouble, connected_at | primary key user_id; trouble in access_lost, unavailable or null | EXT-02, 03 |
+| events (added) | google_id, google_etag, google_link, all_day bool, editable bool, read_only_why null, push null, push_tries, tried_at null | unique (user_id, google_id); push in create, change, delete; read_only_why in repeats, guests, not_yours, birthday, only when not editable; an all-day event starts and ends at midnight in the person's zone (a trigger, because the zone is on users) | GOO-02 to 07 |
 | slack_workspaces | id, team_id, team_name, bot_user_id, token (encrypted), created_at | unique team_id | SLK |
 | slack_links | user_id, workspace_id, slack_user_id, plan_minute null, plan_next_at null, trouble | primary key user_id; unique (workspace_id, slack_user_id); plan_minute 0 to 1439; plan_minute and plan_next_at both or neither; trouble in access_lost | SLK-03, 04 |
 | slack_receipts | key text, task_id, created_at | primary key; kept a day | SLK-06 |
@@ -53,7 +53,7 @@ type Integrations = { google: { ready: boolean; email: string | null; trouble: b
 
 ## Decisions
 - **We ask Google for `calendar.events` only**, with offline access, and use the calendar called `primary`, so no list of calendars is needed. The email comes from the id token (`openid email`).
-- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `sync_at` is a minute ahead while the calendar is open, 15 minutes otherwise.
+- **Polling, no push channels.** Channels need a public https address and expire; polling with a sync token is one small request. `next_sync_at` is a minute ahead while the calendar is open, 15 minutes otherwise.
 - **Push before pull, in one leased step.** A planner change to an event sets `push` in the same transaction, so nothing is lost when Google is down. Pushing tries again after 1, 5, 15 and then 60 minutes.
 - **Our event's Google id is its own UUID without hyphens**, which Google allows. A create whose answer was lost gives 409 and becomes a change, so there are never two (GOO-07).
 - **Changes carry `If-Match` with the last etag.** 412 means that Google's copy moved: we read it, keep it and tell the person (GOO-06). Every write sends `sendUpdates=none` (GOO-08).
