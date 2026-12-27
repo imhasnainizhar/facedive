@@ -1,17 +1,13 @@
-//! Adding tasks: the slash command and the message shortcut. Everything Slack sends is data.
-
-use std::ops::RangeInclusive;
-
 use laravel::db;
 use laravel::http::client::reqwest::Url;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::str::uuid7;
-use laravel::time::Weekday;
-use laravel::time::civil::{Date, DateTime};
+use laravel::time::civil::Date;
 use serde::Deserialize;
 
-use super::{escape, link};
+use super::parse::{Parsed, parse};
+use super::{PART_OF_PRO, escape, link};
 use crate::config::integrations::Integrations;
 use crate::models::{SlackReceipt, User};
 use crate::outbound::client;
@@ -24,14 +20,6 @@ const TITLE_LENGTH: usize = 200;
 const LAST_START: i16 = 23 * 60 + 55;
 const USAGE: &str = "Write what to do, and a day and time if it has one: `/facedive buy milk tomorrow 15:00`";
 
-/// Who asks, and Slack's id for this one request.
-struct Sender<'a> {
-    team_id: &'a str,
-    user_id: &'a str,
-    trigger_id: &'a str,
-}
-
-/// Answers `/facedive ...` with the text for the person who typed it.
 pub async fn typed(body: &[u8]) -> laravel::Result<String> {
     let form = form(body);
     let field = |name: &str| {
@@ -39,18 +27,16 @@ pub async fn typed(body: &[u8]) -> laravel::Result<String> {
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     };
-    let sender = Sender {
-        team_id: field("team_id").or_abort(400)?,
-        user_id: field("user_id").or_abort(400)?,
-        trigger_id: field("trigger_id").or_abort(400)?,
-    };
+    let team_id = field("team_id").or_abort(400)?;
+    let user_id = field("user_id").or_abort(400)?;
+    let trigger_id = field("trigger_id").or_abort(400)?;
     let text = plain(field("text").unwrap_or_default());
 
-    let Some(user) = person(&sender).await? else {
+    let Some(user) = link::person(team_id, user_id).await? else {
         return Ok(how_to_connect());
     };
     if user.limits_on() {
-        return Ok(not_added("Slack is part of Pro.", &text));
+        return Ok(not_added(PART_OF_PRO, &text));
     }
 
     let Parsed {
@@ -68,7 +54,7 @@ pub async fn typed(body: &[u8]) -> laravel::Result<String> {
         return Ok(not_added("A task starts at 23:55 at the latest.", &text));
     }
 
-    add(&user, sender.trigger_id, title, due_on, start_minute).await
+    add(&user, trigger_id, title, due_on, start_minute).await
 }
 
 /// What "Add to Facedive" sends, as far as we read it (BR-SLK-05).
@@ -122,12 +108,7 @@ pub async fn pointed_at(body: &[u8]) -> laravel::Result<Option<Reply>> {
 }
 
 async fn add_message(shortcut: &Shortcut) -> laravel::Result<String> {
-    let sender = Sender {
-        team_id: &shortcut.team.id,
-        user_id: &shortcut.user.id,
-        trigger_id: &shortcut.trigger_id,
-    };
-    let Some(user) = person(&sender).await? else {
+    let Some(user) = link::person(&shortcut.team.id, &shortcut.user.id).await? else {
         return Ok(how_to_connect());
     };
 
@@ -136,7 +117,7 @@ async fn add_message(shortcut: &Shortcut) -> laravel::Result<String> {
         return Ok("This message has no text to make a task from.".to_owned());
     };
     if user.limits_on() {
-        return Ok(not_added("Slack is part of Pro.", &first_line));
+        return Ok(not_added(PART_OF_PRO, &first_line));
     }
 
     let link = message_link(shortcut);
@@ -167,13 +148,8 @@ impl Reply {
     }
 }
 
-/// A message only the person who asked sees.
 pub fn private(text: &str) -> serde_json::Value {
     serde_json::json!({ "response_type": "ephemeral", "text": text })
-}
-
-async fn person(sender: &Sender<'_>) -> laravel::Result<Option<User>> {
-    link::person(sender.team_id, sender.user_id).await
 }
 
 fn how_to_connect() -> String {
@@ -201,7 +177,6 @@ async fn add(
         title,
         due_on,
         start_minute,
-        // The usual hour, or what is left of the day.
         duration_minutes: start_minute.map(|start| (24 * 60 - start).min(60)),
         tag: None,
     };
@@ -227,8 +202,8 @@ async fn add(
 
     match added {
         Ok(false) => return Ok(not_added(&format!("{}.", tasks::limit_message()), &task.title)),
-        // The same request arrived twice at once, and the other one made the task.
         Err(error) if !db::is_unique_violation(&error) => return Err(error),
+        // Stored, or the same request arrived twice at once and the other one made the task.
         _ => {}
     }
 
@@ -238,110 +213,6 @@ async fn add(
         .unwrap_or_default();
 
     Ok(format!("Added: {}{day}{time}", escape(&task.title)))
-}
-
-struct Parsed {
-    title: String,
-    due_on: Option<Date>,
-    start_minute: Option<i16>,
-}
-
-/// `title [day] [[at] time]`: a day and a time count only at the end (BR-SLK-01).
-fn parse(text: &str, now: DateTime) -> laravel::Result<Parsed> {
-    let today = now.date();
-    let (rest, start_minute) = match split_time(text) {
-        Some((rest, minute)) => (rest, Some(minute)),
-        None => (text, None),
-    };
-    let (before, last) = split_last(rest);
-    let (title, day) = match day_of(last, today)? {
-        Some(day) => (before, Some(day)),
-        None => (rest, None),
-    };
-
-    // A time alone is the next one to come. The minute it is now has not passed.
-    let due_on = match (day, start_minute) {
-        (None, Some(start)) if start < i16::from(now.hour()) * 60 + i16::from(now.minute()) => {
-            Some(today.checked_add(1.days())?)
-        }
-        (None, Some(_)) => Some(today),
-        (day, _) => day,
-    };
-
-    Ok(Parsed {
-        title: title.to_owned(),
-        due_on,
-        start_minute,
-    })
-}
-
-fn split_last(text: &str) -> (&str, &str) {
-    text.rsplit_once(' ').unwrap_or(("", text))
-}
-
-/// The time at the end, and the text before it without the "at" that belongs to the time.
-fn split_time(text: &str) -> Option<(&str, i16)> {
-    let (mut rest, last) = split_last(text);
-    let minute = match minute_of(last) {
-        Some(minute) => minute,
-        // "3 pm" is two words.
-        None => {
-            let (before, hour) = split_last(rest);
-            rest = before;
-            twelve_hour(hour, last)?
-        }
-    };
-    let (before, at) = split_last(rest);
-
-    Some((if at.eq_ignore_ascii_case("at") { before } else { rest }, minute))
-}
-
-/// `9:30`, `15:00`, `3pm` or `3:30pm`. `3:1`, `25:00`, `13pm` and `15:00pm` are words like any other.
-fn minute_of(word: &str) -> Option<i16> {
-    if let Some(at) = word.len().checked_sub(2).filter(|at| word.is_char_boundary(*at))
-        && let Some(minute) = twelve_hour(&word[..at], &word[at..])
-    {
-        return Some(minute);
-    }
-    let (hour, minute) = word.split_once(':')?;
-
-    Some(number(hour, 1..=2, 0..=23)? * 60 + number(minute, 2..=2, 0..=59)?)
-}
-
-/// `3` or `3:30` on the twelve-hour clock, where 12 comes before 1.
-fn twelve_hour(time: &str, half: &str) -> Option<i16> {
-    let noon = match half.to_ascii_lowercase().as_str() {
-        "am" => 0,
-        "pm" => 12,
-        _ => return None,
-    };
-    let (hour, minute) = time.split_once(':').unwrap_or((time, "00"));
-
-    Some((number(hour, 1..=2, 1..=12)? % 12 + noon) * 60 + number(minute, 2..=2, 0..=59)?)
-}
-
-fn number(text: &str, length: RangeInclusive<usize>, range: RangeInclusive<i16>) -> Option<i16> {
-    let digits = length.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit());
-
-    text.parse().ok().filter(|number| digits && range.contains(number))
-}
-
-/// A weekday is the next one after today, so "friday" said on a Friday is a week away.
-fn day_of(word: &str, today: Date) -> laravel::Result<Option<Date>> {
-    let weekday = match word.to_lowercase().as_str() {
-        "today" => return Ok(Some(today)),
-        "tomorrow" => return Ok(Some(today.checked_add(1.days())?)),
-        "monday" | "mon" => Weekday::Monday,
-        "tuesday" | "tues" | "tue" => Weekday::Tuesday,
-        "wednesday" | "weds" | "wed" => Weekday::Wednesday,
-        "thursday" | "thurs" | "thur" | "thu" => Weekday::Thursday,
-        "friday" | "fri" => Weekday::Friday,
-        "saturday" | "sat" => Weekday::Saturday,
-        "sunday" | "sun" => Weekday::Sunday,
-        _ => return Ok(None),
-    };
-
-    Ok(Some(today.nth_weekday(1, weekday)?))
 }
 
 /// The fields of a form body. The address of the request is not signed, so nothing is read from there.
@@ -387,7 +258,6 @@ fn cut(text: &str, length: usize) -> String {
     text.chars().take(length - 1).chain(['…']).collect()
 }
 
-/// Where the message opens in Slack.
 fn message_link(shortcut: &Shortcut) -> String {
     let clean = |text: &str| -> String {
         text.chars()

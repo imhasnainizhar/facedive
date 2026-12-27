@@ -1,5 +1,3 @@
-//! Connecting Slack, the plan time, and what Slack sends.
-
 use laravel::inertia;
 use laravel::prelude::*;
 use laravel::task;
@@ -10,9 +8,7 @@ use crate::config::integrations::Integrations;
 use crate::models::User;
 use crate::slack::link::{self, Connected};
 use crate::slack::oauth::{self, Answer, Refusal};
-use crate::slack::{command as commands, signature};
-
-const PART_OF_PRO: &str = "Slack is part of Pro.";
+use crate::slack::{PART_OF_PRO, command as commands, signature};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -23,7 +19,6 @@ pub struct PlanTime {
     pub plan_minute: Option<i16>,
 }
 
-/// Sends the person to Slack. 404 on an installation without a Slack app.
 pub async fn connect(Authenticated(user): Authenticated<User>, session: Session) -> laravel::Result<Response> {
     let config = laravel::config();
     let integrations = config.section::<Integrations>();
@@ -35,7 +30,7 @@ pub async fn connect(Authenticated(user): Authenticated<User>, session: Session)
     Ok(inertia::location(oauth::start(&session, app, &user, route!(callback)?))?.into_response())
 }
 
-/// Slack sends the person back here. Whatever happened, they land in Settings with a sentence about it.
+/// Slack sends the person back here. Every answer from Slack, a refusal too, lands in Settings with a sentence.
 pub async fn callback(
     Authenticated(user): Authenticated<User>,
     session: Session,

@@ -11,7 +11,7 @@ pub struct SlackLink {
     pub user_id: Uuid,
     pub workspace_id: Uuid,
     pub slack_user_id: String,
-    /// Minutes after local midnight; set exactly when `plan_next_at` is (BR-SLK-03).
+    /// Minutes after local midnight (BR-SLK-03).
     pub plan_minute: Option<i16>,
     pub plan_next_at: Option<Timestamp>,
     pub trouble: Option<ConnectionTrouble>,

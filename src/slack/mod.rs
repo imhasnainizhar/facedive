@@ -3,6 +3,7 @@
 pub mod command;
 pub mod link;
 pub mod oauth;
+mod parse;
 pub mod plan;
 pub mod signature;
 
@@ -14,20 +15,20 @@ use serde_json::Value;
 use crate::config::integrations::Integrations;
 use crate::outbound::{self, never_connected};
 
-/// Why a call to Slack did not do what it was asked.
+pub const PART_OF_PRO: &str = "Slack is part of Pro.";
+/// How many calls to Slack one tick makes at once.
+const AT_ONCE: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
     /// Certainly not done: try again later.
     Later,
     /// Cannot tell whether it was done.
     Unknown,
-    /// Slack no longer accepts the workspace's token.
     TokenLost,
-    /// Slack refused this one request.
     Refused,
 }
 
-/// An address at Slack, or the same path on the stand-in server when this installation has one (local checks only).
 fn address(path: &str) -> String {
     let config = laravel::config();
     let stand_in = config.section::<Integrations>().slack_stand_in();
