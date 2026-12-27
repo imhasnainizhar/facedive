@@ -14,6 +14,9 @@ use crate::models::SubscriptionStatus;
 /// The name under which a Checkout page carries what it sells. Pages without it were not opened by Facedive.
 pub(super) const SALE_FIELD: &str = "facedive_sale";
 
+/// Marks a refund that Facedive made of a second subscription's bill.
+pub(super) const SECOND_FIELD: &str = "facedive_second";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sale {
     Pro,
@@ -89,6 +92,8 @@ pub struct Reversal {
     pub cents: Option<i64>,
     /// See `refund_is_away` and `dispute_is_away`.
     pub away: bool,
+    /// A refund of a second subscription that Stripe accepted and that failed after all.
+    pub our_refund_failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -298,6 +303,7 @@ pub(super) struct ReversalBody {
     currency: String,
     status: Option<String>,
     payment_intent: Option<String>,
+    metadata: Option<HashMap<String, String>>,
     /// Of a dispute: what Stripe took from our balance for it, and put back.
     balance_transactions: Option<Vec<BalanceTransaction>>,
 }
@@ -313,6 +319,8 @@ impl ReversalBody {
         Reversal {
             cents: self.cents(),
             away: self.status.as_deref().is_none_or(away),
+            our_refund_failed: self.status.as_deref() == Some("failed")
+                && self.metadata.is_some_and(|marks| marks.contains_key(SECOND_FIELD)),
             payment_intent: self.payment_intent,
         }
     }

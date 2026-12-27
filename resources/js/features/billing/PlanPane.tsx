@@ -25,7 +25,8 @@ export function PlanPane() {
     );
     const { back, checking, check } = useReturn(owner, page.url, info, refresh);
     const { paying, error, pay } = usePay(alive, (code) => {
-        if (code === 'already_pro' || code === 'pro_only') void load();
+        // Reading again brings the way to manage the payment up to date too.
+        if (code === 'already_pro' || code === 'other_subscription' || code === 'pro_only') void load();
     });
     const notice = { back, checking, onCheck: () => void check() };
 
