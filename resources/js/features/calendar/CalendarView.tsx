@@ -1,9 +1,14 @@
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import { agentOf } from '@/features/agent/store';
 import RunPanel from '@/features/runs/RunPanel';
 import { closeRun, newRunAt, openRun, useOpenRun, useRunDays } from '@/features/runs/store';
+import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
+import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
+import { useSuggestions } from '@/features/suggestions/store';
+import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
 import type { Outcome } from './api';
 import { useCalendarData } from './data';
 import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
@@ -135,6 +140,18 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const runsOn = usePage<SharedProps>().props.runs !== null;
     const runs = useRunDays(owner, runsOn ? { from: weekStart, to: addDays(weekStart, 6) } : null);
     const openedRun = useOpenRun();
+    const agent = usePage<SharedProps>().props.agent;
+    const agentOn = agent !== null;
+    const weekEnd = addDays(weekStart, 6);
+    const drafted = useSuggestions(owner, agentOn ? { from: weekStart, to: weekEnd } : null);
+    // A suggestion lasts until the end of its day (BR-MEM-21).
+    const suggestions = useMemo(
+        () => drafted.suggestions.filter(({ dueOn }) => dueOn >= today && dueOn >= weekStart && dueOn <= weekEnd),
+        [drafted.suggestions, today, weekStart, weekEnd],
+    );
+    const [openedSuggestion, setOpenedSuggestion] = useState<string | null>(null);
+    const suggestion = suggestions.find(({ id }) => id === openedSuggestion) ?? null;
+    const calendar = useRef<HTMLDivElement>(null);
     /** 0 for Monday to 6 for Sunday; null until the person chooses one. */
     const [weekday, setWeekday] = useState<number | null>(null);
     const chosen =
@@ -144,8 +161,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const draft = opened ?? data.unsaved[0] ?? null;
 
     const columns = useMemo(
-        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, timeZone }),
-        [weekStart, data.tasks, data.events, runs, timeZone],
+        () => buildWeek({ weekStart, tasks: data.tasks, events: data.events, runs, suggestions, timeZone }),
+        [weekStart, data.tasks, data.events, runs, suggestions, timeZone],
     );
     const listRuns = useMemo(
         () => (runsOn ? runRows(runs, weekDays(weekStart), timeZone) : null),
@@ -177,20 +194,29 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     function open(target: PanelTarget) {
         close();
         closeRun();
+        setOpenedSuggestion(null);
         setOpened(newDraft(target));
     }
 
     function showRun(run: Run) {
         close();
+        setOpenedSuggestion(null);
         openRun(run);
     }
 
     function newRun(date: IsoDate) {
         close();
+        setOpenedSuggestion(null);
         newRunAt(date, suggestedRunMinute(date, now));
     }
 
     function openItem({ kind, id }: ItemRef) {
+        if (kind === 'suggestion') {
+            close();
+            closeRun();
+            setOpenedSuggestion(id);
+            return;
+        }
         if (kind === 'run') {
             const run = runs.find((each) => runKey(each) === id);
             if (run !== undefined) showRun(run);
@@ -202,6 +228,52 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
     function report(outcome: Outcome) {
         if (!outcome.ok) toast.show({ message: outcome.message });
+    }
+
+    function planWeek() {
+        const { actions } = agentOf(owner);
+        // Without a model the panel says what is missing.
+        if (agent?.ready === true) void actions.planWeek(weekStart);
+        else actions.open();
+    }
+
+    /** The block that was pressed goes with its suggestion, so the focus goes to the calendar. */
+    function keepFocus() {
+        setTimeout(() => {
+            if ((document.activeElement ?? document.body) === document.body) calendar.current?.focus();
+        }, 0);
+    }
+
+    function accept(ids: string[]) {
+        void drafted.accept(ids).then((accepted) => {
+            if (accepted === null) return;
+            keepFocus();
+            if (!accepted.ok) return toast.show({ message: accepted.message });
+            const { changes, left } = accepted.value;
+            if (left > 0) {
+                toast.show({ message: `${left} could not be added. The time may be taken or past now.` });
+            }
+            if (changes.length === 0) return;
+            toast.show({
+                message: changes.length === 1 ? 'Added to your calendar' : `${changes.length} added to your calendar`,
+                durationMs: UNDO_MS,
+                action: {
+                    label: 'Undo',
+                    onPress: () =>
+                        void drafted.undo(changes).then((refused) => {
+                            if (refused !== null) toast.show({ message: refused });
+                        }),
+                },
+            });
+        });
+    }
+
+    function dismiss(ids: string[]) {
+        void drafted.dismiss(ids).then((outcome) => {
+            if (outcome === null) return;
+            keepFocus();
+            report(outcome);
+        });
     }
 
     function toggle(id: string) {
@@ -262,11 +334,13 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
     const editing = draft?.target.mode === 'edit' ? draft.target : null;
     const live = editing && editTarget(editing.kind, data.find(editing.kind, editing.item.id) ?? editing.item);
     const selected: ItemRef | null =
-        openedRun === null
-            ? live === null
+        suggestion !== null
+            ? { kind: 'suggestion', id: suggestion.id }
+            : openedRun !== null
+              ? { kind: 'run', id: runKey(openedRun) }
+              : live === null
                 ? null
-                : { kind: live.kind, id: live.item.id }
-            : { kind: 'run', id: runKey(openedRun) };
+                : { kind: live.kind, id: live.item.id };
     const newDate = view === 'calendar' && phone ? chosen : today;
 
     const weekButtons = (
@@ -310,7 +384,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                         onKey={onTabKey}
                     />
                 </div>
-                <div className="flex grow items-center justify-end gap-1 pb-0.5">
+                <div className="flex grow flex-wrap items-center justify-end gap-1 pb-0.5">
                     {view === 'calendar' && !phone ? (
                         <>
                             <span className="whitespace-nowrap px-1.5 text-ui tabular-nums text-secondary">
@@ -318,6 +392,9 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                             </span>
                             {weekButtons}
                         </>
+                    ) : null}
+                    {view === 'calendar' && agentOn && weekEnd >= today ? (
+                        <PlanWeekButton owner={owner} onPlan={planWeek} />
                     ) : null}
                     {runsOn ? (
                         <div className="ml-1.5">
@@ -364,6 +441,8 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
 
             <div
                 id="calendar-view"
+                ref={calendar}
+                tabIndex={-1}
                 role="tabpanel"
                 aria-labelledby={`tab-${view}`}
                 className={cx('flex min-h-0 flex-1 flex-col', view === 'calendar' && 'md:-mx-8')}
@@ -389,6 +468,12 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                                 />
                             </>
                         ) : null}
+                        <SuggestionBar
+                            ids={suggestions.map(({ id }) => id)}
+                            busy={drafted.busy.size > 0}
+                            onAccept={accept}
+                            onDismiss={dismiss}
+                        />
                         <WeekGrid
                             columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
                             maxLanes={phone ? 3 : 2}
@@ -425,6 +510,17 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
             </div>
 
             {runsOn ? <RunPanel /> : null}
+
+            {suggestion === null ? null : (
+                <SuggestionPanel
+                    key={suggestion.id}
+                    suggestion={suggestion}
+                    busy={drafted.busy.has(suggestion.id)}
+                    onAccept={() => accept([suggestion.id])}
+                    onDismiss={() => dismiss([suggestion.id])}
+                    onClose={() => setOpenedSuggestion(null)}
+                />
+            )}
 
             {draft === null ? null : (
                 <ItemPanel
