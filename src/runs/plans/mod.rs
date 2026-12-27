@@ -24,6 +24,7 @@ use crate::agent::refusal::conflict;
 use crate::models::{Repeats, Run, RunPlan, RunState, User};
 use crate::planner::{self, parse_id};
 use crate::runs::clock::{self, Schedule, Slot};
+use crate::runs::driver::LATE_MINUTES;
 use crate::runs::now;
 use fields::Fields;
 pub use fields::{EditRunPlan, NewRunPlan, RunKey};
@@ -39,6 +40,19 @@ pub enum Creation {
     Repeated(RunPlan),
     /// The key was used before with other content: the plan it made, so the person can turn the save into an edit.
     Differs(RunPlan),
+}
+
+/// For an Undo that comes too late: the slot can no longer start (BR-RUN-16).
+fn time_passed() -> laravel::Error {
+    conflict(
+        "time_passed",
+        "The time of this run passed more than an hour ago, so it cannot be brought back. Plan it again for a later time.",
+    )
+}
+
+/// Whether a slot at `at` may no longer start (BR-RUN-16).
+fn too_late(at: Timestamp) -> bool {
+    at + LATE_MINUTES.minutes() < now()
 }
 
 fn past_error() -> laravel::Error {
@@ -180,13 +194,22 @@ pub async fn create(user: &User, input: &NewRunPlan) -> laravel::Result<Creation
     }
 }
 
-/// What an earlier save with this key made: `None` for a key not seen. 404 for a plan that was cancelled since.
-async fn known_key(user: &User, key: Uuid, fields: &Fields) -> laravel::Result<Option<Creation>> {
-    let Some(plan) = RunPlan::query()
+/// The plan a key made, also when it was cancelled since: its key is used up all the same.
+async fn plan_of_key(user: &User, key: Uuid) -> laravel::Result<Option<RunPlan>> {
+    RunPlan::query()
         .filter(RunPlan::user_id.eq(user.id) & RunPlan::idempotency_key.eq(key))
         .first()
-        .await?
-    else {
+        .await
+}
+
+/// Whether a save whose answer was lost was stored. 404 for a key that made nothing.
+pub async fn made_with(user: &User, key: &str) -> laravel::Result<RunPlan> {
+    plan_of_key(user, parse_id(key)?).await?.or_abort(404)
+}
+
+/// What an earlier save with this key made: `None` for a key not seen. 404 for a plan that was cancelled since.
+async fn known_key(user: &User, key: Uuid, fields: &Fields) -> laravel::Result<Option<Creation>> {
+    let Some(plan) = plan_of_key(user, key).await? else {
         return Ok(None);
     };
     if plan.deleted_at.is_some() {
@@ -251,9 +274,9 @@ pub async fn edit(user: &User, id: &str, input: &EditRunPlan) -> laravel::Result
         .checked(user)
         .await?;
 
-        // A new time takes the due slot away; any other change keeps it.
         let time_changed = Schedule::from(&plan) != fields.schedule();
-        let held = if time_changed { None } else { held_slot(&plan) };
+        // Another minute takes the due slot away, and so does a schedule that no longer falls on its day.
+        let held = held_slot(&plan).filter(|_| fields.start_minute == plan.start_minute);
         let next = next_unclaimed(&plan, &fields.schedule(), &planner::zone(user), held).await?;
         if next.is_none() && time_changed {
             return Err(past_error());
@@ -291,24 +314,22 @@ pub async fn cancel(user: &User, id: &str) -> laravel::Result<()> {
     .await
 }
 
-/// Also answers with a plan that is not cancelled, so a double click on Undo is harmless. A slot that fell due while
-/// the plan was cancelled is not brought back: a single run whose time has passed comes back without a next slot.
+/// Also answers with a plan that is not cancelled, so a double click on Undo is harmless. A slot that passed less than
+/// an hour ago comes back and starts late (BR-RUN-16). 409 `time_passed` when an older one was all the plan had.
 pub async fn restore(user: &User, id: &str) -> laravel::Result<RunPlan> {
     db::transaction(async |_| {
         let mut plan = lock(user, id, false).await?;
-        let present = now();
-        let held = held_slot(&plan).filter(|slot| {
-            let came_due_while_cancelled = plan
-                .deleted_at
-                .is_some_and(|cancelled| cancelled < slot.at && slot.at <= present);
-            !came_due_while_cancelled
-        });
+        let held = held_slot(&plan);
+        let lost = plan.deleted_at.is_some() && held.is_some_and(|slot| too_late(slot.at));
 
         update!(plan {
             deleted_at: None::<Timestamp>
         })
         .await?;
-        settle_next(user, &mut plan, held).await?;
+        settle_next(user, &mut plan, held.filter(|_| !lost)).await?;
+        if lost && plan.next_at.is_none() {
+            return Err(time_passed());
+        }
 
         Ok(plan)
     })
@@ -365,7 +386,7 @@ pub async fn cancel_day(user: &User, id: &str, day: &str) -> laravel::Result<()>
 }
 
 /// Also answers for a coming day that is not cancelled. 404 for a day that is not coming or already has a run. A day
-/// cancelled while it was due comes back as due.
+/// that passed less than an hour ago comes back as due (BR-RUN-16); 409 `time_passed` for an older one.
 pub async fn restore_day(user: &User, id: &str, day: &str) -> laravel::Result<RunPlan> {
     let day = parse_day(day)?;
 
@@ -375,9 +396,8 @@ pub async fn restore_day(user: &User, id: &str, day: &str) -> laravel::Result<Ru
 
         match run_of_slot(&plan, day).await? {
             Some(run) if run.state == RunState::Cancelled => {
-                let was_due = run.finished_at.is_some_and(|cancelled| run.starts_at <= cancelled);
-                if run.starts_at <= now() && !was_due {
-                    return Err(laravel::abort(404));
+                if too_late(run.starts_at) {
+                    return Err(time_passed());
                 }
                 if run.starts_at <= now() {
                     held = Some(Slot {
@@ -406,6 +426,7 @@ pub async fn rezone(user: &User) -> laravel::Result<()> {
     db::transaction(async |_| {
         let plans = RunPlan::query()
             .filter(RunPlan::user_id.eq(user.id) & RunPlan::deleted_at.is_null())
+            .order_by(RunPlan::id)
             .lock_for_update()
             .get()
             .await?;
