@@ -79,7 +79,7 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                 ref={list}
                 tabIndex={-1}
                 aria-label="Earlier chats"
-                className="flex flex-col gap-0.5 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                className="flex flex-col gap-0.5 focus-visible:outline-2 focus-visible:outline-accent-text"
             >
                 {chats.map((chat) =>
                     asking === chat.id ? (
@@ -87,7 +87,7 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
                             key={chat.id}
                             ref={question}
                             tabIndex={-1}
-                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1 outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+                            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-row bg-hover px-2 py-1 focus-visible:outline-2 focus-visible:outline-accent-text"
                         >
                             <p className="min-w-0 flex-1 basis-40 break-words text-ui">
                                 Delete &ldquo;{chat.title}&rdquo;? Its tasks and events stay.

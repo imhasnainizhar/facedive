@@ -152,6 +152,13 @@ function Panel({ agent, ready, onSettings }: PanelProps) {
     const close = agent.close;
     useAnnouncement(agent.turns, say);
 
+    // An answer that starts from outside the panel ("Plan my week") is shown, also from the list of chats.
+    const [seenRunning, setSeenRunning] = useState(agent.runningId);
+    if (seenRunning !== agent.runningId) {
+        setSeenRunning(agent.runningId);
+        if (agent.runningId !== null) setView('chat');
+    }
+
     // The cursor goes where the person types when they open the panel, not when the next page draws it again.
     useEffect(() => {
         if (isOpening()) (ready ? input.current : link.current)?.focus();

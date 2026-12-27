@@ -459,7 +459,7 @@ async fn a_stopped_run_keeps_what_the_agent_wrote(app: Application) -> laravel::
 }
 
 #[laravel::test]
-async fn a_stop_the_provider_never_confirms_says_so_after_two_minutes(app: Application) -> laravel::Result<()> {
+async fn a_stop_the_provider_never_confirms_says_so_after_an_hour(app: Application) -> laravel::Result<()> {
     let provider = FakePower::default();
     let (owner, run) = due_run(&app, PowerKind::Claude).await?;
     drive(&provider).await?;
@@ -473,7 +473,7 @@ async fn a_stop_the_provider_never_confirms_says_so_after_two_minutes(app: Appli
         now_of(&run).await?.state.is_live(),
         "one minute is too early to give up"
     );
-    work_for(2, &app, &provider).await?;
+    work_for(60, &app, &provider).await?;
 
     let run = now_of(&run).await?;
     assert_eq!(
@@ -621,6 +621,137 @@ async fn a_key_stays_until_the_run_that_uses_it_has_ended(app: Application) -> l
     provider.sees(done());
     work_for(1, &app, &provider).await?;
     remove("anthropic").await.assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_is_asked_for_until_the_provider_confirms_it_or_an_hour_has_passed(
+    app: Application,
+) -> laravel::Result<()> {
+    for confirmed in [true, false] {
+        let provider = FakePower::default();
+        let (owner, run) = due_run(&app, PowerKind::Claude).await?;
+        drive(&provider).await?;
+        app.post(format!("/runs/{}/stop", run.id))
+            .acting_as(&owner)
+            .await
+            .assert_ok();
+
+        // An outage: nothing is answered for five minutes.
+        provider.now().silent = true;
+        work_for(5, &app, &provider).await?;
+        assert!(now_of(&run).await?.state.is_live(), "nobody stops the run any more");
+        provider.now().silent = false;
+
+        if confirmed {
+            provider.now().after_interrupt = Some(done());
+            work_for(1, &app, &provider).await?;
+            let run = now_of(&run).await?;
+            assert_eq!((run.state, run.reason), (RunState::Stopped, None));
+        } else {
+            let before = provider.now().interrupts;
+            work_for(10, &app, &provider).await?;
+            assert_eq!(provider.now().interrupts - before, 20, "once every 30 seconds");
+            work_for(44, &app, &provider).await?;
+            assert!(now_of(&run).await?.state.is_live());
+            work_for(2, &app, &provider).await?;
+            let run = now_of(&run).await?;
+            assert_eq!(
+                (run.state, run.reason),
+                (RunState::Failed, Some(Reason::StopUnconfirmed))
+            );
+        }
+
+        owner.delete().await?;
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_stop_the_person_pressed_after_the_hour_is_theirs_and_not_the_time_limit(
+    app: Application,
+) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    let (owner, run) = due_run(&app, PowerKind::Claude).await?;
+    drive(&provider).await?;
+
+    app.travel(61.minutes());
+    app.post(format!("/runs/{}/stop", run.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
+    provider.now().after_interrupt = Some(done());
+    work_for(1, &app, &provider).await?;
+
+    let run = now_of(&run).await?;
+    assert_eq!((run.state, run.reason), (RunState::Stopped, None));
+
+    Ok(())
+}
+
+/// The provider never confirms that Monday's run stopped, so on Tuesday it may still be going.
+#[laravel::test]
+async fn a_slot_behind_a_stop_that_drags_on_says_so_and_not_that_facedive_was_off(
+    app: Application,
+) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    due_run(&app, PowerKind::Claude).await?;
+    drive(&provider).await?;
+
+    app.travel_to("2027-01-05T09:10:00Z".parse::<Timestamp>()?);
+    work_for(55, &app, &provider).await?;
+
+    let tuesday = runs().await?.remove(1);
+    assert_eq!(
+        (tuesday.state, tuesday.reason),
+        (RunState::Failed, Some(Reason::Overlap))
+    );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_key_is_replaced_under_a_working_run_only_by_one_that_sees_its_session(
+    app: Application,
+) -> laravel::Result<()> {
+    let provider = FakePower::default();
+    let (owner, _) = due_run(&app, PowerKind::Claude).await?;
+    drive(&provider).await?;
+    create!(AiKey {
+        user: &owner,
+        provider: Provider::Anthropic,
+        secret: "sk-ant-old-1111",
+        last_four: "1111"
+    })
+    .await?;
+    let replace = async |session: client::FakeResponse| {
+        let models = json!({ "data": [{ "id": "claude-sonnet-5-5", "display_name": "Sonnet" }], "has_more": false });
+        let _http = client::fake()
+            .with("api.anthropic.com/v1/models*", models)
+            .with("api.anthropic.com/v1/sessions/session_0*", session);
+        app.put("/settings/ai/keys/anthropic")
+            .acting_as(&owner)
+            .json(json!({ "key": "sk-ant-new-2222" }))
+            .await
+    };
+    let last_four = async || {
+        let key = AiKey::of(owner.id, Provider::Anthropic).await?.or_abort(404)?;
+
+        Ok::<_, laravel::Error>(key.last_four)
+    };
+
+    let refused = replace(client::response().status(404)).await;
+    refused.assert_status(409).assert_json_path("code", "key_in_use");
+    assert!(refused.text().contains("Summarise my week"), "{}", refused.text());
+    replace(client::response().status(500)).await.assert_status(502);
+    assert_eq!(last_four().await?, "1111");
+
+    replace(client::response().json(json!({ "data": [] })))
+        .await
+        .assert_ok();
+    assert_eq!(last_four().await?, "2222");
 
     Ok(())
 }

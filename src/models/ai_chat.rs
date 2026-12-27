@@ -19,6 +19,11 @@ pub struct AiChat {
     pub provider: Provider,
     pub model: String,
     pub model_name: String,
+    /// Turns up to this moment are never read for memories again, whether or not they were.
+    pub learned_until: Option<Timestamp>,
+    /// How often reading what comes after that has failed.
+    #[default]
+    pub learning_tries: i16,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
