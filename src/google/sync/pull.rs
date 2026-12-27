@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
+use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 
 use super::{Halt, fence, now, zone_of};
 use crate::google::calendar::{Calendar, Changes, GoogleEvent, Shown};
@@ -112,9 +114,16 @@ async fn store(
         // Read with the account locked: a person who changes their zone locks it too.
         let zone = zone_of(account).await?;
 
+        // Google may name a deleted series alone; its days are `<series>_<moment>`. UNVERIFIED with real Google, so the
+        // weekly full read stays.
+        let series = found
+            .iter()
+            .filter(|(_, item)| item.as_ref().is_some_and(GoogleEvent::is_cancelled))
+            .map(|(id, _)| Event::google_id.starts_with(format!("{id}_")));
         let mut rows = Event::query().filter(Event::user_id.eq(account.user_id) & Event::google_id.is_not_null());
         if !full {
-            rows = rows.filter(Event::google_id.is_in(found.keys().cloned()));
+            let named = Event::google_id.is_in(found.keys().cloned());
+            rows = rows.filter(series.fold(named, |wanted, day| wanted | day));
         }
         let mut rows: HashMap<String, Event> = rows
             .order_by(Event::id)
@@ -126,30 +135,17 @@ async fn store(
             .collect();
 
         for (id, item) in found {
-            let shown = item.as_ref().and_then(|item| Some((item, item.shown(&zone)?)));
-
-            match (rows.remove(id), shown) {
-                (Some(event), _) if event.push.is_some() => {}
-                (Some(mut event), Some((item, shown))) if follows(&event, &shown, window) => {
-                    if !is_same(&event, item, &shown) {
-                        synced::follow(&mut event, &shown, &item.etag).await?;
-                    }
-                }
-                (Some(event), _) => leave(event).await?,
-                (None, Some((item, shown))) if is_inside(shown.starts_at, shown.ends_at, window) => {
-                    synced::add(account.user_id, id, &item.etag, shown).await?;
-                }
-                (None, _) => {}
-            }
+            apply(account.user_id, id, rows.remove(id), item.as_ref(), &zone, window).await?;
         }
 
-        // What a full reading did not name is no longer there. Our own were asked for one by one above.
-        if full {
-            for event in rows.into_values() {
-                if event.source == EventSource::Google && event.push.is_none() {
-                    leave(event).await?;
-                }
+        // Left over: the days of a deleted series, or what a full reading did not name. Of the latter, Google's events
+        // are gone or outside the window; our own were asked for one by one.
+        for event in rows.into_values() {
+            if event.push.is_none() && (!full || event.source == EventSource::Google) {
+                leave(event).await?;
             }
+        }
+        if full {
             update!(held {
                 full_sync_at: Some(now())
             })
@@ -162,6 +158,34 @@ async fn store(
     .await?;
 
     stored.ok_or(Halt::LeaseLost)
+}
+
+/// What one id of a reading does to the row that has it, if any.
+async fn apply(
+    user_id: Uuid,
+    id: &str,
+    row: Option<Event>,
+    item: Option<&GoogleEvent>,
+    zone: &TimeZone,
+    window: Window,
+) -> laravel::Result<()> {
+    let shown = item.and_then(|item| Some((item, item.shown(zone)?)));
+
+    match (row, shown) {
+        (Some(event), _) if event.push.is_some() => {}
+        (Some(mut event), Some((item, shown))) if follows(&event, &shown, window) => {
+            if !is_same(&event, item, &shown) {
+                synced::follow(&mut event, &shown, &item.etag).await?;
+            }
+        }
+        (Some(event), _) => leave(event).await?,
+        (None, Some((item, shown))) if is_inside(shown.starts_at, shown.ends_at, window) => {
+            synced::add(user_id, id, &item.etag, shown).await?;
+        }
+        (None, _) => {}
+    }
+
+    Ok(())
 }
 
 /// An event of ours is followed wherever it goes; Google's only inside the window.

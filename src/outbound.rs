@@ -32,7 +32,7 @@ pub fn encode(value: &str) -> String {
         .collect()
 }
 
-/// Whether the connection was refused or the host not found, so the request cannot have reached the other side.
+/// Only a refused connection or an unknown host: a run is started again only when nothing else could have happened.
 pub fn never_left(error: &(dyn StdError + 'static)) -> bool {
     causes(error).any(|cause| {
         let refused = cause
@@ -43,7 +43,7 @@ pub fn never_left(error: &(dyn StdError + 'static)) -> bool {
     })
 }
 
-/// Wider than `never_left`: any failure while connecting, a time-out or a bad certificate too.
+/// Any failure while connecting, a time-out too: no Slack message was posted over a connection that never opened.
 pub fn never_connected(error: &(dyn StdError + 'static)) -> bool {
     causes(error).any(|cause| {
         cause

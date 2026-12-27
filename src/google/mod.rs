@@ -13,16 +13,15 @@ use serde_json::Value;
 use crate::config::integrations::Integrations;
 use crate::outbound;
 
-/// Why a call to Google did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
     /// No answer, or "not now". The call may still have reached Google.
     Later,
     /// The access token was not accepted; a new one may be.
     Unauthorized,
-    /// The person or Google withdrew our access.
     AccessLost,
-    /// Google refused this one request.
+    /// The API is not enabled for this installation's Google app.
+    Unavailable,
     Refused(u16),
 }
 
@@ -31,7 +30,7 @@ struct Reply {
     body: Value,
 }
 
-/// An address at Google, or the same path on the stand-in server when this installation has one (local checks only).
+/// `path` at `host`, or on the stand-in server when this installation has one (local checks only).
 fn address(host: &str, path: &str) -> String {
     let config = laravel::config();
     let stand_in = config.section::<Integrations>().google_stand_in();
@@ -49,17 +48,29 @@ async fn call(request: PendingRequest) -> Result<Reply, Trouble> {
     match reply.status {
         401 => Err(Trouble::Unauthorized),
         408 | 429 | 500..=599 => Err(Trouble::Later),
-        403 if is_limit(&reply.body) => Err(Trouble::Later),
+        403 => forbidden(reply),
         _ => Ok(reply),
     }
 }
 
-/// A 403 also stands for "too many requests"; the reason tells the two apart.
-fn is_limit(body: &Value) -> bool {
-    body["error"]["errors"]
-        .as_array()
+/// A 403 stands for several things; the reason tells them apart, and one we do not know ends no connection.
+fn forbidden(reply: Reply) -> Result<Reply, Trouble> {
+    let error = &reply.body["error"];
+    let reasons = [&error["errors"], &error["details"]]
         .into_iter()
+        .filter_map(Value::as_array)
         .flatten()
-        .filter_map(|error| error["reason"].as_str())
-        .any(|reason| reason.ends_with("LimitExceeded") || reason == "quotaExceeded")
+        .filter_map(|error| error["reason"].as_str());
+
+    for reason in reasons {
+        match reason {
+            "quotaExceeded" => return Err(Trouble::Later),
+            limit if limit.ends_with("LimitExceeded") => return Err(Trouble::Later),
+            "accessNotConfigured" | "SERVICE_DISABLED" => return Err(Trouble::Unavailable),
+            "insufficientPermissions" | "ACCESS_TOKEN_SCOPE_INSUFFICIENT" => return Err(Trouble::AccessLost),
+            _ => {}
+        }
+    }
+
+    Ok(reply)
 }
