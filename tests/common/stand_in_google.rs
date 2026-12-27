@@ -1,5 +1,3 @@
-//! Google in memory: the calendar of one person, with etags, sync tokens, deleted events and answers that get lost.
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -15,7 +13,6 @@ pub const ID_TOKEN: &str =
     "e30.eyJhdWQiOiAiY2xpZW50LTEiLCAic3ViIjogImdvb2dsZS1hZGEiLCAiZW1haWwiOiAiYWRhQGV4YW1wbGUuY29tIn0.x";
 pub const EVENTS: &str = "https://www.googleapis.com/auth/calendar.events";
 
-/// What happens to the next write.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Fate {
     AnswerLost,
@@ -32,6 +29,13 @@ pub struct World {
     /// The access token Google accepts now.
     pub access: String,
     pub withdrawn: bool,
+    /// The reason every calendar call is refused with a 403.
+    pub forbidden: Option<&'static str>,
+    pub no_inserts: bool,
+    /// Nothing answers.
+    pub silent: bool,
+    /// Calendar calls answered with 401.
+    pub refused: usize,
     /// The scopes the person agrees to.
     pub scope: String,
     pub revoked: Vec<String>,
@@ -51,6 +55,10 @@ impl Google {
             fates: VecDeque::new(),
             access: "access-0".to_owned(),
             withdrawn: false,
+            forbidden: None,
+            no_inserts: false,
+            silent: false,
+            refused: 0,
             scope: format!("openid email {EVENTS}"),
             revoked: Vec::new(),
             writes: 0,
@@ -84,7 +92,6 @@ impl Google {
         self.put(id, json!({ "status": "cancelled" }));
     }
 
-    /// The events a person sees there.
     pub fn live(&self) -> Vec<Value> {
         self.now()
             .events
@@ -109,10 +116,10 @@ impl Google {
 impl World {
     fn merge(&mut self, id: &str, fields: &Value) -> Value {
         self.version += 1;
-        let (version, event) = self
-            .events
-            .entry(id.to_owned())
-            .or_insert_with(|| (0, json!({ "id": id, "status": "confirmed" })));
+        let (version, event) = self.events.entry(id.to_owned()).or_insert_with(|| {
+            let organizer = json!({ "self": true, "email": "ada@example.com" });
+            (0, json!({ "id": id, "status": "confirmed", "organizer": organizer }))
+        });
 
         for (name, value) in fields.as_object().expect("fields") {
             event[name] = value.clone();
@@ -126,7 +133,18 @@ impl World {
 
     fn calendar(&mut self, request: &Request) -> FakeHandler {
         if self.withdrawn || request.header("authorization") != Some(&format!("Bearer {}", self.access)) {
+            self.refused += 1;
             return client::response().status(401).into();
+        }
+        if self.silent {
+            return client::failed_connection();
+        }
+        let forbidden = self
+            .forbidden
+            .or((self.no_inserts && request.method() == "POST").then_some("forbidden"));
+        if let Some(reason) = forbidden {
+            let body = json!({ "error": { "errors": [{ "reason": reason }] } });
+            return client::response().status(403).json(body).into();
         }
 
         let url = Url::parse(request.url()).expect("a URL");

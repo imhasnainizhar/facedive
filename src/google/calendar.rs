@@ -10,16 +10,16 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{Reply, Trouble, address, call};
-use crate::models::Event;
+use crate::models::{Event, ReadOnlyWhy, on_google};
 use crate::outbound::client;
+use crate::planner::TITLE_MAX;
 
 const HOST: &str = "https://www.googleapis.com";
 const EVENTS: &str = "/calendar/v3/calendars/primary/events";
-const MAX_TITLE: usize = 200;
 const MAX_PAGES: usize = 50;
-/// Only what we use of an event leaves Google.
+/// A listing asks only for what we use.
 const FIELDS: &str = "nextPageToken,nextSyncToken,items(id,status,etag,htmlLink,summary,start,end,\
-                      attendees(self,responseStatus),attendeesOmitted,organizer(self),recurringEventId,recurrence,\
+                      attendees(self,responseStatus),attendeesOmitted,organizer(self,email),recurringEventId,recurrence,\
                       eventType,locked,extendedProperties/private)";
 /// The private property in which we leave a print of what we last wrote, so that our own writes can be told from
 /// changes made in Google even when the answer to a write was lost.
@@ -73,7 +73,6 @@ struct Properties {
     private: Map<String, Value>,
 }
 
-/// An event of Google's as Facedive shows it.
 #[derive(Clone, Debug)]
 pub struct Shown {
     pub title: String,
@@ -82,6 +81,7 @@ pub struct Shown {
     pub all_day: bool,
     pub link: Option<String>,
     pub editable: bool,
+    pub read_only_why: Option<ReadOnlyWhy>,
 }
 
 impl GoogleEvent {
@@ -106,7 +106,7 @@ impl GoogleEvent {
             .iter()
             .flat_map(|summary| summary.trim().chars())
             .filter(|letter| *letter != '\0')
-            .take(MAX_TITLE)
+            .take(TITLE_MAX)
             .collect();
 
         Some(Shown {
@@ -119,22 +119,38 @@ impl GoogleEvent {
             // Google has events without a length; ours have one.
             ends_at: ends_at.max(starts_at + 1.minutes()),
             all_day: self.start.date.is_some(),
-            link: self.html_link.clone().filter(|link| is_google(link)),
+            link: self.html_link.clone().filter(|link| on_google(link)),
             editable: self.is_persons_own(),
+            read_only_why: self.read_only_why(),
         })
     }
 
-    /// BR-GOO-04 and 08: made by the person, on one day only, with nobody else invited.
+    /// BR-GOO-04 and 08: the person's own, not a day of a series, nobody else invited, unlocked and an ordinary event.
     fn is_persons_own(&self) -> bool {
-        self.organizer.as_ref().is_none_or(|organizer| organizer.is_self)
+        self.organizer.as_ref().is_some_and(|organizer| organizer.is_self)
             && self.recurring_event_id.is_none()
-            && !self.attendees_omitted
-            && self.attendees.iter().all(|guest| guest.is_self)
+            && !self.has_guests()
             && !self.locked
             && self.event_type.as_deref().is_none_or(|kind| kind == "default")
     }
 
-    /// The print of what we last wrote to this event, if we ever did.
+    fn has_guests(&self) -> bool {
+        self.attendees_omitted || self.attendees.iter().any(|guest| !guest.is_self)
+    }
+
+    /// The clause the person reads; a read-only event may have none.
+    fn read_only_why(&self) -> Option<ReadOnlyWhy> {
+        if self.event_type.as_deref() == Some("birthday") {
+            Some(ReadOnlyWhy::Birthday)
+        } else if self.recurring_event_id.is_some() {
+            Some(ReadOnlyWhy::Repeats)
+        } else if self.organizer.as_ref().is_some_and(|organizer| !organizer.is_self) {
+            Some(ReadOnlyWhy::NotYours)
+        } else {
+            self.has_guests().then_some(ReadOnlyWhy::Guests)
+        }
+    }
+
     pub fn last_print(&self) -> Option<&str> {
         self.extended_properties.private.get(PRINT)?.as_str()
     }
@@ -148,12 +164,6 @@ impl Moment {
             None => self.date_time,
         }
     }
-}
-
-fn is_google(link: &str) -> bool {
-    link.strip_prefix("https://")
-        .and_then(|rest| rest.split(['/', '?', '#']).next())
-        .is_some_and(|host| host == "google.com" || host.ends_with(".google.com"))
 }
 
 pub fn print(title: &str, starts_at: Timestamp, ends_at: Timestamp) -> String {
@@ -195,13 +205,11 @@ pub fn differences(event: &Event, there: Option<&Shown>, zone: &TimeZone) -> Map
     fields
 }
 
-/// How a write went.
 #[derive(Debug)]
 pub enum Written {
     Done(Box<GoogleEvent>),
     /// 409: the id is in use, also when its event was deleted.
     Taken,
-    /// 412: Google's copy is not the one we meant.
     Moved,
     Gone,
 }
@@ -211,7 +219,6 @@ pub struct Changes {
     pub sync_token: Option<String>,
 }
 
-/// The person's main calendar.
 pub struct Calendar {
     pub access: String,
 }
@@ -225,7 +232,6 @@ impl Calendar {
         address(HOST, &format!("{EVENTS}/{}", crate::outbound::encode(id)))
     }
 
-    /// Everything between two moments.
     pub async fn read_window(&self, (from, to): (Timestamp, Timestamp)) -> Result<Changes, Trouble> {
         let window = json!({ "timeMin": from, "timeMax": to });
 
@@ -252,7 +258,6 @@ impl Calendar {
             match reply.status {
                 200 => {}
                 410 => return Ok(None),
-                403 => return Err(Trouble::AccessLost),
                 status => return Err(Trouble::Refused(status)),
             }
 
@@ -281,7 +286,6 @@ impl Calendar {
         match reply.status {
             200 => readable(reply.body).map(Some).ok_or(Trouble::Later),
             404 | 410 => Ok(None),
-            403 => Err(Trouble::AccessLost),
             status => Err(Trouble::Refused(status)),
         }
     }

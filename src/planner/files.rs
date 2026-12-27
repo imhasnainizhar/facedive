@@ -7,10 +7,9 @@ use laravel::model::create;
 use laravel::str::Uuid;
 use laravel::validation::{Validate, invalid};
 
-use crate::models::{Task, TaskFile, User};
+use crate::models::{Task, TaskFile, User, on_google};
 use crate::planner::parse_id;
 
-/// The most files one task holds.
 pub const MAX_PER_TASK: usize = 10;
 
 #[laravel::input]
@@ -31,7 +30,6 @@ pub enum Attached {
     Created(TaskFile),
     /// The task already has this Drive file.
     Repeated(TaskFile),
-    /// The task already holds `MAX_PER_TASK` others.
     TooMany,
 }
 
@@ -41,8 +39,11 @@ pub async fn attach(user: &User, task_id: &str, input: &NewTaskFile) -> laravel:
         return Err(laravel::abort_with(403, "Drive files are part of Pro."));
     }
     input.validate().await?;
-    // The database refuses a control character with an error of its own.
-    if [&input.drive_id, &input.mime].iter().any(|text| has_control(text)) || has_control(&input.name) {
+    // Postgres refuses NUL with an error of its own; other control characters are refused here too.
+    if [&input.drive_id, &input.name, &input.mime]
+        .iter()
+        .any(|text| has_control(text))
+    {
         invalid!(name => "This file cannot be attached.");
     }
     if !on_google(&input.link) {
@@ -110,18 +111,4 @@ pub async fn of(tasks: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<TaskFile>>>
 
 fn has_control(text: &str) -> bool {
     text.chars().any(char::is_control)
-}
-
-/// An https address on google.com, read the way the table's constraint reads it.
-fn on_google(link: &str) -> bool {
-    let Some(rest) = link.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split('/').next().unwrap_or_default();
-
-    (host == "google.com" || host.ends_with(".google.com"))
-        && host
-            .split('.')
-            .all(|label| !label.is_empty() && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-        && !link.chars().any(|c| c.is_control() || c.is_whitespace())
 }

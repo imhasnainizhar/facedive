@@ -1,5 +1,3 @@
-//! Drive files attached to a task.
-
 use laravel::prelude::*;
 use serde_json::json;
 

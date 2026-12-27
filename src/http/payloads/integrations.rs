@@ -26,7 +26,7 @@ impl From<&TaskFile> for TaskFilePayload {
     }
 }
 
-/// The 201 of POST /tasks/{id}/files.
+/// The body of POST /tasks/{id}/files, both 201 and 200.
 #[derive(Debug, Serialize)]
 pub struct TaskFileEnvelope {
     pub file: TaskFilePayload,
@@ -61,7 +61,6 @@ pub struct SlackConnectionPayload {
     pub plan_minute: Option<i16>,
 }
 
-/// The prop `connectionSettings`.
 #[derive(Debug, Serialize)]
 pub struct IntegrationsPayload {
     pub google: GoogleConnectionPayload,

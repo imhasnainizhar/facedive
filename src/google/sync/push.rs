@@ -1,4 +1,4 @@
-//! From our waiting changes to Google.
+use std::ops::ControlFlow;
 
 use laravel::db;
 use laravel::prelude::*;
@@ -18,15 +18,16 @@ use crate::planner::synced;
 const WAIT_MINUTES: [i64; 4] = [1, 5, 15, 60];
 /// How many changes one step sends, so that the first copy of a full calendar does not hold up reading.
 const MOST: usize = 50;
-/// How often one change is tried again at once because Google's copy moved in between.
+/// Attempts at one change in one go while Google's copy disagrees.
 const LAPS: usize = 3;
+/// `push_tries` from here on: the person has been told that Google refuses this creation.
+const TOLD: i16 = 100;
 
-/// What came of sending one change.
 enum Sent {
     /// Google's copy shows our event.
     Stored(Box<GoogleEvent>, Shown),
     /// Google's version stays, with what the person must be told.
-    Googles(Box<GoogleEvent>, Shown, Option<Notice>),
+    KeptTheirs(Box<GoogleEvent>, Shown, Option<Notice>),
     /// Deleted there, as asked.
     Deleted,
     /// It was deleted in Google, or shown there in a way we do not copy.
@@ -35,9 +36,11 @@ enum Sent {
     Spent,
 }
 
-/// Sends every change whose time has come. A change that Google refuses does not hold up the others.
+/// Sends up to `MOST` due changes. One that Google refuses does not hold up the others.
 pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result<(), Halt> {
-    adopt(account).await?;
+    // Read once: a new zone takes the lease away, so nothing worked out in the old one is stored or begun.
+    let zone = zone_of(account).await?;
+    adopt(account, &zone).await?;
 
     let now = now();
     let due = waiting(account.user_id)
@@ -47,13 +50,17 @@ pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result
         .take(MOST);
 
     for event in due {
-        match push_one(account, calendar, event.id).await {
+        match push_one(account, calendar, event.id, &zone).await {
             Err(Halt::Trouble(Trouble::Refused(status))) => {
                 tracing::error!(status, event = %event.id, "Google refused an event");
+                if event.push == Some(PendingPush::Create) && event.push_tries < TOLD {
+                    set_tries(account, event.id, TOLD).await?;
+                    tell(account, Notice::NotAdded, &event.title).await?;
+                }
             }
-            // Google looked at nothing, so this try does not count: it is done again with the new token.
+            // Google looked at nothing, so the count of tries starts over.
             Err(halt @ Halt::Trouble(Trouble::Unauthorized)) => {
-                synced::forget_tries(event.id).await?;
+                set_tries(account, event.id, 0).await?;
                 return Err(halt);
             }
             other => other?,
@@ -63,8 +70,20 @@ pub(super) async fn push(account: &GoogleAccount, calendar: &Calendar) -> Result
     Ok(())
 }
 
-/// When the next waiting change is due.
-pub(super) async fn soonest(user_id: Uuid) -> laravel::Result<Option<Timestamp>> {
+async fn set_tries(account: &GoogleAccount, id: Uuid, tries: i16) -> Result<(), Halt> {
+    db::transaction(async |_| {
+        if fence(account).await?.is_none() {
+            return Ok(None);
+        }
+        synced::set_tries(id, tries).await?;
+
+        Ok(Some(()))
+    })
+    .await?
+    .ok_or(Halt::LeaseLost)
+}
+
+pub(super) async fn next_due_at(user_id: Uuid) -> laravel::Result<Option<Timestamp>> {
     Ok(waiting(user_id).await?.iter().map(next_try).min())
 }
 
@@ -76,20 +95,19 @@ async fn waiting(user_id: Uuid) -> laravel::Result<Vec<Event>> {
         .await
 }
 
-/// `updated_at` is the moment of the last try, or of a change made since, which also sets the tries to 0.
+/// A change by the person sets the tries to 0, which makes it due at once.
 fn next_try(event: &Event) -> Timestamp {
-    match usize::try_from(event.push_tries) {
-        Ok(tries) if tries > 0 => event.updated_at + WAIT_MINUTES[tries.min(WAIT_MINUTES.len()) - 1].minutes(),
+    match (usize::try_from(event.push_tries), event.tried_at) {
+        (Ok(tries), Some(at)) if tries > 0 => at + WAIT_MINUTES[tries.min(WAIT_MINUTES.len()) - 1].minutes(),
         _ => Timestamp::UNIX_EPOCH,
     }
 }
 
-/// Our own events from today on that this Google account has not had yet (BR-GOO-02): those from before connecting, and
-/// one that was being made while the person connected.
-async fn adopt(account: &GoogleAccount) -> Result<(), Halt> {
-    let zone = zone_of(account).await?;
+/// Queues our events from today on that we hold no etag for (BR-GOO-02), also ones Google may already have after a
+/// reconnect.
+async fn adopt(account: &GoogleAccount, zone: &TimeZone) -> Result<(), Halt> {
     let today = now()
-        .to_zoned_datetime(zone)
+        .to_zoned_datetime(zone.clone())
         .start_of_day()
         .map_err(laravel::Error::from)?;
 
@@ -106,12 +124,11 @@ async fn adopt(account: &GoogleAccount) -> Result<(), Halt> {
     .ok_or(Halt::LeaseLost)
 }
 
-async fn push_one(account: &GoogleAccount, calendar: &Calendar, id: Uuid) -> Result<(), Halt> {
+async fn push_one(account: &GoogleAccount, calendar: &Calendar, id: Uuid, zone: &TimeZone) -> Result<(), Halt> {
     let Some((event, never_sent)) = begin(account, id).await? else {
         return Ok(());
     };
-    let zone = zone_of(account).await?;
-    let sent = send(calendar, &event, never_sent, &zone).await?;
+    let sent = send(calendar, &event, never_sent, zone).await?;
 
     if let Some(notice) = store(account, &event, sent).await? {
         tell(account, notice, &event.title).await?;
@@ -120,8 +137,8 @@ async fn push_one(account: &GoogleAccount, calendar: &Calendar, id: Uuid) -> Res
     Ok(())
 }
 
-/// Notes the try and the id before anything is sent, so that whatever happens next, the event keeps one id in Google
-/// (BR-GOO-07). `true` when nothing can have reached Google under that id.
+/// Notes the try and the id before anything is sent, so a retry finds what an earlier try made (BR-GOO-07). `true`
+/// when nothing can have reached Google under that id.
 async fn begin(account: &GoogleAccount, id: Uuid) -> Result<Option<(Event, bool)>, Halt> {
     db::transaction(async |_| {
         if fence(account).await?.is_none() {
@@ -154,78 +171,107 @@ async fn send(calendar: &Calendar, event: &Event, never_sent: bool, zone: &TimeZ
         let there = if look { calendar.get(id).await? } else { None };
         look = true;
 
-        let written = match there {
-            None if push == PendingPush::Delete => return Ok(Sent::Deleted),
-            None if push == PendingPush::Change => return Ok(Sent::Vanished),
-            None => calendar.insert(id, differences(event, None, zone)).await?,
-
-            Some(there) if there.is_cancelled() => match push {
-                PendingPush::Delete => return Ok(Sent::Deleted),
-                PendingPush::Change => return Ok(Sent::Vanished),
+        let outcome = match there {
+            None => match push {
+                PendingPush::Delete => ControlFlow::Break(Sent::Deleted),
+                PendingPush::Change => ControlFlow::Break(Sent::Vanished),
                 PendingPush::Create => {
-                    let mut fields = differences(event, None, zone);
-                    fields.insert("status".into(), json!("confirmed"));
-
-                    match calendar.patch(&there, fields).await {
-                        Ok(Written::Done(back)) if !back.is_cancelled() => Written::Done(back),
-                        Ok(Written::Moved) => Written::Moved,
-                        Ok(_) | Err(Trouble::Refused(_)) => return Ok(Sent::Spent),
-                        Err(trouble) => return Err(trouble),
-                    }
+                    ControlFlow::Continue(calendar.insert(id, differences(event, None, zone)).await?)
                 }
             },
-
-            Some(there) => {
-                let Some(shown) = there.shown(zone) else {
-                    return Ok(Sent::Vanished);
-                };
-                if let Some(notice) = googles_wins(event, &there, &shown) {
-                    return Ok(Sent::Googles(Box::new(there), shown, notice));
-                }
-
-                let written = if push == PendingPush::Delete {
-                    calendar.delete(&there).await
-                } else {
-                    let fields = differences(event, Some(&shown), zone);
-                    if fields.is_empty() {
-                        return Ok(Sent::Stored(Box::new(there), shown));
-                    }
-                    calendar.patch(&there, fields).await
-                };
-
-                match written {
-                    Ok(Written::Gone) if push == PendingPush::Delete => return Ok(Sent::Deleted),
-                    Err(Trouble::Refused(status)) => {
-                        tracing::warn!(status, "Google did not accept a change to an event it has");
-                        return Ok(Sent::Googles(Box::new(there), shown, Some(Notice::Refused)));
-                    }
-                    other => other?,
-                }
-            }
+            Some(there) if there.is_cancelled() => match push {
+                PendingPush::Delete => ControlFlow::Break(Sent::Deleted),
+                PendingPush::Change => ControlFlow::Break(Sent::Vanished),
+                PendingPush::Create => revive(calendar, event, &there, zone).await?,
+            },
+            Some(there) => write_over(calendar, event, there, zone).await?,
         };
 
-        if let Written::Done(stored) = written {
-            let shown = stored.shown(zone).ok_or(Trouble::Later)?;
-            return Ok(Sent::Stored(stored, shown));
+        match outcome {
+            ControlFlow::Break(sent) => return Ok(sent),
+            ControlFlow::Continue(Written::Done(stored)) => {
+                let shown = stored.shown(zone).ok_or(Trouble::Later)?;
+                return Ok(Sent::Stored(stored, shown));
+            }
+            ControlFlow::Continue(_) => {}
         }
     }
 
     Err(Trouble::Later)
 }
 
-/// BR-GOO-06: `Some` when Google's version stays, holding what the person must be told. The etag tells whether Google's
-/// copy changed since we last saw it, and the print we left there whether it changed since we last wrote it.
-fn googles_wins(event: &Event, there: &GoogleEvent, shown: &Shown) -> Option<Option<Notice>> {
+/// Brings back the deleted event that holds our id.
+async fn revive(
+    calendar: &Calendar,
+    event: &Event,
+    there: &GoogleEvent,
+    zone: &TimeZone,
+) -> Result<ControlFlow<Sent, Written>, Trouble> {
+    let mut fields = differences(event, None, zone);
+    fields.insert("status".into(), json!("confirmed"));
+
+    Ok(match calendar.patch(there, fields).await {
+        Ok(Written::Done(back)) if !back.is_cancelled() => ControlFlow::Continue(Written::Done(back)),
+        Ok(Written::Moved) => ControlFlow::Continue(Written::Moved),
+        Ok(_) | Err(Trouble::Refused(_)) => ControlFlow::Break(Sent::Spent),
+        Err(trouble) => return Err(trouble),
+    })
+}
+
+/// Changes or deletes Google's copy, unless that copy is the one to keep.
+async fn write_over(
+    calendar: &Calendar,
+    event: &Event,
+    there: GoogleEvent,
+    zone: &TimeZone,
+) -> Result<ControlFlow<Sent, Written>, Trouble> {
+    let Some(shown) = there.shown(zone) else {
+        return Ok(ControlFlow::Break(Sent::Vanished));
+    };
+    if let Winner::Theirs(notice) = winner(event, &there, &shown) {
+        return Ok(ControlFlow::Break(Sent::KeptTheirs(Box::new(there), shown, notice)));
+    }
+
+    let delete = event.push == Some(PendingPush::Delete);
+    let written = if delete {
+        calendar.delete(&there).await
+    } else {
+        let fields = differences(event, Some(&shown), zone);
+        if fields.is_empty() {
+            return Ok(ControlFlow::Break(Sent::Stored(Box::new(there), shown)));
+        }
+        calendar.patch(&there, fields).await
+    };
+
+    Ok(match written {
+        Ok(Written::Gone) if delete => ControlFlow::Break(Sent::Deleted),
+        Err(Trouble::Refused(status)) => {
+            tracing::warn!(status, "Google did not accept a change to an event it has");
+            ControlFlow::Break(Sent::KeptTheirs(Box::new(there), shown, Some(Notice::Refused)))
+        }
+        other => ControlFlow::Continue(other?),
+    })
+}
+
+enum Winner {
+    Ours,
+    /// With what the person must be told.
+    Theirs(Option<Notice>),
+}
+
+/// BR-GOO-06: the etag tells whether Google's copy changed since we last saw it, and the print we left there whether it
+/// changed since we last wrote it.
+fn winner(event: &Event, there: &GoogleEvent, shown: &Shown) -> Winner {
     let theirs = print(&shown.title, shown.starts_at, shown.ends_at);
     let ours = print_of(event);
     let same = event.push != Some(PendingPush::Delete) && ours == theirs;
     let ours_unchanged = event.push != Some(PendingPush::Delete) && there.last_print() == Some(&ours);
 
     if shown.editable && (event.google_etag.as_ref() == Some(&there.etag) || there.last_print() == Some(&theirs)) {
-        return None;
+        return Winner::Ours;
     }
 
-    Some((!same && !ours_unchanged).then_some(Notice::ChangedOnBothSides))
+    Winner::Theirs((!same && !ours_unchanged).then_some(Notice::ChangedOnBothSides))
 }
 
 /// Stores the outcome. A change the person made while we were sending stays waiting, and is settled by the next step.
@@ -234,45 +280,40 @@ async fn store(account: &GoogleAccount, was: &Event, sent: Sent) -> Result<Optio
         if fence(account).await?.is_none() {
             return Ok(None);
         }
-        let Some(mut event) = lock(was.id).await? else {
+        let Some(event) = lock(was.id).await? else {
             return Ok(Some(None));
         };
-        let untouched = (
-            &event.title,
-            event.starts_at,
-            event.ends_at,
-            event.deleted_at,
-            event.push,
-        ) == (&was.title, was.starts_at, was.ends_at, was.deleted_at, was.push);
 
-        let notice = match &sent {
-            Sent::Stored(there, shown) => {
-                synced::record_sent(&mut event, &there.etag, shown, untouched).await?;
-                None
-            }
-            _ if !untouched => None,
-            Sent::Googles(there, shown, notice) => {
-                synced::follow(&mut event, shown, &there.etag).await?;
-                *notice
-            }
-            Sent::Deleted => {
-                synced::record_deleted(&mut event).await?;
-                None
-            }
-            Sent::Vanished => {
-                let told = was.push != Some(PendingPush::Delete);
-                synced::follow_deletion(event).await?;
-                told.then_some(Notice::DeletedThere)
-            }
-            Sent::Spent => {
-                synced::replace_google_id(&mut event).await?;
-                None
-            }
-        };
-
-        Ok(Some(notice))
+        Ok(Some(settle(event, was, &sent).await?))
     })
     .await?;
 
     done.ok_or(Halt::LeaseLost)
+}
+
+async fn settle(mut event: Event, was: &Event, sent: &Sent) -> laravel::Result<Option<Notice>> {
+    let untouched = (
+        &event.title,
+        event.starts_at,
+        event.ends_at,
+        event.deleted_at,
+        event.push,
+    ) == (&was.title, was.starts_at, was.ends_at, was.deleted_at, was.push);
+
+    match sent {
+        Sent::Stored(there, shown) => synced::record_sent(&mut event, &there.etag, shown, untouched).await?,
+        _ if !untouched => {}
+        Sent::KeptTheirs(there, shown, notice) => {
+            synced::follow(&mut event, shown, &there.etag).await?;
+            return Ok(*notice);
+        }
+        Sent::Deleted => synced::record_deleted(&mut event).await?,
+        Sent::Vanished => {
+            synced::follow_deletion(event).await?;
+            return Ok((was.push != Some(PendingPush::Delete)).then_some(Notice::DeletedThere));
+        }
+        Sent::Spent => synced::replace_google_id(&mut event).await?,
+    }
+
+    Ok(None)
 }

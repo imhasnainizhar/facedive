@@ -12,6 +12,8 @@ use crate::models::User;
 #[serde(rename_all = "snake_case")]
 pub enum ConnectionTrouble {
     AccessLost,
+    /// This installation cannot use Google's API; connecting again would not help. Google Calendar only.
+    Unavailable,
 }
 
 /// A person's connection to their Google calendar. Both tokens are stored encrypted and never serialised (BR-EXT-02).
@@ -31,8 +33,7 @@ pub struct GoogleAccount {
     pub sync_token: Option<String>,
     pub full_sync_at: Option<Timestamp>,
     #[default]
-    pub sync_at: Timestamp,
-    /// The last sync that succeeded.
+    pub next_sync_at: Timestamp,
     pub synced_at: Option<Timestamp>,
     pub lease_until: Option<Timestamp>,
     pub trouble: Option<ConnectionTrouble>,
