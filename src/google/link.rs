@@ -5,9 +5,10 @@
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
-use laravel::{crypt, db};
+use laravel::{cache, crypt, db};
 
 use super::oauth::{self, Grant};
+use super::sync::refused_since;
 use crate::models::{ConnectionTrouble, GoogleAccount, User};
 use crate::planner::synced;
 
@@ -65,6 +66,8 @@ pub async fn give_back(sub: &str, token: &str) -> laravel::Result<()> {
 /// Stores new access. Connecting the same Google account again goes on where it was; another one starts from nothing,
 /// and the old access is given back.
 pub async fn connect(user: &User, grant: &Grant) -> laravel::Result<()> {
+    cache::forget(&refused_since(user.id)).await?;
+
     let replaced = db::transaction(async |_| {
         let now = laravel::now().timestamp();
         let mut replaced = None;
