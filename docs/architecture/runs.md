@@ -1,4 +1,4 @@
-Rev: 6 | Updated: 2026-12-27
+Rev: 7 | Updated: 2026-12-27
 
 # Agent runs: contract, data and design
 
@@ -51,7 +51,7 @@ type RunPlan = { id: string; title: string; instructions: string; power: Power; 
                  spendLimitCents: number | null; firstOn: string; startMinute: number; repeats: Repeats; nextAt: string | null }
 type Routine = { id: string; name: string; routineId: string; lastFour: string }
 type ReasonCode = 'missed' | 'overlap' | 'no_key' | 'no_routine' | 'key_refused' | 'no_credit' | 'rate_limited' | 'unavailable'
-                | 'declined' | 'model_gone' | 'budget' | 'time_limit' | 'unknown_start' | 'ended_early' | 'stop_unconfirmed' | 'other'
+                | 'declined' | 'model_gone' | 'budget' | 'time_limit' | 'unknown_start' | 'ended_early' | 'stop_unconfirmed' | 'provider_trouble' | 'routine_refused' | 'other'
 ```
 `id` is null only for a coming slot. A cancelled day is never sent.
 
@@ -98,7 +98,7 @@ The routine has no session to follow: it implements a separate `fire(&Run) -> Re
 - **A routine is one call that cannot be repeated.** `sent_at` is stored first. A clear refusal fails the run; a lost answer, a 5xx or a crash gives `unknown_start` and is never sent again (BR-RUN-03).
 - **`Later` is retried for 10 minutes from the start time**, waiting 5, 10, 20, then 30 seconds; then the run fails as `unavailable`. Following a running session goes on through outages until the time limit.
 - **Following is polling**: every 5 seconds for the first 5 minutes, then every 15. Webhooks need a public address, which a self-host copy often lacks.
-- **Outcome.** Claude: idle with the newest `session.status_idle` stop_reason `end_turn` is done, `requires_action` is waiting, `budget_reached` is budget, `refusal` is declined, `retries_exhausted` is unavailable; `terminated` is done only if the last stop_reason was end_turn. OpenAI: the root turn decides (completed, failed, cancelled, waiting); a session in `budget_reached` is budget. An idle session alone proves nothing on either.
+- **Outcome.** Claude: idle with the newest `session.status_idle` stop_reason `end_turn` is done, `requires_action` is waiting, `budget_reached` is budget, `refusal` is declined, `retries_exhausted` is provider_trouble; `terminated` is done only if the last stop_reason was end_turn. OpenAI: the root turn decides (completed, failed, cancelled, waiting); a session in `budget_reached` is budget. An idle session alone proves nothing on either.
 - **Stop** sets `stop_requested_at`; the driver sends the interrupt and shows "stopping" until the provider is idle. After 2 minutes without that, the run ends as failed, `stop_unconfirmed`, because it may still cost money. The time limit takes the same path and ends as stopped with reason `time_limit`.
 - **Spending limit per run**, 2 dollars unless the person changes it, handed to the provider when the session is made (Claude `budget`, OpenAI `spend_control`). It can be passed slightly, by the request that was under way.
 - **What a run can do**: the provider's own workspace and web access. No connection to Facedive until the connector milestone (BR-RUN-28), so it has nothing to ask about.
@@ -136,3 +136,4 @@ These shapes come from the bundled Claude reference and from the official SDKs (
 - **Provider calls follow no redirects**, and money trouble is read from the provider's error code. The one exception is Anthropic's "Your credit balance is too low", which comes without a code.
 - **A due slot stays listed and kept until it is claimed**, whatever is edited meanwhile. A save repeated with the same key and other content answers 409 with the stored plan, and the form turns it into an edit.
 - **Run now on a plan that does not repeat takes its slot**, so the run has `slot_on` and no key; pressing again while it works answers 409 `still_running`.
+- **A routine's 429 is tried again** like the others, because nothing was started; its limit is hourly (30 for each routine, 100 for each account), so it can still end as unavailable. Every other doubtful answer from a routine is final.
