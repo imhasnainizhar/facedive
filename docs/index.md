@@ -1,11 +1,11 @@
-Rev: 26 | Updated: 2026-12-27
+Rev: 27 | Updated: 2026-12-27
 
 # Docs map
 
 | Path | Holds | Rev | Read it when |
 |---|---|---|---|
 | ledger.md | the user's own words | | a rule is unclear |
-| ../rules/ | what must be true for people | 11 | building or testing any behaviour |
+| ../rules/ | what must be true for people | 12 | building or testing any behaviour |
 | architecture/data-model.md | tables, constraints, why | 4 | touching the database |
 | architecture/interface-contract.md | routes, props, types | 9 | touching a route or a page |
 | architecture/agent.md | the AI agent: routes, types, tables, tools, why | 5 | building or changing the agent |
@@ -13,5 +13,6 @@ Rev: 26 | Updated: 2026-12-27
 | architecture/connector.md | the MCP server, sign-in for apps, tools, activity, why | 1 | building or changing the connector |
 | architecture/memory.md | memories, habits, the drafted week, why | 1 | building or changing memory |
 | architecture/billing.md | plans, Stripe, allowance, credits, prices, why | 1 | building or changing plans |
+| architecture/slack-and-google.md | Slack, Google Calendar, Drive: tables, sync, calls, why | 1 | building or changing these connections |
 | architecture/agent-runs.md | what Claude and OpenAI allow, how runs start | 3 | building agent runs or the connector |
 | design-system/MASTER.md | tokens, components, look | 2 | touching the interface |
