@@ -6,6 +6,7 @@ import { resetModels } from '@/features/agent/models';
 import { closeAgent } from '@/features/agent/store';
 import { closeStore } from '@/features/calendar/store';
 import { closeRuns } from '@/features/runs/store';
+import { closeSuggestions } from '@/features/suggestions/store';
 import { accentOfProps, applyAccent } from '@/features/settings/accent';
 import { endAccentPickers } from '@/features/settings/appearance';
 
@@ -28,6 +29,7 @@ function EndOfSession({ first }: { first: string | null }) {
             closeStore();
             closeRuns();
             closeAgent();
+            closeSuggestions();
             resetModels();
             endAccentPickers();
         };

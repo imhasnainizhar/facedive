@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # Memory and the drafted week: contract, data and design
 
@@ -39,7 +39,7 @@ A turn's parts gain `{ kind: 'memory'; memory: { id, text, forgotten: boolean } 
 - **`learned_until` only moves forward**, also when a memory is deleted, so old words are never read again (MEM-12).
 - **Habits are counted in SQL.** Free, instant, explainable, and works without a key.
 - **Memories travel in the turn's `context`**, never in the instructions, so earlier turns replay identically. All preferences, episodes of the last 90 days and the habits, at most 6,000 characters.
-- **The draft is an agent turn with one more tool, `suggest_times`.** The server checks every suggestion (free, future, person's own unfinished task without a time) and sends refusals back to the model. The tool writes only `suggestions`; accepting goes through the planner and `ai_changes`.
+- **The draft is an agent turn with three tools only: `get_schedule`, `find_tasks` and `suggest_times`.** The tools that change things refuse in it, and `suggest_times` exists nowhere else. The server checks every suggestion (free, future, person's own unfinished task without a time) and sends refusals back to the model. The tool writes only `suggestions`; accepting goes through the planner and `ai_changes`. Several calls in one turn add up; a new draft replaces the open ones. A suggestion that no longer fits is hidden, counted in `left`, and comes back if its time is free again.
 - **The scheduler of runs already gives us a tick**; the learning pass uses a second one, leased the same way.
 - **A suggestion belongs to the turn that made it**, so an accepted one is recorded in `ai_changes` under that turn and can be undone in its chat. Deleting the chat removes its open suggestions.
 - **The learning pass is leased by `learning_until`.** Only a killed server leads to a second try; a failed request moves `learned_until` on, because missing one memory is better than paying again and again.

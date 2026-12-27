@@ -7,6 +7,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         "CREATE TABLE suggestions (
             id uuid PRIMARY KEY,
             user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+            turn_id uuid NOT NULL REFERENCES ai_turns (id) ON DELETE CASCADE,
             task_id uuid REFERENCES tasks (id) ON DELETE CASCADE,
             title text NOT NULL,
             due_on date NOT NULL,
@@ -29,9 +30,11 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
-    tx.query("CREATE UNIQUE INDEX suggestions_one_open_per_task ON suggestions (user_id, task_id) WHERE state = 'open'")
-        .statement()
-        .await?;
+    tx.query(
+        "CREATE UNIQUE INDEX suggestions_one_open_per_task ON suggestions (user_id, task_id) WHERE state = 'open'",
+    )
+    .statement()
+    .await?;
     tx.query("CREATE INDEX suggestions_user_due_on_index ON suggestions (user_id, due_on)")
         .statement()
         .await?;
