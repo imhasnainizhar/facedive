@@ -98,7 +98,7 @@ export function TurnView({ turn, latest, agent }: Props) {
                 {turn.parts.map((part, at) =>
                     part.kind === 'text' ? (
                         <AnswerText key={at} text={part.text} />
-                    ) : (
+                    ) : part.kind === 'change' ? (
                         <ChangeCard
                             key={part.change.id}
                             change={part.change}
@@ -106,7 +106,7 @@ export function TurnView({ turn, latest, agent }: Props) {
                             onUndo={agent.undo}
                             onAnswer={agent.answer}
                         />
-                    ),
+                    ) : null,
                 )}
                 {changes.length >= 2 ? (
                     <div className="-ml-3">

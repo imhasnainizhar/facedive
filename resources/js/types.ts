@@ -1,4 +1,5 @@
 import type { PROVIDERS } from '@/features/agent/api';
+import type { MEMORY_KINDS, MEMORY_SOURCES } from '@/features/memory/api';
 import type { POWERS, REASON_CODES, REPEATS, RUN_STATES } from '@/features/runs/api';
 
 // The contract's types (docs/architecture/interface-contract.md), word for word. Mirrored by src/http/payloads.rs.
@@ -84,7 +85,10 @@ export type Change = {
     /** The item as it is now; null when it is deleted. */
     item: Task | Event | null;
 };
-export type Part = { kind: 'text'; text: string } | { kind: 'change'; change: Change };
+export type Part =
+    | { kind: 'text'; text: string }
+    | { kind: 'change'; change: Change }
+    | { kind: 'memory'; memory: Remembered };
 export type Turn = {
     id: string;
     chatId: string;
@@ -139,3 +143,29 @@ export type RunPlan = {
 };
 export type Routine = { id: string; name: string; routineId: string; lastFour: string };
 export type RunSettingsProps = { routines: Routine[] };
+
+// Memory and the drafted week (docs/architecture/memory.md), word for word. Mirrored by src/http/payloads/memory.rs.
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+export type MemorySource = (typeof MEMORY_SOURCES)[number];
+export type Memory = {
+    id: string;
+    kind: MemoryKind;
+    text: string;
+    happenedOn: string | null;
+    source: MemorySource;
+    updatedAt: string;
+};
+export type Habit = { text: string; basis: string };
+/** The "Remembered" line of a turn. */
+export type Remembered = { id: string; text: string; forgotten: boolean };
+export type MemorySettingsProps = { memories: Memory[]; habits: Habit[]; learns: boolean; uses: boolean };
+export type Suggestion = {
+    id: string;
+    taskId: string | null;
+    title: string;
+    dueOn: string;
+    startMinute: number;
+    durationMinutes: number;
+    tag: Tag | null;
+    why: string;
+};
