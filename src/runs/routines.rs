@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 
 use crate::agent::refusal::conflict;
-use crate::models::{ClaudeRoutine, Run, RunState, User};
+use crate::models::{ClaudeRoutine, Run, RunPlan, RunState, User};
 use crate::planner::parse_id;
 
 #[laravel::input]
@@ -73,6 +73,13 @@ pub async fn remove(user: &User, id: &str) -> laravel::Result<()> {
     let id = parse_id(id)?;
 
     db::transaction(async |_| {
+        // Whoever starts a run locks its plan and then the routine; the other way round here could deadlock with it.
+        RunPlan::query()
+            .filter(RunPlan::user_id.eq(user.id) & RunPlan::routine_id.eq(id))
+            .order_by(RunPlan::id)
+            .lock_for_update()
+            .get()
+            .await?;
         let routine = ClaudeRoutine::query()
             .filter(ClaudeRoutine::user_id.eq(user.id) & ClaudeRoutine::id.eq(id))
             .lock_for_update()

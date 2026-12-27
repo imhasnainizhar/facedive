@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
 
-use super::{LATE_MINUTES, START_MINUTES, STEP_SECONDS, STOP_MINUTES, time_limit_of};
+use super::{LATE_MINUTES, PROMPT_STOP_MINUTES, START_MINUTES, STEP_SECONDS, STOP_MINUTES, time_limit_of};
 use crate::models::{PowerKind, Run, RunState};
 use crate::runs::now;
 use crate::runs::power::{Power, Seen, Trouble};
@@ -28,25 +28,25 @@ const RETRY_SECONDS: [i64; 4] = [5, 10, 20, 30];
 const FAST_POLL_SECONDS: i64 = 5;
 const SLOW_POLL_SECONDS: i64 = 15;
 const FAST_POLL_MINUTES: i64 = 5;
+const SLOW_STOP_SECONDS: i64 = 30;
 
 /// Takes the lease of the run that has waited longest, or `None` when nothing is due.
 pub async fn lease_next() -> laravel::Result<Option<Run>> {
-    lease(false).await
+    lease_among(&[PowerKind::Claude, PowerKind::Openai]).await
 }
 
-/// Like `lease_next`, but passes over the runs whose work was sent.
-pub(super) async fn lease_next_start() -> laravel::Result<Option<Run>> {
-    lease(true).await
-}
+/// Like `lease_next`, but passes over the runs whose work was sent to a provider that is not in `followable`.
+pub(super) async fn lease_among(followable: &[PowerKind]) -> laravel::Result<Option<Run>> {
+    // A routine that was fired is not followed: its last step asks nobody.
+    let leasable: Vec<PowerKind> = followable.iter().copied().chain([PowerKind::ClaudeApp]).collect();
 
-async fn lease(only_starts: bool) -> laravel::Result<Option<Run>> {
     db::transaction(async |_| {
         let now = now();
-        let mut due =
-            Run::query().filter(Run::check_at.le(now) & (Run::lease_until.is_null() | Run::lease_until.le(now)));
-        if only_starts {
-            due = due.filter(Run::sent_at.is_null());
-        }
+        let due = Run::query().filter(
+            Run::check_at.le(now)
+                & (Run::lease_until.is_null() | Run::lease_until.le(now))
+                & (Run::sent_at.is_null() | Run::power.is_in(leasable.clone())),
+        );
 
         let Some(mut run) = due
             .order_by(Run::check_at)
@@ -243,8 +243,8 @@ async fn confirm(run: &Run, sent_at: Timestamp, power: &impl Power) -> laravel::
                 send(run, power).await
             }
         }
-        Err(_) if gave_up(run, sent_at, START_MINUTES) => fail(run, Reason::UnknownStart).await,
         Err(_) if run.stop_requested_at.is_some() => interrupt(run, run.state, power).await,
+        Err(_) if gave_up(run, sent_at, START_MINUTES) => fail(run, Reason::UnknownStart).await,
         _ => release(run, ask_again).await,
     }
 }
@@ -294,7 +294,11 @@ async fn look(run: &Run, power: &impl Power) -> laravel::Result<()> {
     release(run, |run| {
         run.state = state;
         if too_long && (answered || run.tries >= LEAST_TRIES) {
-            run.stop_requested_at.get_or_insert(now);
+            // The person may have pressed Stop during this step: then it is their stop.
+            if run.stop_requested_at.is_none() {
+                run.stop_requested_at = Some(now);
+                run.timed_out = true;
+            }
             run.check_at = Some(now);
             run.tries = 0;
         } else {
@@ -307,7 +311,7 @@ async fn look(run: &Run, power: &impl Power) -> laravel::Result<()> {
 
 /// Sent again at every step until the provider shows an end: one interrupt can be lost, and more do no harm.
 async fn interrupt(run: &Run, state: RunState, power: &impl Power) -> laravel::Result<()> {
-    if stop_gave_up(run) {
+    if stop_gave_up(run, now()) {
         return fail(run, Reason::StopUnconfirmed).await;
     }
 
@@ -321,14 +325,21 @@ async fn interrupt(run: &Run, state: RunState, power: &impl Power) -> laravel::R
     // Whether it worked shows at the next look, not in this answer.
     let _ = in_time(power.stop(&run)).await;
 
-    release(&run, |run| run.check_at = Some(now() + FAST_POLL_SECONDS.seconds())).await
+    release(&run, |run| {
+        let now = now();
+        let wait = if stop_drags_on(run, now) {
+            SLOW_STOP_SECONDS
+        } else {
+            FAST_POLL_SECONDS
+        };
+        run.check_at = Some(now + wait.seconds());
+    })
+    .await
 }
 
 /// How a stopped run ends: by itself when the person asked, with the reason when its hour was over.
 fn stopped(run: &Run) -> (RunState, Option<Reason>) {
-    let timed_out = run.stop_requested_at >= Some(time_limit_of(run));
-
-    (RunState::Stopped, timed_out.then_some(Reason::TimeLimit))
+    (RunState::Stopped, run.timed_out.then_some(Reason::TimeLimit))
 }
 
 fn pace(run: &Run, now: Timestamp) -> i64 {
@@ -347,11 +358,20 @@ fn gave_up(run: &Run, since: Timestamp, minutes: i64) -> bool {
     run.tries >= LEAST_TRIES && since + minutes.minutes() <= now()
 }
 
-fn stop_gave_up(run: &Run) -> bool {
+fn stop_gave_up(run: &Run, now: Timestamp) -> bool {
+    stop_is_older_than(run, STOP_MINUTES, now)
+}
+
+/// Whether the provider has not confirmed a stop in good time, and is still being asked.
+pub(super) fn stop_drags_on(run: &Run, now: Timestamp) -> bool {
+    stop_is_older_than(run, PROMPT_STOP_MINUTES, now) && !stop_gave_up(run, now)
+}
+
+fn stop_is_older_than(run: &Run, minutes: i64, now: Timestamp) -> bool {
     run.interrupts >= LEAST_TRIES
         && run
             .stop_requested_at
-            .is_some_and(|asked_at| asked_at + STOP_MINUTES.minutes() <= now())
+            .is_some_and(|asked_at| asked_at + minutes.minutes() <= now)
 }
 
 /// For a run without work under way: the work was put off, or the answer about an empty session was.
@@ -455,6 +475,7 @@ async fn store(held: &Run, change: impl FnOnce(&mut Run) + Send) -> laravel::Res
             url: next.url,
             sent_at: next.sent_at,
             stop_requested_at: next.stop_requested_at,
+            timed_out: next.timed_out,
             interrupts: next.interrupts,
             result: next.result,
             reason: next.reason,
