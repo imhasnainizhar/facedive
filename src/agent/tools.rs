@@ -4,20 +4,15 @@
 //!
 //! The tools that write are `sequential`: two at once could lock the person and the turn in opposite order.
 
-use laravel::ai::{self, Agent, PendingStep, Tools};
+use laravel::ai::{self, Agent, Tools};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde_json::Value;
 
 use crate::agent::actions::{self, AddEvent, AddTask, ChangeEvent, ChangeTask, Source};
-use crate::agent::refusal::refuse;
-use crate::memory::suggest::{self, MAX_PROPOSED, ProposedTime};
 use crate::models::{Tag, User};
 
 pub use crate::agent::actions::{Clearable, ItemRef, TaskState};
-
-/// All a drafted week is offered: it looks and suggests, and nothing is kept until the person accepts (BH-MEM-16).
-const DRAFT_TOOLS: [&str; 3] = ["get_schedule", "find_tasks", "suggest_times"];
 
 /// The running agent: whose tasks and events it may touch, and the turn its changes belong to.
 pub struct PlannerAgent {
@@ -41,20 +36,8 @@ impl Agent for PlannerAgent {
             edit_task,
             add_event,
             edit_event,
-            ask_to_delete,
-            suggest_times
+            ask_to_delete
         ]
-    }
-
-    async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        Ok(match suggest::draft_of(self.turn_id).await? {
-            Some(draft) => step.only_tools(DRAFT_TOOLS).with_instructions(format!(
-                "{}\n\n{}",
-                self.instructions(),
-                draft.instructions()
-            )),
-            None => step.without_tools(["suggest_times"]),
-        })
     }
 }
 
@@ -69,18 +52,6 @@ impl PlannerAgent {
             .first()
             .await?
             .or_abort(404)
-    }
-
-    /// The person, for a tool that writes: refused in a draft, because the framework also runs a call of a tool that was
-    /// not offered.
-    async fn writer(&self) -> laravel::Result<User> {
-        if suggest::draft_of(self.turn_id).await?.is_some() {
-            return Err(refuse(
-                "Only suggest times now. Nothing is changed until the person accepts.",
-            ));
-        }
-
-        self.person().await
     }
 }
 
@@ -133,7 +104,7 @@ pub async fn add_task(
         tag,
     };
 
-    actions::add_task(&agent.writer().await?, agent.source(), input)
+    actions::add_task(&agent.person().await?, agent.source(), input)
         .await
         .map(|added| added.reply)
 }
@@ -171,7 +142,7 @@ pub async fn edit_task(
         clear,
     };
 
-    actions::edit_task(&agent.writer().await?, agent.source(), input).await
+    actions::edit_task(&agent.person().await?, agent.source(), input).await
 }
 
 /// Adds an event. Every change can be undone by the person.
@@ -197,7 +168,7 @@ pub async fn add_event(
         end,
     };
 
-    actions::add_event(&agent.writer().await?, agent.source(), input)
+    actions::add_event(&agent.person().await?, agent.source(), input)
         .await
         .map(|added| added.reply)
 }
@@ -228,7 +199,7 @@ pub async fn edit_event(
         end,
     };
 
-    actions::edit_event(&agent.writer().await?, agent.source(), input).await
+    actions::edit_event(&agent.person().await?, agent.source(), input).await
 }
 
 /// Asks the person whether to delete these items. Nothing is deleted by this call: the person decides.
@@ -240,22 +211,5 @@ pub async fn ask_to_delete(
     #[validate(max_items = 50)]
     items: Vec<ItemRef>,
 ) -> laravel::Result<Value> {
-    actions::ask_to_delete(&agent.writer().await?, agent.source(), &items).await
-}
-
-/// Suggests times for the days being planned. Nothing goes on the calendar until the person accepts. The blocks that
-/// fit are kept and the others come back with the reason: call again with corrected ones only.
-#[ai::tool(sequential)]
-pub async fn suggest_times(
-    agent: &PlannerAgent,
-    // `max_items` takes only a literal: keep it, and the line below, equal to `MAX_PROPOSED`.
-    /// At most 50 blocks.
-    #[validate(max_items = 50)]
-    times: Vec<ProposedTime>,
-) -> laravel::Result<Value> {
-    if times.len() > MAX_PROPOSED {
-        return Err(refuse(format!("Suggest at most {MAX_PROPOSED} blocks at a time.")));
-    }
-
-    suggest::suggest_times(&agent.person().await?, agent.turn_id, times).await
+    actions::ask_to_delete(&agent.person().await?, agent.source(), &items).await
 }

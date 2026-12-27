@@ -9,16 +9,14 @@ import { AiPane } from './AiPane';
 import { AppsPane } from './AppsPane';
 import { RunsPane } from './RunsPane';
 import { AccountPane } from './AccountPane';
-import { MemoryPane } from './MemoryPane';
 import { AppearancePane } from './AppearancePane';
 
-export type SettingsSection = 'appearance' | 'account' | 'ai' | 'memory' | 'runs' | 'apps';
+export type SettingsSection = 'appearance' | 'account' | 'ai' | 'runs' | 'apps';
 
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
     { id: 'appearance', label: 'Appearance', icon: 'palette' },
     { id: 'account', label: 'Account', icon: 'user' },
     { id: 'ai', label: 'AI models', icon: 'cpu' },
-    { id: 'memory', label: 'Memory', icon: 'book' },
     { id: 'runs', label: 'Agent runs', icon: 'refresh' },
     { id: 'apps', label: 'Connected apps', icon: 'plug' },
 ];
@@ -27,7 +25,6 @@ const TITLES: Record<SettingsSection, string> = {
     appearance: 'Appearance',
     account: 'Account',
     ai: 'AI models',
-    memory: 'Memory',
     runs: 'Agent runs',
     apps: 'Connected apps',
 };
@@ -35,20 +32,17 @@ const TITLES: Record<SettingsSection, string> = {
 /** The section named at the end of the path; anything unknown falls back to Appearance. */
 export function sectionOf(url: string): SettingsSection {
     const last = url.split('?')[0]?.split('/').pop();
-    return last === 'account' || last === 'ai' || last === 'memory' || last === 'runs' || last === 'apps'
-        ? last
-        : 'appearance';
+    return last === 'account' || last === 'ai' || last === 'runs' || last === 'apps' ? last : 'appearance';
 }
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
-/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the other panes do not, so a typed key never outlives the section. */
+/** The settings over whatever page is behind it. The Appearance and Account panes stay mounted, so a save in flight and an edit survive a switch; the AI and runs panes do not, so a typed key never outlives the section. */
 export function SettingsDialog({ section, onSection, onClose }: Props) {
     const { user, agent, runs, connections } = usePage<SharedProps>().props;
-    // Nothing about the agent or the connector is shown on the platform (BR-AGT-34, BR-MEM-22, BR-CON-01), whatever
-    // the address says.
+    // Nothing about the agent or the connector is shown on the platform (BR-AGT-34, BR-CON-01), whatever the address says.
     const shown = (item: SettingsSection) =>
-        item === 'ai' || item === 'memory'
+        item === 'ai'
             ? agent !== null
             : item === 'runs'
               ? runs !== null
@@ -116,7 +110,6 @@ export function SettingsDialog({ section, onSection, onClose }: Props) {
                         <AccountPane key={user.id} user={user} />
                     </div>
                     {current === 'ai' ? <AiPane /> : null}
-                    {current === 'memory' ? <MemoryPane /> : null}
                     {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
                     {current === 'apps' ? <AppsPane /> : null}
                 </section>
