@@ -148,7 +148,7 @@ export const taskForm: KindForm<'task'> = {
     }),
     missing: ({ title, dueOn, startMinute, durationMinutes, tag }, sent) =>
         changed({ title, dueOn, startMinute, durationMinutes, tag }, sent),
-    drawn: (id, fields) => ({ id, status: 'todo', doneAt: null, ...fields }),
+    drawn: (id, fields) => ({ id, status: 'todo', doneAt: null, files: [], ...fields }),
     drawnPatch: (patch) =>
         patch.status === undefined
             ? patch
@@ -179,7 +179,7 @@ export const eventForm: KindForm<'event'> = {
         ...(Date.parse(event.startsAt) === Date.parse(sent.startsAt) ? {} : { startsAt: sent.startsAt }),
         ...(Date.parse(event.endsAt) === Date.parse(sent.endsAt) ? {} : { endsAt: sent.endsAt }),
     }),
-    drawn: (id, fields) => ({ id, source: 'own', ...fields }),
+    drawn: (id, fields) => ({ id, source: 'own', allDay: false, editable: true, link: null, ...fields }),
     drawnPatch: (patch) => patch,
 };
 
