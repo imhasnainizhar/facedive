@@ -1,0 +1,43 @@
+Rev: 1 | Updated: 2026-12-27
+
+# Memory and the drafted week: contract, data and design
+
+Serves rules/memory.md. Self-host only for now, behind the same gate as the agent.
+
+## Data
+| Table | Fields | Constraints | Serves |
+|---|---|---|---|
+| memories | id, user_id, kind, text, happened_on date, source, turn_id, own bool, created_at, updated_at | kind in preference, episode; happened_on set exactly for an episode; text 1 to 300; source in chat, person; turn_id set null when the chat goes; user_id cascades | MEM-02, 05, 09 |
+| online_hours | user_id, day date, hours int | primary key (user_id, day); hours is a bit for each hour, 0 to 2^24-1 | MEM-03 |
+| suggestions | id, user_id, task_id null, title, due_on, start_minute, duration_minutes, tag, why, state, change_id null, created_at | state in open, accepted, dismissed; same limits as tasks; why 1 to 120; unique (user_id, task_id) where open; user_id and task_id cascade | MEM-16 to 21 |
+| users (added) | learns bool default true, uses_memory bool default true | | MEM-02, 14 |
+| ai_chats (added) | learned_until timestamptz | | MEM-12 |
+
+Habits are not stored; they are worked out from the last 56 days when needed.
+
+## Types and routes
+```ts
+type Memory = { id: string; kind: 'preference' | 'episode'; text: string; happenedOn: string | null; source: 'chat' | 'person'; updatedAt: string }
+type Habit = { text: string; basis: string }          // "Usually plans work between 09:00 and 17:30", "from 41 tasks and events"
+type Suggestion = { id: string; taskId: string | null; title: string; dueOn: string; startMinute: number; durationMinutes: number; tag: Tag | null; why: string }
+```
+| Method and path | Body | Success |
+|---|---|---|
+| GET /settings/memory | | page Settings, section memory, props memorySettings: { memories, habits, learns, uses } |
+| POST /memories; PATCH, DELETE /memories/{id}; DELETE /memories | { kind, text, happenedOn? } | 201/200 { memory }; 204 |
+| PATCH /settings/memory | { learns?, uses? } | 200 |
+| POST /online | | 204; the browser calls it at most every 10 minutes while the page is visible and was used |
+| POST /week-draft | { weekStart } | 201 { chat, turn }: a normal agent turn whose message is "Plan my week"; 409 as POST /agent/turns |
+| GET /suggestions?from&to | | 200 { suggestions } |
+| POST /suggestions/accept, /dismiss | { ids } | 200 { changes, left } ; 200 |
+
+A turn's parts gain `{ kind: 'memory'; memory: { id, text, forgotten: boolean } }`.
+
+## Decisions
+- **Learning from chats is one separate, small request after the chat has been quiet for 5 minutes**, with the chat's own model and only the turns after `learned_until`. It may add, change or remove at most 5 memories through typed output. Rejected: a "remember" tool inside the answer, which slows every answer and is easy to steer from a title. Asking in so many words ("remember that...") is handled by the same pass.
+- **Only the person's own messages are given to that request**, not titles, tool results or run results, so nothing else can plant a memory (MEM-07). The rules on what is never kept are in its instructions, and keys or card numbers are also refused by pattern in code.
+- **`learned_until` only moves forward**, also when a memory is deleted, so old words are never read again (MEM-12).
+- **Habits are counted in SQL.** Free, instant, explainable, and works without a key.
+- **Memories travel in the turn's `context`**, never in the instructions, so earlier turns replay identically. All preferences, episodes of the last 90 days and the habits, at most 6,000 characters.
+- **The draft is an agent turn with one more tool, `suggest_times`.** The server checks every suggestion (free, future, person's own unfinished task without a time) and sends refusals back to the model. The tool writes only `suggestions`; accepting goes through the planner and `ai_changes`.
+- **The scheduler of runs already gives us a tick**; the learning pass uses a second one, leased the same way.
