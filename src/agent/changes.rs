@@ -17,11 +17,11 @@ use serde_json::Value;
 
 use crate::agent::item::{self, Fields, Item, object};
 use crate::agent::refusal::conflict;
-use crate::http::payloads::{ChangePayload, ItemPayload, TaskPayload, UndoAllPayload};
-use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, TaskFile, User};
+use crate::http::payloads::{ChangePayload, ItemPayload, UndoAllPayload};
+use crate::models::{AiChange, AiTurn, ChangeAction, ChangeState, Connection, Event, ItemKind, Task, User};
 use crate::planner::events::{self, EditEvent};
 use crate::planner::tasks::{self, EditTask};
-use crate::planner::{self, TRASH_DAYS, files};
+use crate::planner::{self, TRASH_DAYS};
 
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
@@ -312,7 +312,7 @@ pub async fn for_turn(turn_id: Uuid) -> laravel::Result<Vec<ChangePayload>> {
     Ok(of_turns(&[turn_id]).await?.remove(&turn_id).unwrap_or_default())
 }
 
-/// The changes of these turns in the order they were made, each with its item as it is now: four queries, however
+/// The changes of these turns in the order they were made, each with its item as it is now: three queries, however
 /// many turns there are.
 pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<ChangePayload>>> {
     let made: Vec<AiChange> = AiChange::query()
@@ -335,11 +335,10 @@ pub async fn of_turns(turns: &[Uuid]) -> laravel::Result<HashMap<Uuid, Vec<Chang
     Ok(by_turn)
 }
 
-/// The tasks and events that changes are about, as they are now: three queries, however many changes there are.
+/// The tasks and events that changes are about, as they are now: two queries, however many changes there are.
 pub struct Items {
     tasks: HashMap<Uuid, Task>,
     events: HashMap<Uuid, Event>,
-    attached: HashMap<Uuid, Vec<TaskFile>>,
 }
 
 impl Items {
@@ -352,18 +351,14 @@ impl Items {
                 .collect::<Vec<_>>()
         };
 
-        let tasks: HashMap<Uuid, Task> = Task::query()
-            .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
-            .get()
-            .await?
-            .into_iter()
-            .map(|task| (task.id, task))
-            .collect();
-        let attached = files::of(&tasks.keys().copied().collect::<Vec<_>>()).await?;
-
         Ok(Self {
-            tasks,
-            attached,
+            tasks: Task::query()
+                .filter(Task::id.is_in(ids(ItemKind::Task)) & Task::deleted_at.is_null())
+                .get()
+                .await?
+                .into_iter()
+                .map(|task| (task.id, task))
+                .collect(),
             events: Event::query()
                 .filter(Event::id.is_in(ids(ItemKind::Event)) & Event::deleted_at.is_null())
                 .get()
@@ -377,10 +372,7 @@ impl Items {
     /// `None` when the item is deleted.
     pub fn for_change(&self, change: &AiChange) -> Option<ItemPayload> {
         match change.item_kind {
-            ItemKind::Task => self.tasks.get(&change.item_id).map(|task| {
-                let files = self.attached.get(&task.id).map_or(&[][..], Vec::as_slice);
-                ItemPayload::Task(TaskPayload::new(task, files))
-            }),
+            ItemKind::Task => self.tasks.get(&change.item_id).map(ItemPayload::from),
             ItemKind::Event => self.events.get(&change.item_id).map(ItemPayload::from),
         }
     }
@@ -409,12 +401,7 @@ async fn locked(user: &User, change_id: &str) -> laravel::Result<AiChange> {
 async fn payload(user: &User, change: &AiChange) -> laravel::Result<ChangePayload> {
     let item = Item::live(user, change.item_kind, change.item_id).await?;
 
-    let item = match item {
-        Some(item) => Some(item.payload().await?),
-        None => None,
-    };
-
-    Ok(ChangePayload::new(change, item))
+    Ok(ChangePayload::new(change, item.as_ref().map(Item::payload)))
 }
 
 async fn delete_item(user: &User, kind: ItemKind, id: Uuid) -> laravel::Result<()> {

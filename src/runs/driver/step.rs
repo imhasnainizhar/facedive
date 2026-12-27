@@ -7,10 +7,11 @@ use laravel::task;
 use laravel::time::Timestamp;
 
 use super::{LATE_MINUTES, PROMPT_STOP_MINUTES, START_MINUTES, STEP_SECONDS, STOP_MINUTES, time_limit_of};
+use crate::agent::meter;
 use crate::models::{PowerKind, Run, RunState};
-use crate::runs::now;
 use crate::runs::power::{Power, Seen, Trouble};
 use crate::runs::reason::Reason;
+use crate::runs::{money, now};
 
 const LEASE_SECONDS: i64 = 60;
 const ASK_SECONDS: i64 = 25;
@@ -193,7 +194,7 @@ async fn send(run: &Run, power: &impl Power) -> laravel::Result<()> {
 
     match in_time(power.send(&run)).await {
         Ok(()) => release(&run, set_running).await,
-        Err(Trouble::No(reason)) => fail(&run, reason).await,
+        Err(Trouble::No(reason)) => end_unsent(&run, RunState::Failed, Some(reason)).await,
         Err(Trouble::Later) => try_later(&run).await,
         Err(Trouble::Unknown) => release(&run, ask_again).await,
     }
@@ -226,9 +227,9 @@ async fn confirm(run: &Run, sent_at: Timestamp, power: &impl Power) -> laravel::
         Ok(true) => release(run, set_running).await,
         Ok(false) if sent_at + ARRIVAL_SECONDS.seconds() <= now() => {
             if run.stop_requested_at.is_some() {
-                end(run, RunState::Stopped, None).await
+                end_unsent(run, RunState::Stopped, None).await
             } else if gave_up(run, run.created_at, START_MINUTES) {
-                fail(run, Reason::Unavailable).await
+                end_unsent(run, RunState::Failed, Some(Reason::Unavailable)).await
             } else {
                 send(run, power).await
             }
@@ -377,7 +378,7 @@ fn stop_is_older_than(run: &Run, minutes: i64, now: Timestamp) -> bool {
 /// For a run without work under way: the work was put off, or the answer about an empty session was.
 async fn try_later(run: &Run) -> laravel::Result<()> {
     if gave_up(run, run.created_at, START_MINUTES) {
-        return fail(run, Reason::Unavailable).await;
+        return end_unsent(run, RunState::Failed, Some(Reason::Unavailable)).await;
     }
 
     release(run, |run| {
@@ -421,6 +422,15 @@ async fn fail(run: &Run, reason: Reason) -> laravel::Result<()> {
 
 pub(super) async fn end(run: &Run, state: RunState, reason: Option<Reason>) -> laravel::Result<()> {
     release(run, |run| finish(run, state, reason)).await
+}
+
+/// The end of a run whose work certainly never arrived, although it was about to be sent: it costs nothing.
+async fn end_unsent(run: &Run, state: RunState, reason: Option<Reason>) -> laravel::Result<()> {
+    release(run, |run| {
+        run.sent_at = None;
+        finish(run, state, reason);
+    })
+    .await
 }
 
 async fn close(
@@ -469,6 +479,10 @@ async fn store(held: &Run, change: impl FnOnce(&mut Run) + Send) -> laravel::Res
 
         let mut next = run.clone();
         change(&mut next);
+        let has_ended = run.state.is_live() && !next.state.is_live();
+        if has_ended {
+            next.reason = next.reason.map(|reason| money::reason_shown(next.power, reason));
+        }
         update!(run {
             state: next.state,
             session_id: next.session_id,
@@ -487,14 +501,19 @@ async fn store(held: &Run, change: impl FnOnce(&mut Run) + Send) -> laravel::Res
             tries: next.tries,
         })
         .await?;
+        if has_ended {
+            // Boxed: every step of a run carries the size of this future.
+            Box::pin(money::settle(&run)).await?;
+        }
 
         Ok(Some(run))
     })
     .await
 }
 
-/// The provider's own page of a session, where it has one.
+/// The provider's own page of a session, where it has one. A run on Facedive's keys gets none: the person cannot sign in
+/// to that account.
 fn page_of(power: PowerKind, session_id: &str) -> Option<String> {
-    (power == PowerKind::Claude)
+    (power == PowerKind::Claude && !meter::is_on())
         .then(|| format!("https://platform.claude.com/workspaces/default/agents/sessions/{session_id}"))
 }

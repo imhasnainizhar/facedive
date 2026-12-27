@@ -1,4 +1,3 @@
-import type { MouseEvent } from 'react';
 import { MemoryForm } from './MemoryForm';
 import type { MemoryFormProps } from './MemoryForm';
 import { Button } from '@/components/ui/Button';
@@ -21,8 +20,9 @@ type Props = {
     /** Null unless this memory is being edited. */
     form: MemoryFormProps | null;
     deleting: boolean;
-    onEdit: () => void;
-    onDelete: (pressed: HTMLElement) => void;
+    /** Absent where a memory can only be read and deleted. */
+    onEdit?: (() => void) | undefined;
+    onDelete: () => void;
 };
 
 export function MemoryRow({ memory, timeZone, form, deleting, onEdit, onDelete }: Props) {
@@ -35,14 +35,23 @@ export function MemoryRow({ memory, timeZone, form, deleting, onEdit, onDelete }
                         <p className="mt-0.5 text-small text-secondary">{origin(memory, timeZone)}</p>
                     </div>
                     <div className="-ml-3 flex gap-1 sm:ml-0">
-                        <Button variant="text" aria-label={`Edit: ${memory.text}`} onClick={onEdit}>
-                            Edit
-                        </Button>
+                        {onEdit === undefined ? null : (
+                            <Button
+                                variant="text"
+                                data-opens={memory.id}
+                                aria-label={`Edit: ${memory.text}`}
+                                onClick={onEdit}
+                            >
+                                Edit
+                            </Button>
+                        )}
                         <Button
                             variant="text"
+                            // Without Edit, this is where the focus goes after the row beside it is deleted.
+                            data-opens={onEdit === undefined ? memory.id : undefined}
                             aria-label={`Delete: ${memory.text}`}
                             loading={deleting}
-                            onClick={(event: MouseEvent<HTMLElement>) => onDelete(event.currentTarget)}
+                            onClick={onDelete}
                         >
                             Delete
                         </Button>

@@ -18,7 +18,6 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 
 use crate::agent::changes::{self, Items};
-use crate::config::facedive::Facedive;
 use crate::http::payloads::{
     AppChangePayload, AppSettingsPayload, ChangePayload, ConnectionPayload, ConnectionsStatePayload,
 };
@@ -33,16 +32,12 @@ pub fn url(path: &str) -> String {
     format!("{}{path}", laravel::config().app.url)
 }
 
-/// The shared prop `connections`: `None` on the platform, where the connector is not shown. `waiting` counts the
-/// delete questions that connected apps asked and the person has not answered (BH-CON-16).
-pub async fn shared(user: &User) -> laravel::Result<Option<ConnectionsStatePayload>> {
-    if !laravel::config().section::<Facedive>().connector_on() {
-        return Ok(None);
-    }
-
-    Ok(Some(ConnectionsStatePayload {
+/// The shared prop `connections`, sent on every plan: what apps did stays visible. `waiting` counts the delete
+/// questions that connected apps asked and the person has not answered (BH-CON-16).
+pub async fn shared(user: &User) -> laravel::Result<ConnectionsStatePayload> {
+    Ok(ConnectionsStatePayload {
         waiting: changes::asked_by_apps(user).count().await?,
-    }))
+    })
 }
 
 const CHANGES_PER_PAGE: usize = 20;

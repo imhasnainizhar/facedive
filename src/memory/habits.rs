@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use laravel::db;
+use laravel::db::{self, col};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 
@@ -60,6 +60,14 @@ struct Here {
     first_day: Option<Date>,
     comes: Option<i32>,
     leaves: Option<i32>,
+}
+
+/// Whether hours online are kept, also ones that make no habit yet: "Delete all" removes them.
+pub async fn hours_kept(user: &User) -> laravel::Result<bool> {
+    db::table("online_hours")
+        .filter(col("user_id").eq(user.id))
+        .exists()
+        .await
 }
 
 /// None when they cannot be counted: the database may not know the person's time zone, and that must neither close
@@ -193,6 +201,11 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
                 GROUP BY kind, day
             ) AS each_day
             GROUP BY kind
+        ), working AS (
+            SELECT min(starts) AS comes, max(ends) AS leaves
+            FROM planned
+            WHERE kind NOT IN ('personal', 'health')
+            GROUP BY day
         )
         SELECT kind, weekday,
             count(*) AS items,
@@ -202,10 +215,8 @@ async fn planned(user: &User) -> laravel::Result<Vec<Planned>> {
             count(*) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_items,
             count(DISTINCT day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_days,
             min(day) FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_first_day,
-            percentile_disc(0.1) WITHIN GROUP (ORDER BY starts)
-                FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_starts,
-            percentile_disc(0.9) WITHIN GROUP (ORDER BY ends)
-                FILTER (WHERE kind NOT IN ('personal', 'health')) AS work_ends
+            (SELECT percentile_disc(0.2) WITHIN GROUP (ORDER BY comes) FROM working) AS work_starts,
+            (SELECT percentile_disc(0.8) WITHIN GROUP (ORDER BY leaves) FROM working) AS work_ends
         FROM planned
         GROUP BY GROUPING SETS ((), (kind), (weekday))
         HAVING count(*) > 0
@@ -253,7 +264,7 @@ async fn finished(user: &User) -> laravel::Result<Vec<Finished>> {
     .await
 }
 
-/// Without the first and last tenth, so one late evening does not make a habit.
+/// Over days, without the first and last fifth: with the fewest days that count, that is one at each end.
 fn usual_hours(all: &Planned) -> Option<HabitPayload> {
     Some(HabitPayload {
         text: format!(

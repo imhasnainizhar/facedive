@@ -13,7 +13,8 @@ type Props = {
     openId: string | null;
     onOpen: (id: string) => void;
     onDelete: (id: string) => Promise<void>;
-    onNew: () => void;
+    /** Absent where no chat can be started. */
+    onNew?: (() => void) | undefined;
 };
 
 const DAY = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -70,10 +71,12 @@ export function ChatList({ chats, openId, onOpen, onDelete, onNew }: Props) {
 
     return (
         <div className="flex flex-col gap-1">
-            <button type="button" onClick={onNew} className={cx(ROW, 'w-full font-medium')}>
-                <Icon name="compose" size={16} className="flex-none text-secondary" />
-                New chat
-            </button>
+            {onNew === undefined ? null : (
+                <button type="button" onClick={onNew} className={cx(ROW, 'w-full font-medium')}>
+                    <Icon name="compose" size={16} className="flex-none text-secondary" />
+                    New chat
+                </button>
+            )}
             {chats.length === 0 ? <p className="px-2 py-1 text-ui text-secondary">No earlier chats.</p> : null}
             <ul
                 ref={list}
