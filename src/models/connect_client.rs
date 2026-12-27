@@ -22,5 +22,6 @@ pub struct ConnectClient {
     pub redirect_uris: serde_json::Value,
     pub kind: ClientKind,
     pub last_used_at: Option<Timestamp>,
+    /// For a document, when it was last fetched.
     pub created_at: Timestamp,
 }

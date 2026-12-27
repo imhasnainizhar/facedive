@@ -1,39 +1,252 @@
 //! Who is asking: registration, client metadata documents and the addresses an answer may go to
 //! (docs/architecture/connector.md, "Decisions").
 
+use laravel::http::client;
+use laravel::http::client::reqwest::{Url, redirect};
+use laravel::model::create;
+use laravel::prelude::*;
+use laravel::stream::TryStreamExt;
+use laravel::{str, task};
 use serde::Deserialize;
+use serde_json::json;
 
-use crate::connect::not_built;
-use crate::models::ConnectClient;
+use crate::models::{ClientKind, ConnectClient};
 
 /// Metadata documents are fetched only from these sites; any other app registers.
 pub const DOCUMENT_HOSTS: [&str; 2] = ["claude.ai", "chatgpt.com"];
+
+const DOCUMENT_BYTES: usize = 64 * 1024;
+const DOCUMENT_SECONDS: i64 = 5;
+const DOCUMENT_HOURS: i64 = 24;
+
+const NAME_CHARS: usize = 80;
+const ADDRESS_BYTES: usize = 2000;
+const MOST_ADDRESSES: usize = 10;
 
 /// The fields of a registration request that we use; others are ignored. Public clients only.
 #[derive(Debug, Deserialize)]
 pub struct Registration {
     pub client_name: Option<String>,
+    #[serde(default)]
     pub redirect_uris: Vec<String>,
 }
 
-/// Stores a client that registers itself. A refusal is 422 with the reason, such as a return address that is not
-/// https and not on localhost, 127.0.0.1 or [::1].
-pub async fn register(_input: &Registration) -> laravel::Result<ConnectClient> {
-    not_built()
+/// A registration that was not accepted, with the reason, or what went wrong on our side.
+#[derive(Debug)]
+pub enum RegistrationError {
+    BadAddress(&'static str),
+    Failed(laravel::Error),
+}
+
+impl From<laravel::Error> for RegistrationError {
+    fn from(error: laravel::Error) -> Self {
+        RegistrationError::Failed(error)
+    }
+}
+
+/// The fields of a client metadata document that we use.
+#[derive(Deserialize)]
+struct Document {
+    client_id: String,
+    client_name: String,
+    redirect_uris: Vec<String>,
+}
+
+/// Stores a client that registers itself. It is refused when a return address is not https and not on localhost,
+/// 127.0.0.1 or [::1].
+pub async fn register(input: &Registration) -> Result<ConnectClient, RegistrationError> {
+    let Some(first) = input.redirect_uris.first() else {
+        return Err(RegistrationError::BadAddress("Give at least one redirect_uri."));
+    };
+    if input.redirect_uris.len() > MOST_ADDRESSES {
+        return Err(RegistrationError::BadAddress("Give at most 10 redirect_uris."));
+    }
+    if !input.redirect_uris.iter().all(|uri| return_address(uri).is_some()) {
+        return Err(RegistrationError::BadAddress(
+            "A redirect_uri must be https, or http on localhost, 127.0.0.1 or [::1], without a fragment.",
+        ));
+    }
+
+    let name = input.client_name.as_deref().unwrap_or_default();
+
+    Ok(create!(ConnectClient {
+        client_id: str::random(32),
+        name: name_or_host(name, first),
+        redirect_uris: json!(input.redirect_uris),
+        kind: ClientKind::Registered,
+    })
+    .await?)
 }
 
 /// The client behind a `client_id`: one we stored, or the document at that address when it is on a `DOCUMENT_HOSTS`
 /// site (5 seconds, 64 KB, no redirects, kept for a day). `None` when it is unknown or the document is unusable.
-pub async fn find(_client_id: &str) -> laravel::Result<Option<ConnectClient>> {
-    not_built()
+pub async fn find(client_id: &str) -> laravel::Result<Option<ConnectClient>> {
+    let stored = stored(client_id).await?;
+    let fetched_after = laravel::now().minus(DOCUMENT_HOURS.hours()).timestamp();
+
+    if let Some(client) = stored
+        && (client.kind == ClientKind::Registered || client.created_at > fetched_after)
+    {
+        return Ok(Some(client));
+    }
+
+    if !is_document_address(client_id) {
+        return Ok(None);
+    }
+    let Some(document) = fetch(client_id).await else {
+        return Ok(None);
+    };
+
+    // An app may list addresses we never answer to, such as a phone app's own scheme. The others still work.
+    let redirect_uris: Vec<_> = document
+        .redirect_uris
+        .into_iter()
+        .filter(|uri| return_address(uri).is_some())
+        .collect();
+    let Some(first) = redirect_uris.first() else {
+        return Ok(None);
+    };
+
+    ConnectClient::update_or_create(
+        ConnectClient::client_id.eq(client_id),
+        create!(ConnectClient {
+            name: name_or_host(&document.client_name, first),
+            redirect_uris: json!(redirect_uris),
+            kind: ClientKind::Document,
+            created_at: laravel::now().timestamp(),
+            ..
+        }),
+    )
+    .await
+    .map(Some)
 }
 
-/// Whether `redirect_uri` is one of the addresses the client gave, compared exactly.
-pub fn accepts_redirect(_client: &ConnectClient, _redirect_uri: &str) -> bool {
-    false
+/// The client as we know it, without fetching anything.
+pub async fn stored(client_id: &str) -> laravel::Result<Option<ConnectClient>> {
+    // The database cannot hold a zero byte, so asking for one would be an error instead of "unknown".
+    if client_id.len() > ADDRESS_BYTES || client_id.chars().any(char::is_control) {
+        return Ok(None);
+    }
+
+    ConnectClient::query()
+        .filter(ConnectClient::client_id.eq(client_id))
+        .first()
+        .await
+}
+
+/// Whether `redirect_uri` is one of the addresses the client gave, compared exactly. Only the port of an http address on
+/// the person's own computer may differ: an app there gets a free port each time it starts (RFC 8252, section 7.3).
+pub fn accepts_redirect(client: &ConnectClient, redirect_uri: &str) -> bool {
+    let Some(asked) = return_address(redirect_uri) else {
+        return false;
+    };
+    let given = client.redirect_uris.as_array().into_iter().flatten();
+
+    given.filter_map(|uri| uri.as_str()).any(|uri| {
+        uri == redirect_uri
+            || (is_own_computer(&asked)
+                && return_address(uri).is_some_and(|given| portless(given) == portless(asked.clone())))
+    })
 }
 
 /// The host the person sees on the consent page, from a return address.
-pub fn host_of(_redirect_uri: &str) -> Option<String> {
-    None
+pub fn host_of(redirect_uri: &str) -> Option<String> {
+    return_address(redirect_uri)?.host_str().map(str::to_owned)
+}
+
+/// Whether we know the app is what it says: its document came from one of the two sites, and the answer does not go to
+/// the person's own computer, where any program can wait for it.
+pub fn is_verified(client: &ConnectClient, redirect_uri: &str) -> bool {
+    client.kind == ClientKind::Document
+        && return_address(redirect_uri).is_some_and(|address| !is_own_computer(&address))
+}
+
+/// An address an answer may go to: https, or http on the person's own computer.
+pub fn return_address(uri: &str) -> Option<Url> {
+    // `Url` drops line breaks silently, so the text compared would not be the address used.
+    if uri.len() > ADDRESS_BYTES || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+
+    let address = Url::parse(uri).ok()?;
+    let safe = address.scheme() == "https" || is_own_computer(&address);
+    let plain = address.fragment().is_none() && address.username().is_empty() && address.password().is_none();
+
+    (safe && plain).then_some(address)
+}
+
+fn is_own_computer(address: &Url) -> bool {
+    address.scheme() == "http" && matches!(address.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+fn portless(mut address: Url) -> Url {
+    // Fails only for an address without a host, and a return address has one.
+    let _ = address.set_port(None);
+
+    address
+}
+
+/// The address must be written the way we would request it, so nothing in it can point elsewhere.
+fn is_document_address(client_id: &str) -> bool {
+    Url::parse(client_id).is_ok_and(|url| {
+        url.as_str() == client_id
+            && url.scheme() == "https"
+            && url.host_str().is_some_and(|host| DOCUMENT_HOSTS.contains(&host))
+            && url.port().is_none()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.fragment().is_none()
+            && url.path() != "/"
+    })
+}
+
+async fn fetch(client_id: &str) -> Option<Document> {
+    let read = async {
+        let response = client::get(client_id)
+            .accept_json()
+            .configure_transport(|transport| transport.redirect(redirect::Policy::none()))
+            .stream()
+            .await
+            .ok()?;
+        if response.status() != 200 {
+            return None;
+        }
+
+        let mut body = Vec::new();
+        let mut chunks = response.chunks();
+        while let Some(chunk) = chunks.try_next().await.ok()? {
+            if body.len() + chunk.len() > DOCUMENT_BYTES {
+                return None;
+            }
+            body.extend_from_slice(&chunk);
+        }
+
+        serde_json::from_slice::<Document>(&body).ok()
+    };
+
+    // The client's own timeout starts again with each piece, so a slow drip would never end.
+    task::timeout(DOCUMENT_SECONDS.seconds(), read)
+        .await
+        .ok()?
+        .filter(|document| document.client_id == client_id)
+}
+
+fn name_or_host(name: &str, redirect_uri: &str) -> String {
+    let shown: String = name.chars().filter(|c| !hides_text(*c)).collect();
+    let shown = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    let shown = if shown.is_empty() {
+        host_of(redirect_uri).unwrap_or_default()
+    } else {
+        shown
+    };
+
+    shown.chars().take(NAME_CHARS).collect::<String>().trim_end().to_owned()
+}
+
+/// Characters that cannot be seen or that turn the text around them, with which a name could pass for another.
+fn hides_text(c: char) -> bool {
+    (c.is_control() && !c.is_whitespace())
+        || matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
 }
