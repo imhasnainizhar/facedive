@@ -1,17 +1,21 @@
 use app::connect::grants;
 use app::http::handlers::auth::ResetLink;
-use app::models::User;
-use laravel::config::database::ConnectionConfig;
+use app::models::{Connection, Run, RunState, User};
+use app::runs::driver::claim_due;
 use laravel::db::{self, AssertSqlSafe, DatabaseManager};
 use laravel::http::client::{self, HttpFake, reqwest::Url};
 use laravel::mail::MailFake;
+use laravel::model::update;
+use laravel::str::{Uuid, uuid7};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+use laravel::time::tz::TimeZone;
 use laravel::{mail, task};
 
 mod common;
 
-use common::person;
+use common::{in_own_database, person};
 
 /// The pair printed in RFC 7636, appendix B.
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -320,7 +324,7 @@ async fn a_stolen_code_is_worth_nothing_without_what_the_app_kept(app: Applicati
         refused.assert_status(400).assert_json(json!({ "error": error }));
     }
 
-    // Nothing but the changed field was wrong.
+    // Control: the same request, unchanged, succeeds.
     pair(&app.post("/oauth/token").form(exchange(&code, &[])).await);
 
     Ok(())
@@ -467,7 +471,6 @@ async fn connections_unused_for_90_days_end_and_used_ones_stay(app: Application)
     app.travel(2.days());
 
     assert_eq!(grants::end_idle().await?, 1);
-    // Cleaning up must leave the live connection its token and its app.
     pair(&app.post("/oauth/token").form(renewal(&used.refresh)).await);
 
     Ok(())
@@ -614,39 +617,246 @@ async fn an_app_that_registers_cannot_pass_for_claude(app: Application) -> larav
     Ok(())
 }
 
-/// The shared test database runs a whole test on one connection, where no two requests can overlap. This test gets a
-/// database of its own.
-fn own_database() -> String {
-    format!("facedive_sign_in_{}", std::process::id())
+/// The answer is on its way while the password changes: the request already knows who is signed in.
+#[laravel::test]
+async fn an_allow_that_was_on_its_way_gives_nothing_after_the_password_changed(
+    app: Application,
+) -> laravel::Result<()> {
+    let _http = claude();
+    let signed_in_before = person("owner@example.com").await?;
+    let request = asked(&app, &signed_in_before, &authorize(&[])).await;
+
+    let mut user = signed_in_before.clone();
+    update!(user {
+        password: "another-long-password"
+    })
+    .await?;
+
+    let refused = press(&app, &signed_in_before, &request, "true").await;
+    refused.assert_status(400).assert_header_missing("location");
+    refused.assert_inertia().component("oauth/Problem");
+
+    Ok(())
 }
 
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
+#[laravel::test]
+async fn a_reset_that_cannot_end_the_connections_changes_nothing(app: Application) -> laravel::Result<()> {
+    let _http = claude();
+    let mail = mail::fake();
+    let user = person("owner@example.com").await?;
+    connect(&app, &user).await;
+    let token = reset_token(&app, &mail, &user).await;
 
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
+    db::query!("ALTER TABLE connections ADD CONSTRAINT never_ends CHECK (ended_at IS NULL)")
+        .statement()
+        .await?;
+    app.post("/reset-password")
+        .form([
+            ("token", token.as_str()),
+            ("email", "owner@example.com"),
+            ("password", "another-long-password"),
+        ])
+        .await
+        .assert_status(500);
+
+    app.post("/login")
+        .form([("email", "owner@example.com"), ("password", "a-long-password")])
+        .await
+        .assert_redirect_to("/calendar");
+
+    Ok(())
+}
+
+async fn register(app: &Application, redirect_uris: &[String]) -> TestResponse {
+    app.post("/oauth/register")
+        .json(json!({ "client_name": "Notes", "redirect_uris": redirect_uris }))
+        .await
+}
+
+#[laravel::test]
+async fn a_link_of_ours_never_leads_to_an_app_that_registered_itself(app: Application) -> laravel::Result<()> {
+    let user = person("owner@example.com").await?;
+    let notes = "https://notes.example/back";
+    let registered = register(&app, &[notes.to_owned()]).await;
+    let client_id = registered.json()["client_id"].as_str().expect("a client_id").to_owned();
+    let own = [("client_id", client_id.as_str()), ("redirect_uri", notes)];
+
+    for fault in [
+        ("response_type", "token"),
+        ("code_challenge_method", "plain"),
+        ("resource", "https://other.example/mcp"),
+        ("state", "twice"),
+    ] {
+        let mut address = authorize(&[own[0], own[1], fault]);
+        if fault.0 == "state" {
+            address.push_str("&state=again");
+        }
+        let refused = app.get(&address).acting_as(&user).await;
+        refused.assert_status(400).assert_header_missing("location");
+        refused.assert_inertia().component("oauth/Problem");
+    }
+
+    let request = asked(&app, &user, &authorize(&own)).await;
+    let cancelled = press(&app, &user, &request, "false").await;
+    assert_eq!(answer(&cancelled, "error").as_deref(), Some("access_denied"));
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_metadata_document_cannot_send_the_answer_to_another_site(app: Application) -> laravel::Result<()> {
+    let _http = client::fake().with(
+        DOCUMENT,
+        json!({
+            "client_id": DOCUMENT,
+            "client_name": "Claude",
+            "redirect_uris": ["https://evil.example/", "https://claude.com/back", CALLBACK],
+        }),
+    );
+    let user = person("owner@example.com").await?;
+
+    for (redirect_uri, status) in [
+        ("https://evil.example/", 400),
+        ("https://claude.com/back", 200),
+        (CALLBACK, 200),
+    ] {
+        app.get(authorize(&[("redirect_uri", redirect_uri)]))
+            .acting_as(&user)
+            .await
+            .assert_status(status);
+    }
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn strangers_cannot_fill_the_database_with_registrations(app: Application) -> laravel::Result<()> {
+    let user = person("owner@example.com").await?;
+    app.freeze_second();
+
+    let long = |n: usize| format!("https://notes.example/{n}/{}", "x".repeat(1400));
+    register(&app, &[long(1), long(2), long(3)])
+        .await
+        .assert_status(400)
+        .assert_json(json!({ "error": "invalid_redirect_uri" }));
+
+    let notes = "https://notes.example/back";
+    let first = register(&app, &[notes.to_owned()]).await;
+    let client_id = first.json()["client_id"].as_str().expect("a client_id").to_owned();
+    let mut accepted = 1;
+    // Within the limit of one network all along: only the one for the whole installation can refuse these.
+    for _ in 0..30 {
+        app.travel(1.minute());
+        for _ in 0..9 {
+            let status = register(&app, &[notes.to_owned()]).await.status();
+            accepted += usize::from(status == 201);
+        }
+    }
+    // 100, and the 50 that half an hour gives back.
+    assert!(
+        (100..=151).contains(&accepted),
+        "{accepted} registrations in half an hour"
+    );
+
+    let question = authorize(&[("client_id", &client_id), ("redirect_uri", notes)]);
+    app.get(&question).acting_as(&user).await.assert_ok();
+    app.travel(25.hours());
+    grants::end_idle().await?;
+    app.get(&question).acting_as(&user).await.assert_status(400);
+
+    Ok(())
+}
+
+/// Connects the app and lets it take a run that is due, without sending its result.
+async fn at_work(app: &Application, user: &User) -> laravel::Result<(Pair, Uuid)> {
+    let tokens = connect(app, user).await;
+    let now = laravel::now().timestamp().to_zoned_datetime(TimeZone::UTC);
+    app.post("/run-plans")
+        .acting_as(user)
+        .json(json!({
+            "key": uuid7(), "title": "Summarise my week", "instructions": "Read my notes.", "power": "own_app",
+            "firstOn": now.date().to_string(), "startMinute": now.hour() as i32 * 60 + now.minute() as i32 + 1,
+            "repeats": "never",
+        }))
+        .await
+        .assert_created();
+    app.travel(1.minute());
+    claim_due().await?;
+
+    let taken = app
+        .post("/mcp")
+        .token(&tokens.access)
+        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "take_due_work" } }))
+        .await;
+    let text = taken.json()["result"]["content"][0]["text"].clone();
+    let work: serde_json::Value = serde_json::from_str(text.as_str().expect("a text answer"))?;
+    let run_id = work["run_id"].as_str().expect("the run").parse()?;
+    assert_eq!(state_of(run_id).await?, RunState::Running);
+
+    Ok((tokens, run_id))
+}
+
+async fn state_of(run_id: Uuid) -> laravel::Result<RunState> {
+    Ok(Run::find(run_id).await?.or_abort(404)?.state)
+}
+
+#[laravel::test]
+async fn however_a_connection_ends_its_work_is_handed_over(app: Application) -> laravel::Result<()> {
+    let _http = claude();
+    let mail = mail::fake();
+    let user = person("owner@example.com").await?;
+    app.travel_to("2027-01-04T08:00:00Z".parse::<Timestamp>()?);
+
+    let (_, run_id) = at_work(&app, &user).await?;
+    let connection = Connection::live_of(&user).await?.remove(0);
+    app.delete(format!("/settings/apps/{}", connection.id))
+        .acting_as(&user)
+        .await
+        .assert_no_content();
+    assert_eq!(state_of(run_id).await?, RunState::HandedOver, "disconnected");
+
+    let (tokens, run_id) = at_work(&app, &user).await?;
+    app.post("/oauth/token")
+        .form(renewal(&tokens.refresh))
+        .await
+        .assert_ok();
+    app.travel(31.seconds());
+    app.post("/oauth/token")
+        .form(renewal(&tokens.refresh))
+        .await
+        .assert_status(400);
+    assert_eq!(state_of(run_id).await?, RunState::HandedOver, "stolen");
+
+    let (_, run_id) = at_work(&app, &user).await?;
+    app.travel(91.days());
+    grants::end_idle().await?;
+    assert_eq!(state_of(run_id).await?, RunState::HandedOver, "unused");
+
+    let (_, run_id) = at_work(&app, &user).await?;
+    let token = reset_token(&app, &mail, &user).await;
+    app.post("/reset-password")
+        .form([
+            ("token", token.as_str()),
+            ("email", "owner@example.com"),
+            ("password", "another-long-password"),
+        ])
+        .await
+        .assert_redirect_to("/login");
+    assert_eq!(state_of(run_id).await?, RunState::HandedOver, "password reset");
+
+    Ok(())
 }
 
 fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "self-host"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+    common::overlapping("connect_sign_in")
 }
 
 /// Sends `form` twice while the row it spends is held by someone else, so that both have started before either can
 /// finish. Returns how many succeeded.
 async fn successes_at_once(app: &Application, table: &str, form: Vec<(&str, &str)>) -> laravel::Result<usize> {
     let databases = app.resolve::<DatabaseManager>().await;
-    let outside = databases.connect(ConnectionConfig::new(database_url(&own_database())))?;
+    let database = &laravel::config().database;
+    let outside = databases.connect(database.connections[&database.default].clone())?;
     let mut hold = outside.begin().await?;
     hold.query(AssertSqlSafe(format!("SELECT 1 FROM {table} FOR UPDATE")))
         .select()
@@ -681,15 +891,7 @@ async fn successes_at_once(app: &Application, table: &str, form: Vec<(&str, &str
 
 #[laravel::test(app = overlapping)]
 async fn two_uses_at_once_give_one_success(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
+    let outcome = in_own_database(&app, "connect_sign_in", async || {
         let _http = claude();
         let user = person("owner@example.com").await?;
 
@@ -700,14 +902,9 @@ async fn two_uses_at_once_give_one_success(app: Application) -> laravel::Result<
         let tokens = connect(&app, &user).await;
         let refreshes = successes_at_once(&app, "connect_tokens", renewal(&tokens.refresh).to_vec()).await?;
 
-        Ok::<_, laravel::Error>((codes, connections, refreshes))
-    }
+        Ok((codes, connections, refreshes))
+    })
     .await;
-
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
-        .statement()
-        .await?;
 
     assert_eq!(outcome?, (1, Some(1), 1));
 

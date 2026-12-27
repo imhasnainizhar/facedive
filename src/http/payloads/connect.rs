@@ -21,6 +21,8 @@ pub struct ConnectionPayload {
     pub host: String,
     pub connected_at: Timestamp,
     pub last_used_at: Option<Timestamp>,
+    /// The runs this app has taken and not finished (BR-CON-24).
+    pub work_under_way: u64,
 }
 
 /// A change an app made, or a delete it asked about, with the app's name and when.

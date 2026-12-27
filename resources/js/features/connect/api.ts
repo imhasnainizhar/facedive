@@ -17,6 +17,7 @@ export function isConnection(value: unknown): value is Connection {
         isString(value.name) &&
         isString(value.host) &&
         isDate(value.connectedAt) &&
+        typeof value.workUnderWay === 'number' &&
         (value.lastUsedAt === null || isDate(value.lastUsedAt))
     );
 }

@@ -54,7 +54,7 @@ export function Consent({ app, scopes, request }: ConsentProps) {
                 {app.verified ? null : (
                     <p role="note" className="rounded-row bg-selected px-3 py-2 text-ui text-text">
                         <span className="font-medium">Facedive could not check who runs this app.</span> The name above
-                        is only what the app calls itself. Allow it only if you just started this connection yourself.
+                        is only what the app calls itself.
                     </p>
                 )}
 
@@ -105,6 +105,8 @@ export function Consent({ app, scopes, request }: ConsentProps) {
                         Signed in as <span className="text-text">{user.name}</span> ({user.email})
                     </p>
                 )}
+
+                <p className="text-ui text-text">Allow it only if you just started this connection yourself.</p>
 
                 <div className="flex gap-2">
                     <button

@@ -47,7 +47,7 @@ impl Connection {
     }
 }
 
-/// The item a connection's call made, kept for ten minutes so the same call returns it again (BR-CON-15). The key is
+/// The item a connection's call made, kept briefly so the same call returns it again (BR-CON-15). The key is
 /// (`connection_id`, `fingerprint`); the model's key only lets `create!` run, so never `find` or `update` one.
 #[model]
 pub struct ConnectCall {
@@ -59,7 +59,6 @@ pub struct ConnectCall {
     pub created_at: Timestamp,
 }
 
-/// The two kinds of token a connection holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenKind {

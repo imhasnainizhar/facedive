@@ -6,14 +6,12 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use serde_json::{Value, json};
 
+use crate::connect::clients::DOCUMENT_HOSTS;
 use crate::connect::protocol::{self, Message, Reply};
-use crate::connect::{SCOPE, grants};
+use crate::connect::{self, SCOPE, grants};
 
-/// BR-CON-17: for one connection.
+/// Per connection (BR-CON-17).
 const REQUESTS_PER_MINUTE: u32 = 120;
-
-/// Pages that may call us from a browser besides our own address.
-const SITES: [&str; 2] = ["https://claude.ai", "https://chatgpt.com"];
 
 pub async fn post(request: Request) -> laravel::Result<Response> {
     if let Some(origin) = request.header("origin")
@@ -67,7 +65,6 @@ pub async fn post(request: Request) -> laravel::Result<Response> {
     })
 }
 
-/// GET and DELETE answer 405.
 pub async fn refuse() -> laravel::Result<Response> {
     Ok((StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response())
 }
@@ -76,11 +73,10 @@ fn answer(status: StatusCode, body: Value) -> Response {
     (status, Json(body)).into_response()
 }
 
-/// An app that has no token yet is told where to find out how to get one.
 fn sign_in_first() -> Response {
     let challenge = format!(
-        "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"{SCOPE}\"",
-        laravel::config().app.url
+        "Bearer resource_metadata=\"{}\", scope=\"{SCOPE}\"",
+        connect::url("/.well-known/oauth-protected-resource/mcp")
     );
 
     answer(StatusCode::UNAUTHORIZED, json!({ "error": "unauthorized" })).with_header("www-authenticate", challenge)
@@ -92,7 +88,10 @@ fn sign_in_first() -> Response {
 fn known_origin(origin: &str) -> bool {
     let origin = origin.trim_end_matches('/').to_ascii_lowercase();
 
-    origin == laravel::config().app.url.to_ascii_lowercase() || SITES.contains(&origin.as_str())
+    origin == connect::url("").to_ascii_lowercase()
+        || origin
+            .strip_prefix("https://")
+            .is_some_and(|host| DOCUMENT_HOSTS.contains(&host))
 }
 
 /// What a modern request repeats in its headers must say what its body says (a gateway may route on one and we run the
