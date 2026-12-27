@@ -116,6 +116,16 @@ pub async fn hand_over(
     }
 }
 
+/// Ends work for the person's own app whose time ran out: offered and never taken, or taken and never answered
+/// (BR-CON-19). Nobody is asked, because only the app knows how it went.
+pub(super) async fn expire(run: Run) -> laravel::Result<()> {
+    if run.state == RunState::Offered {
+        fail(&run, Reason::NotPickedUp).await
+    } else {
+        end(&run, RunState::HandedOver, None).await
+    }
+}
+
 /// Stands in for a power that could not be built, so such a run fails, waits and gives up by the same rules.
 pub(super) struct NoPower(pub Trouble);
 

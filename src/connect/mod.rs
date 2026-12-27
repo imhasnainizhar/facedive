@@ -5,6 +5,7 @@ pub mod clients;
 pub mod grants;
 pub mod protocol;
 pub mod tools;
+pub mod work;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -85,12 +86,7 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
         },
     };
 
-    let connections = Connection::query()
-        .filter(Connection::user_id.eq(user.id) & Connection::ended_at.is_null())
-        .order_by(Connection::created_at.desc())
-        .order_by(Connection::id.desc())
-        .get()
-        .await?;
+    let connections = Connection::live_of(user).await?;
 
     let by_apps = AiChange::user_id.eq(user.id) & AiChange::connection_id.is_not_null();
     let asked = AiChange::query()
@@ -151,6 +147,7 @@ pub async fn settings(user: &User, after: Option<&str>) -> laravel::Result<AppSe
         asked: present(&asked),
         changes: present(&made),
         more: more.map(|cursor| cursor.to_string()),
+        reported: work::reported(&connections).await?,
     })
 }
 

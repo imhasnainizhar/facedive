@@ -10,6 +10,7 @@ use laravel::time::civil::Date;
 use super::Snapshot;
 use crate::agent::refusal::conflict;
 use crate::models::{Repeats, Run, RunPlan, RunState, User};
+use crate::runs::driver;
 use crate::runs::now;
 
 const STILL_RUNNING: &str = "An earlier run of this plan is still going. Try again when it has ended.";
@@ -93,14 +94,17 @@ async fn launch(user: &User, plan_id: Uuid, key: Uuid, earlier: Option<Run>) -> 
             _ => None,
         };
 
+        let starts_at = now();
+        let (state, check_at) = driver::opening(snapshot.power, starts_at);
+
         let run = create!(Run {
             user_id: plan.user_id,
             plan_id: plan.id,
             slot_on: slot,
             idempotency_key: slot.is_none().then_some(key),
-            starts_at: now(),
-            state: RunState::Starting,
-            check_at: now(),
+            starts_at,
+            state,
+            check_at,
             ..snapshot
         })
         .await?;

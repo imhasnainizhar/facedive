@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::http::payloads::ReportedPayload;
 use crate::models::{ClaudeRoutine, PowerKind, Repeats, Run, RunPlan, RunState};
 use crate::runs::plans::Entry;
 use crate::runs::reason::Reason;
@@ -169,6 +170,7 @@ impl From<&ClaudeRoutine> for RoutinePayload {
 #[derive(Debug, Serialize)]
 pub struct RunsEnvelope {
     pub runs: Vec<RunPayload>,
+    pub reported: Vec<ReportedPayload>,
 }
 
 #[derive(Debug, Serialize)]
