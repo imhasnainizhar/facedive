@@ -3,6 +3,7 @@
 mod done;
 pub mod events;
 pub mod files;
+pub(crate) mod synced;
 pub mod tasks;
 mod trash;
 

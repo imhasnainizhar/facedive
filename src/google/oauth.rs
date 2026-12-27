@@ -1,35 +1,28 @@
 //! Connect, refresh and revoke: Google's token for one person.
 
 use laravel::prelude::*;
-use laravel::str::{Uuid, random};
+use laravel::str::random;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{CLIENT, Reply, Trouble, address, call};
+use super::{Reply, Trouble, address, call};
 use crate::config::integrations::{GoogleApp, Integrations};
+use crate::connect_flow;
 use crate::models::User;
-use crate::runs::powers::http::encode;
+use crate::outbound::client;
 
 const EVENTS_SCOPE: &str = "https://www.googleapis.com/auth/calendar.events";
 const PENDING: &str = "google.connect";
 
-/// A connection that was started and not finished, kept in the session of the person who started it.
+pub use crate::connect_flow::Answer;
+
+/// What a pending connection keeps for the exchange of the code.
 #[derive(Serialize, Deserialize)]
-struct Pending {
-    user_id: Uuid,
-    state: String,
+struct Kept {
     verifier: String,
     callback: String,
-}
-
-/// What Google sends back to `/google/callback`.
-#[laravel::query]
-pub struct Answer {
-    pub code: Option<String>,
-    pub state: Option<String>,
-    pub error: Option<String>,
 }
 
 /// Lasting access to one person's events.
@@ -58,57 +51,57 @@ pub enum Refusal {
     Failed,
 }
 
+impl From<connect_flow::Refusal> for Refusal {
+    fn from(refusal: connect_flow::Refusal) -> Self {
+        match refusal {
+            connect_flow::Refusal::Cancelled => Refusal::Cancelled,
+            connect_flow::Refusal::Stale => Refusal::Stale,
+            connect_flow::Refusal::Failed => Refusal::Failed,
+        }
+    }
+}
+
 /// Google's address to send the person to.
 pub fn start(session: &Session, app: GoogleApp<'_>, user: &User, callback: String) -> String {
-    let pending = Pending {
-        user_id: user.id,
-        state: random(40),
+    let kept = Kept {
         verifier: random(64),
         callback,
     };
     let scope = format!("openid email {EVENTS_SCOPE}");
-    let challenge = base64url(&Sha256::digest(pending.verifier.as_bytes()));
+    let challenge = base64url(&Sha256::digest(kept.verifier.as_bytes()));
     // `offline` with `consent` makes Google give a refresh token every time, not only the first.
-    let query = [
+    let params = [
         ("client_id", app.client_id),
-        ("redirect_uri", &pending.callback),
+        ("redirect_uri", &kept.callback),
         ("response_type", "code"),
         ("scope", &scope),
-        ("state", &pending.state),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
         ("access_type", "offline"),
         ("prompt", "consent"),
-    ]
-    .map(|(name, value)| format!("{name}={}", encode(value)))
-    .join("&");
+    ];
 
-    session.put(PENDING, &pending);
-
-    format!(
-        "{}?{query}",
-        address("https://accounts.google.com", "/o/oauth2/v2/auth")
+    connect_flow::start(
+        session,
+        PENDING,
+        user,
+        &address("https://accounts.google.com", "/o/oauth2/v2/auth"),
+        &params,
+        &kept,
     )
 }
 
 /// Turns what Google sent back into access, once: the pending connection is gone afterwards, whatever the outcome.
 pub async fn finish(session: &Session, app: GoogleApp<'_>, user: &User, answer: Answer) -> Result<Grant, Refusal> {
-    let pending: Pending = session.pull(PENDING).ok_or(Refusal::Stale)?;
-    if pending.user_id != user.id || answer.state.as_deref() != Some(&pending.state) {
-        return Err(Refusal::Stale);
-    }
-    if answer.error.as_deref() == Some("access_denied") {
-        return Err(Refusal::Cancelled);
-    }
-    let code = answer.code.ok_or(Refusal::Failed)?;
+    let (code, kept): (String, Kept) = connect_flow::take(session, PENDING, user, answer)?;
 
     let reply = token(&[
         ("grant_type", "authorization_code"),
         ("code", &code),
-        ("redirect_uri", &pending.callback),
+        ("redirect_uri", &kept.callback),
         ("client_id", app.client_id),
         ("client_secret", app.client_secret.expose()),
-        ("code_verifier", &pending.verifier),
+        ("code_verifier", &kept.verifier),
     ])
     .await
     .map_err(|_| Refusal::Failed)?;
@@ -172,7 +165,7 @@ pub async fn refresh(refresh_token: &str) -> Result<FreshAccess, Trouble> {
 
 /// Gives access back to Google. Without an answer after three tries, only the person can still remove it there.
 pub async fn revoke(token: &str) {
-    let answer = CLIENT
+    let answer = client()
         .post(address("https://oauth2.googleapis.com", "/revoke"))
         .query([("token", token)])
         .redact_url()
@@ -190,7 +183,7 @@ pub async fn revoke(token: &str) {
 
 async fn token(form: &[(&str, &str)]) -> Result<Reply, Trouble> {
     call(
-        CLIENT
+        client()
             .post(address("https://oauth2.googleapis.com", "/token"))
             .form(form),
     )

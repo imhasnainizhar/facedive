@@ -7,7 +7,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use super::oauth::Grant;
-use crate::models::{Event, EventSource, GoogleAccount, PendingPush, User};
+use crate::models::{GoogleAccount, User};
+use crate::planner::synced;
 
 pub async fn is_connected(user_id: Uuid) -> laravel::Result<bool> {
     GoogleAccount::query()
@@ -81,26 +82,8 @@ pub async fn disconnect(user: &User) -> laravel::Result<Option<String>> {
     .await
 }
 
-/// Our own events keep their id in Google, so connecting again finds the copies instead of making new ones (BR-GOO-07).
-/// Without an etag nobody knows whether the copy is there, so what waits is sent as "make sure it exists".
 async fn remove(account: GoogleAccount) -> laravel::Result<()> {
-    let of_person = || Event::query().filter(Event::user_id.eq(account.user_id));
-
-    of_person()
-        .filter(Event::source.eq(EventSource::Google))
-        .delete()
-        .await?;
-    update!(of_person().filter(Event::push.eq(PendingPush::Change)) {
-        push: Some(PendingPush::Create),
-    })
-    .await?;
-    update!(of_person() {
-        google_etag: None::<String>,
-        google_link: None::<String>,
-        editable: true,
-        push_tries: 0,
-    })
-    .await?;
+    synced::forget_google(account.user_id).await?;
     account.delete().await?;
 
     Ok(())
@@ -130,17 +113,7 @@ pub async fn rezone(user: &User, old_zone: &str) -> laravel::Result<()> {
             .await?;
         }
 
-        let (id, zone) = (user.id, user.timezone.as_str());
-        db::query!(
-            "UPDATE events
-             SET starts_at = (starts_at AT TIME ZONE {old_zone})::date::timestamp AT TIME ZONE {zone},
-                 ends_at = (ends_at AT TIME ZONE {old_zone})::date::timestamp AT TIME ZONE {zone}
-             WHERE user_id = {id} AND all_day"
-        )
-        .statement()
-        .await?;
-
-        Ok(())
+        synced::rezone_all_day(user, old_zone).await
     })
     .await
 }

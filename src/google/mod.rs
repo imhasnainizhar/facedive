@@ -6,18 +6,12 @@ pub mod notices;
 pub mod oauth;
 pub mod sync;
 
-use std::sync::LazyLock;
-
-use laravel::http::client::reqwest::redirect::Policy;
-use laravel::http::client::{Client, PendingRequest};
+use laravel::http::client::PendingRequest;
 use laravel::prelude::*;
 use serde_json::Value;
 
 use crate::config::integrations::Integrations;
-
-/// Follows no redirect: a token goes to Google and nowhere else.
-static CLIENT: LazyLock<Client> =
-    LazyLock::new(|| Client::new().configure_transport(|transport| transport.redirect(Policy::none())));
+use crate::outbound;
 
 /// Why a call to Google did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +36,7 @@ fn address(host: &str, path: &str) -> String {
     let config = laravel::config();
     let stand_in = config.section::<Integrations>().google_stand_in();
 
-    format!("{}{path}", stand_in.unwrap_or(host).trim_end_matches('/'))
+    outbound::address(stand_in, host, path)
 }
 
 async fn call(request: PendingRequest) -> Result<Reply, Trouble> {

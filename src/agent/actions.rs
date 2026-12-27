@@ -33,7 +33,7 @@ const MAX_SCHEDULE_ROWS: usize = 100;
 const MAX_FOUND_TASKS: usize = 50;
 const MAX_ASKED_ITEMS: usize = 50;
 const MAX_DAYS: i32 = 31;
-const GOOGLE: &str = "This event comes from Google Calendar, so it can't be changed here.";
+const GOOGLE: &str = "This event can only be changed in Google Calendar.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
@@ -128,6 +128,16 @@ fn explain_refusal(error: laravel::Error, what: &str, id: &str) -> laravel::Erro
     }
 }
 
+/// A person may change their own events of Google's; the agent and connected apps may not (BR-GOO-04).
+fn only_ours(event: &Event) -> laravel::Result<()> {
+    if event.source == EventSource::Google || !event.editable {
+        return Err(laravel::abort_with(403, GOOGLE));
+    }
+
+    Ok(())
+}
+
+/// A field that was given, emptied, or left alone.
 fn given_or_cleared<T>(given: Option<Option<T>>, cleared: bool) -> Sometimes<Option<T>> {
     match (given, cleared) {
         (Some(value), _) => Sometimes::Present(value),
@@ -239,7 +249,7 @@ pub async fn get_schedule(user: &User, from: &str, to: &str) -> laravel::Result<
     let mut schedule = json!({
         "from": first.to_string(),
         "to": last.to_string(),
-        "tasks": tasks.iter().map(item::task_line).collect::<Vec<_>>(),
+        "tasks": item::task_lines(&tasks).await?,
         "events": events.iter().map(|event| item::event_line(user, event)).collect::<Vec<_>>(),
     });
     if cut {
@@ -277,7 +287,7 @@ pub async fn find_tasks(user: &User, words: Option<&str>, state: TaskState) -> l
     let more = tasks.len() > MAX_FOUND_TASKS;
     tasks.truncate(MAX_FOUND_TASKS);
 
-    let mut found = json!({ "tasks": tasks.iter().map(item::task_line).collect::<Vec<_>>() });
+    let mut found = json!({ "tasks": item::task_lines(&tasks).await? });
     if more {
         found["note"] = json!(format!(
             "Only the first {MAX_FOUND_TASKS} are listed. Add words to narrow the search."
@@ -395,8 +405,8 @@ pub async fn add_event(user: &User, source: Source, input: AddEvent) -> laravel:
     .await
 }
 
-/// Giving only a day or a start time moves the whole event and keeps its length. Google Calendar events are refused
-/// with 403.
+/// Giving only a day or a start time moves the whole event and keeps its length. Events marked as from Google Calendar
+/// are refused with 403.
 pub async fn edit_event(user: &User, source: Source, input: ChangeEvent) -> laravel::Result<Value> {
     let ChangeEvent {
         id,
@@ -411,6 +421,7 @@ pub async fn edit_event(user: &User, source: Source, input: ChangeEvent) -> lara
         let current = Event::lock_live(user, &id)
             .await
             .map_err(|error| explain_refusal(error, "event", &id))?;
+        only_ours(&current)?;
         let (starts_at, ends_at) = new_times(
             user,
             &current,
@@ -468,9 +479,7 @@ pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> la
                     let event = Event::find_live(user, id)
                         .await
                         .map_err(|error| explain_refusal(error, "event", id))?;
-                    if event.source == EventSource::Google {
-                        return Err(laravel::abort_with(403, GOOGLE));
-                    }
+                    only_ours(&event)?;
                     Item::Event(event)
                 }
             };

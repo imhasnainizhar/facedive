@@ -4,14 +4,14 @@
 use std::collections::{HashMap, HashSet};
 
 use laravel::db;
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
-use laravel::str::uuid7;
 use laravel::time::Timestamp;
 
-use super::{Halt, drop_event, fence, now, take, zone_of};
+use super::{Halt, fence, now, zone_of};
 use crate::google::calendar::{Calendar, Changes, GoogleEvent, Shown};
 use crate::models::{Event, EventSource, GoogleAccount};
+use crate::planner::synced;
 
 /// BR-GOO-01.
 const BACK_DAYS: i64 = 30;
@@ -132,25 +132,12 @@ async fn store(
                 (Some(event), _) if event.push.is_some() => {}
                 (Some(mut event), Some((item, shown))) if follows(&event, &shown, window) => {
                     if !is_same(&event, item, &shown) {
-                        take(&mut event, &shown, &item.etag).await?;
+                        synced::follow(&mut event, &shown, &item.etag).await?;
                     }
                 }
                 (Some(event), _) => leave(event).await?,
                 (None, Some((item, shown))) if is_inside(shown.starts_at, shown.ends_at, window) => {
-                    create!(Event {
-                        user_id: account.user_id,
-                        idempotency_key: uuid7(),
-                        title: shown.title,
-                        starts_at: shown.starts_at,
-                        ends_at: shown.ends_at,
-                        source: EventSource::Google,
-                        google_id: Some(id.clone()),
-                        google_etag: Some(item.etag.clone()),
-                        google_link: shown.link,
-                        all_day: shown.all_day,
-                        editable: shown.editable,
-                    })
-                    .await?;
+                    synced::add(account.user_id, id, &item.etag, shown).await?;
                 }
                 (None, _) => {}
             }
@@ -188,7 +175,7 @@ async fn leave(event: Event) -> laravel::Result<()> {
         return Ok(());
     }
 
-    drop_event(event).await
+    synced::follow_deletion(event).await
 }
 
 /// The etag alone does not tell: in a new time zone the same all-day event has other moments.

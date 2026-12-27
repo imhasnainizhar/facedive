@@ -10,7 +10,7 @@ import { cx } from '@/components/ui/cx';
 import { clock } from '@/features/calendar/dates';
 import { connectionsApi, connectionsIn, loadConnections } from '@/features/connections/api';
 import type { Outcome } from '@/lib/http';
-import type { Connections, SharedProps } from '@/types';
+import type { Integrations, SharedProps } from '@/types';
 
 const DEFAULT_PLAN_MINUTE = 8 * 60;
 const PLAN_MINUTES = Array.from({ length: 96 }, (_, index) => index * 15);
@@ -142,7 +142,7 @@ function GoogleRow({
     timeZone,
     onGone,
 }: {
-    google: Connections['google'];
+    google: Integrations['google'];
     gate: Gate;
     timeZone: string;
     onGone: () => void;
@@ -233,9 +233,9 @@ function SlackRow({
     gate,
     onChange,
 }: {
-    slack: Connections['slack'];
+    slack: Integrations['slack'];
     gate: Gate;
-    onChange: (slack: Connections['slack']) => void;
+    onChange: (slack: Integrations['slack']) => void;
 }) {
     async function disconnect() {
         const result = await connectionsApi.disconnectSlack();
@@ -280,7 +280,7 @@ function SlackRow({
 /** Only mounted while the section is open, so what it shows was asked for then. */
 export function ConnectionsPane() {
     const page = usePage<SharedProps>();
-    const [connections, setConnections] = useState<Connections | null>(() => connectionsIn(page.props));
+    const [connections, setConnections] = useState<Integrations | null>(() => connectionsIn(page.props));
     const [failure, setFailure] = useState<string | null>(null);
     const [attempt, setAttempt] = useState(0);
     const version = page.version ?? null;

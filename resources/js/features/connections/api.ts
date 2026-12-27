@@ -3,7 +3,7 @@
 
 import { GENERIC, UNREADABLE, isRecord, isString, send } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
-import type { Connections, TaskFile } from '@/types';
+import type { Integrations, TaskFile } from '@/types';
 
 export function isTaskFile(value: unknown): value is TaskFile {
     return (
@@ -14,7 +14,7 @@ export function isTaskFile(value: unknown): value is TaskFile {
 const isStringOrNull = (value: unknown) => value === null || isString(value);
 const isBoolean = (value: unknown) => typeof value === 'boolean';
 
-function isConnections(value: unknown): value is Connections {
+function isConnections(value: unknown): value is Integrations {
     if (!isRecord(value)) return false;
     const { google, drive, slack } = value;
     return (
@@ -38,12 +38,12 @@ function isConnections(value: unknown): value is Connections {
 }
 
 /** The prop `connectionSettings` of a page, or null when there is none. */
-export function connectionsIn(props: unknown): Connections | null {
+export function connectionsIn(props: unknown): Integrations | null {
     return isRecord(props) && isConnections(props.connectionSettings) ? props.connectionSettings : null;
 }
 
 /** The connections page as data, for whoever is not on it. `version` is the page's asset version. */
-export async function loadConnections(version: string | null): Promise<Outcome<Connections>> {
+export async function loadConnections(version: string | null): Promise<Outcome<Integrations>> {
     const headers: Record<string, string> = { 'X-Inertia': 'true' };
     if (version !== null) headers['X-Inertia-Version'] = version;
     const result = await send('GET', '/settings/connections', undefined, { headers });

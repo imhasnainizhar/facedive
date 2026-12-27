@@ -12,11 +12,11 @@ use laravel::task;
 use laravel::time::Timestamp;
 use tokio::sync::Semaphore;
 
-use super::calendar::{Calendar, Shown};
+use super::calendar::Calendar;
 use super::notices::{self, Notice};
 use super::{Trouble, oauth};
 use crate::config::integrations::Integrations;
-use crate::models::{ConnectionTrouble, Event, EventSource, GoogleAccount, User};
+use crate::models::{ConnectionTrouble, GoogleAccount, User};
 use crate::planner;
 
 const STEP_SECONDS: i64 = 120;
@@ -224,40 +224,6 @@ async fn finish(account: &GoogleAccount, end: End) -> laravel::Result<()> {
         }
 
         Ok(())
-    })
-    .await
-}
-
-/// Makes our row what Google's event shows.
-async fn take(event: &mut Event, shown: &Shown, etag: &str) -> laravel::Result<()> {
-    update!(event {
-        title: &shown.title,
-        starts_at: shown.starts_at,
-        ends_at: shown.ends_at,
-        all_day: shown.all_day,
-        editable: shown.editable,
-        google_link: shown.link.clone(),
-        google_etag: Some(etag.to_owned()),
-        push: None,
-        push_tries: 0,
-        deleted_at: None::<Timestamp>,
-    })
-    .await
-}
-
-/// Follows a deletion in Google. One of ours stays in the trash like any other deleted event.
-async fn drop_event(mut event: Event) -> laravel::Result<()> {
-    if event.source == EventSource::Google {
-        return event.delete().await.map(drop);
-    }
-
-    let deleted_at = event.deleted_at.unwrap_or_else(now);
-    update!(event {
-        push: None,
-        push_tries: 0,
-        google_etag: None::<String>,
-        google_link: None::<String>,
-        deleted_at: Some(deleted_at),
     })
     .await
 }

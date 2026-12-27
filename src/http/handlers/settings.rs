@@ -10,6 +10,7 @@ use crate::google;
 use crate::http::payloads::UserPayload;
 use crate::models::{Accent, User};
 use crate::runs;
+use crate::slack;
 
 /// The sections of the settings page. Any other name in the URL is a 404.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Enum)]
@@ -70,6 +71,7 @@ pub async fn update_account(
         if user.timezone != old_zone {
             runs::plans::rezone(&user).await?;
             google::link::rezone(&user, &old_zone).await?;
+            slack::link::rezone(&user, &old_zone).await?;
         }
 
         Ok(())
