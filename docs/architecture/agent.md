@@ -1,4 +1,4 @@
-Rev: 6 | Updated: 2026-12-27
+Rev: 7 | Updated: 2026-12-27
 
 # The AI agent: contract, data and design
 
@@ -58,7 +58,7 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 | POST /agent/turns | { key: uuid, chatId?: uuid, message, model?: { provider, id } } | 201 { chat, turn }; same key again: 200 with the same turn | 422; 404 chat; 409 { code: "busy" \| "no_key" \| "no_model", message } |
 | GET /agent/turns/{id}/events | | SSE. Every event is `turn` with a whole Turn as JSON; the last has a status other than running, then the stream closes | 404 |
 | POST /agent/turns/{id}/stop | | 200 { turn }; also when it already ended | 404 |
-| POST /agent/turns/{id}/undo | | 200 { changes: Change[], left: number }: the ones undone now, and how many could not be because the item changed since or 30 days passed | 404 |
+| POST /agent/turns/{id}/undo | | 200 { changes: Change[], left: number, leftTitles: string[] }: the ones undone now, and how many and which could not be because the item changed since or 30 days passed | 404 |
 | POST /agent/changes/{id}/undo | | 200 { change } | 404; 409 { code: "changed_since" \| "too_old", message } |
 | POST /agent/changes/{id}/answer | { delete: boolean } | 200 { change }; same answer again: 200 unchanged | 404; 409 { code: "answered", message } on the opposite answer |
 | GET /agent/chats | | 200 { chats: Chat[] }, latest first, 50 | |

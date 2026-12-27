@@ -1,4 +1,4 @@
-Rev: 6 | Updated: 2026-12-27
+Rev: 7 | Updated: 2026-12-27
 
 # Slack, Google Calendar and Google Drive: contract, data and design
 
@@ -36,7 +36,7 @@ Drive:   Google's picker in the browser ─► name, kind and link ─► POST /
 ```ts
 type Event = ... & { allDay: boolean; editable: boolean; link: string | null }
 type TaskFile = { id: string; name: string; mime: string; link: string }      // Task gains files: TaskFile[]
-type Integrations = { google: { ready: boolean; email: string | null; trouble: boolean; syncedAt: string | null }
+type Integrations = { google: { ready: boolean; email: string | null; trouble: boolean; unavailable: boolean; syncedAt: string | null }
                      drive: { ready: boolean; pickerKey: string; projectNumber: string; clientId: string } | null
                      slack: { ready: boolean; team: string | null; trouble: boolean; planMinute: number | null } }
 ```
