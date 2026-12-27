@@ -1,5 +1,3 @@
-//! The drafted blocks and the person's answer to them (BH-MEM-19).
-
 use laravel::prelude::*;
 
 use crate::http::payloads::{SuggestionPayload, SuggestionsEnvelope};

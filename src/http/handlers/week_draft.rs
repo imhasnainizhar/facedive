@@ -1,5 +1,3 @@
-//! "Plan my week" (BH-MEM-16).
-
 use laravel::prelude::*;
 
 use crate::agent::{Sent, run};
