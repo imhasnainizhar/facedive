@@ -1,6 +1,6 @@
 // The requests of docs/architecture/billing.md and the checks on what comes back.
 
-import { GENERIC, UNREADABLE, isRecord, isString, send } from '@/lib/http';
+import { GENERIC, UNREADABLE, isRecord, isString, loadPageProps, send } from '@/lib/http';
 import type { Outcome } from '@/lib/http';
 import type { PlanInfo } from '@/types';
 
@@ -60,12 +60,9 @@ export const billingApi = {
     },
     /** The settings page as data, for the dialog that sits over another page. */
     async load(version: string | null): Promise<Outcome<PlanInfo>> {
-        const headers: Record<string, string> = { 'X-Inertia': 'true' };
-        if (version !== null) headers['X-Inertia-Version'] = version;
-        const result = await send('GET', '/settings/plan', undefined, { headers });
+        const result = await loadPageProps('/settings/plan', version);
         if (!result.ok) return result;
-        const props = isRecord(result.value) && isRecord(result.value.props) ? result.value.props : null;
-        const plan = props?.planSettings;
+        const plan = result.value.planSettings;
         return isPlanInfo(plan) ? { ok: true, value: plan } : unreadable;
     },
 };

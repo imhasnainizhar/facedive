@@ -3,9 +3,8 @@
 
 import { usePage } from '@inertiajs/react';
 import { useEffect, useRef } from 'react';
-import { Button } from '@/components/ui/Button';
-import { Spinner } from '@/components/ui/Spinner';
 import { isValidTimeZone } from '@/features/calendar/zone';
+import { PaneLoading } from '@/features/settings/PaneLoading';
 import type { SharedProps } from '@/types';
 import { CreditsSection, PurchasesSection } from './CreditsSection';
 import { PlanSection } from './PlanSection';
@@ -41,19 +40,7 @@ export function PlanPane() {
         return (
             <div>
                 <ReturnNotice {...notice} />
-                <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
-                    {failure === null ? (
-                        <p role="status" className="flex items-center gap-2">
-                            <Spinner />
-                            Loading
-                        </p>
-                    ) : (
-                        <div className="flex flex-col items-start gap-3">
-                            <p className="text-danger">{failure}</p>
-                            <Button onClick={() => void load()}>Try again</Button>
-                        </div>
-                    )}
-                </div>
+                <PaneLoading failure={failure} onRetry={() => void load()} />
             </div>
         );
     }
