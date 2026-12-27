@@ -11,10 +11,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::store::{self, Writer, sentence};
+use crate::agent::meter::{self, Metered, Reported};
 use crate::agent::notice::classify_error;
 use crate::agent::providers;
 use crate::config::facedive::Facedive;
-use crate::models::{AiChat, AiTurn, Memory, MemoryKind, MemorySource, NoticeCode, StoredPart, User};
+use crate::http::payloads::ModelPayload;
+use crate::models::{AiChat, AiTurn, Feature, Memory, MemoryKind, MemorySource, NoticeCode, Plan, StoredPart, User};
 use crate::planner;
 
 const QUIET_MINUTES: i64 = 5;
@@ -27,6 +29,9 @@ const _: () = assert!(REQUEST_SECONDS < LEASE_SECONDS);
 /// How often a request is sent again that a rate limit or an outage stopped.
 const MOST_RETRIES: i16 = 2;
 const RETRY_MINUTES: i64 = 10;
+
+/// How long a chat waits whose person has no Pro or nothing left.
+const PUT_OFF_MINUTES: i64 = 60;
 
 const MOST_LESSONS: usize = 5;
 /// How much of what the person wrote goes into one request, the newest of it: the request stays small.
@@ -88,9 +93,7 @@ pub enum LessonAction {
 
 /// One chat after the other: nobody waits for this.
 pub async fn tick() -> laravel::Result<()> {
-    if !laravel::config().section::<Facedive>().agent_on() {
-        return Ok(());
-    }
+    meter::charge_left_behind().await?;
 
     while let Some(chat) = lease_next().await? {
         // Its lease keeps it from coming up again at once.
@@ -132,6 +135,8 @@ async fn lease_next() -> laravel::Result<Option<AiChat>> {
 
 async fn next_due(now: Timestamp) -> laravel::Result<Option<AiChat>> {
     let quiet_since = now - QUIET_MINUTES.minutes();
+    // Where Basic has limits, its chats are left alone rather than leased every hour only to be put off.
+    let pro_only = laravel::config().section::<Facedive>().limits_on(Plan::Basic);
 
     // A running turn writes `beat_at` every second; one whose server died goes quiet like a finished one.
     db::query!(
@@ -139,6 +144,7 @@ async fn next_due(now: Timestamp) -> laravel::Result<Option<AiChat>> {
          FROM ai_chats chat
          JOIN users person ON person.id = chat.user_id
          WHERE person.learns
+            AND (NOT {pro_only} OR person.plan = 'pro')
             AND (chat.learn_after IS NULL OR chat.learn_after <= {now})
             AND NOT EXISTS (
                 SELECT 1 FROM ai_chats being_read
@@ -166,6 +172,10 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
         return Ok(());
     };
     let person = User::find(chat.user_id).await?.or_abort(404)?;
+    // On the platform Pro may have ended, or the money, since the chat was written. It is read once both are back.
+    let Some(model) = providers::model_in(&person, Some(&chat)).filter(|_| person.can(Feature::Memory)) else {
+        return put_off(&chat).await;
+    };
     // Without their use no memory leaves Facedive, not for this either, so the request can only add (BR-MEM-14).
     let known: Vec<Memory> = if person.uses_memory {
         Memory::query()
@@ -177,12 +187,34 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
         Vec::new()
     };
 
-    let learned = match ask(&person, &chat, &turns, &known).await {
+    let prompt = prompt_of(&person, &turns, &known);
+    let mut metered = None;
+    if meter::is_on() {
+        let size = meter::prompt_of(INSTRUCTIONS.chars().count() + prompt.chars().count());
+        metered = Metered::open(person.id, None, model.provider, &model.id, size).await?;
+        if metered.is_none() {
+            return put_off(&chat).await;
+        }
+    }
+    let reported = Reported::default();
+    let answer = ask(&person, &model, prompt, reported.clone()).await;
+    if let Some(mut metered) = metered {
+        metered.answered(&reported.usage());
+        if let Err(error) = &answer {
+            metered.failed(error);
+        }
+        // A failed charge is made later, by `charge_left_behind`: what was learned is kept.
+        if let Err(error) = metered.close().await {
+            laravel::report(error);
+        }
+    }
+
+    let learned = match answer {
         Ok(learned) => learned,
         Err(error) => {
             // Never the error itself: a provider can repeat the key or the person's words in it.
-            let notice = classify_error(&error, chat.provider);
-            tracing::warn!(chat = %chat.id, provider = chat.provider.as_str(), ?notice, "Nothing was learned from a chat");
+            let notice = classify_error(&error, model.provider);
+            tracing::warn!(chat = %chat.id, provider = model.provider.as_str(), ?notice, "Nothing was learned from a chat");
 
             let passes = matches!(notice, NoticeCode::RateLimited | NoticeCode::Unavailable);
             if passes && chat.learning_tries < MOST_RETRIES {
@@ -268,7 +300,7 @@ async fn unread(chat: &AiChat) -> laravel::Result<Vec<AiTurn>> {
 }
 
 /// Of a turn only `message` is used: titles, tool results and run results are in its other fields (BR-MEM-07).
-async fn ask(person: &User, chat: &AiChat, turns: &[AiTurn], known: &[Memory]) -> laravel::Result<Learned> {
+fn prompt_of(person: &User, turns: &[AiTurn], known: &[Memory]) -> String {
     let zone = planner::zone(person);
     let mut asked = vec![
         format!("Today is {}.", planner::local_now(person).format("%A %-d %B %Y")),
@@ -294,14 +326,19 @@ async fn ask(person: &User, chat: &AiChat, turns: &[AiTurn], known: &[Memory]) -
             .map(|(place, turn)| format!("{}. {}: {}", place + 1, at(turn.created_at), json!(turn.message))),
     );
 
+    asked.join("\n")
+}
+
+async fn ask(person: &User, model: &ModelPayload, prompt: String, reported: Reported) -> laravel::Result<Learned> {
     let answer = Learner
-        .prompt(asked.join("\n"))
-        .provider(providers::provider_for(person, chat.provider).await?)
-        .model(chat.model.clone())
+        .prompt(prompt)
+        .provider(providers::provider_for(person, model.provider).await?)
+        .model(model.id.clone())
         .max_tokens(MOST_TOKENS)
         // Without a second step, an answer that does not fit the type is not asked for again.
         .max_steps(1)
         .timeout(REQUEST_SECONDS.seconds())
+        .middleware(reported)
         .await?;
 
     Ok(answer.output)
@@ -334,6 +371,18 @@ async fn try_later(chat: &AiChat) -> laravel::Result<()> {
     )
     .update()
     .await?;
+
+    Ok(())
+}
+
+/// Nothing was asked, so this is no try.
+async fn put_off(chat: &AiChat) -> laravel::Result<()> {
+    let id = chat.id;
+    let next = laravel::now().timestamp() + PUT_OFF_MINUTES.minutes();
+
+    db::query!("UPDATE ai_chats SET learning_until = NULL, learn_after = {next} WHERE id = {id}")
+        .update()
+        .await?;
 
     Ok(())
 }

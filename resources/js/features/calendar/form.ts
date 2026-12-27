@@ -204,6 +204,8 @@ export type Draft = {
     /** Only what the person changed; everything else follows the item. */
     edits: Partial<FormValues>;
     refusal: string | null;
+    /** The server's code for `refusal`. */
+    code?: string | null;
 };
 
 export function newDraft(target: PanelTarget): Draft {
