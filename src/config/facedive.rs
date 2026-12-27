@@ -142,8 +142,8 @@ impl FromStr for Secret {
 #[derive(Clone, Copy, Debug)]
 pub struct Payments<'a> {
     pub base_url: &'a str,
-    pub secret_key: &'a str,
-    pub webhook_secret: &'a str,
+    pub secret_key: &'a Secret,
+    pub webhook_secret: &'a Secret,
     pub pro_price: &'a str,
 }
 
@@ -246,8 +246,8 @@ impl Facedive {
                 .stripe_stand_in_url
                 .as_ref()
                 .map_or("https://api.stripe.com", LocalAiUrl::as_str),
-            secret_key: self.stripe_secret_key.as_ref()?.as_str(),
-            webhook_secret: self.stripe_webhook_secret.as_ref()?.as_str(),
+            secret_key: self.stripe_secret_key.as_ref()?,
+            webhook_secret: self.stripe_webhook_secret.as_ref()?,
             pro_price: self.stripe_pro_price.as_deref()?,
         })
     }
