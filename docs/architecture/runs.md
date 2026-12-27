@@ -32,7 +32,7 @@ browser ── GET /runs?from&to ──► stored runs + coming slots worked out
 | Table | Fields | Constraints | Serves |
 |---|---|---|---|
 | run_plans | id, user_id, idempotency_key uuid, title, instructions, power, model, routine_id, spend_limit_cents int, first_on date, start_minute smallint, repeats, next_on date, next_at timestamptz, deleted_at, timestamps | unique (user_id, idempotency_key); title 1 to 200; instructions 1 to 10000; power in claude, openai, claude_app; repeats in never, daily, weekdays, weekly; start_minute 0 to 1439; model and spend_limit_cents (10 to 5000) set exactly when power is not claude_app; routine_id only with claude_app, set null when the routine goes; next_on and next_at both set or both null; user_id cascades | RUN-01, 09, 10, 14 |
-| runs | id, user_id, plan_id, slot_on date, idempotency_key uuid, starts_at, title, instructions, power, model, routine_id, spend_limit_cents, state, session_id, url, sent_at, stop_requested_at timestamptz, result, reason, cost_cents, started_at, finished_at, check_at, lease_until, tries smallint, interrupts smallint, timestamps | **unique (plan_id, slot_on)**; unique (user_id, idempotency_key); at least one of slot_on and idempotency_key is set; state in starting, running, waiting, handed_over, done, failed, stopped, cancelled; reason set exactly when failed, or stopped by the time limit; finished_at set exactly when not starting, running or waiting; check_at set exactly when starting, running or waiting; plan_id and user_id cascade | RUN-02 to 05, 11 to 21 |
+| runs | id, user_id, plan_id, slot_on date, idempotency_key uuid, starts_at, title, instructions, power, model, routine_id, spend_limit_cents, state, session_id, url, sent_at, stop_requested_at timestamptz, result, reason, cost_cents, started_at, finished_at, check_at, lease_until, tries smallint, interrupts smallint, timestamps | **unique (plan_id, slot_on)**; unique (user_id, idempotency_key); at least one of slot_on and idempotency_key is set; state in starting, running, waiting, handed_over, done, failed, stopped, cancelled; reason set exactly when failed, or stopped by the time limit; timed_out bool, only together with stop_requested_at; finished_at set exactly when not starting, running or waiting; check_at set exactly when starting, running or waiting; plan_id and user_id cascade | RUN-02 to 05, 11 to 21 |
 | run_agents | id, user_id, model, revision int, agent_id, environment_id, timestamps | unique (user_id, model, revision); user_id cascades | the Claude agent and environment made once and reused |
 | claude_routines | id, user_id, name, routine_id, token (encrypted), last_four, timestamps | name 1 to 80; routine_id like `trig_` and letters or digits; unique (user_id, routine_id) | RUN-24 |
 
@@ -45,7 +45,7 @@ type Repeats = 'never' | 'daily' | 'weekdays' | 'weekly'
 type RunState = 'planned' | 'starting' | 'running' | 'waiting' | 'handed_over' | 'done' | 'failed' | 'stopped'
 type Run = { id: string | null; planId: string; slotOn: string | null; startsAt: string; title: string; power: Power
              state: RunState; stopping: boolean; reason: { code: ReasonCode; message: string } | null }
-type RunDetail = Run & { instructions: string; model: string | null; result: string | null; url: string | null
+type RunDetail = Run & { instructions: string; stopRequestedAt: string | null; model: string | null; result: string | null; url: string | null
                          startedAt: string | null; finishedAt: string | null; costCents: number | null; spendLimitCents: number | null }
 type RunPlan = { id: string; title: string; instructions: string; power: Power; model: string | null; routineId: string | null
                  spendLimitCents: number | null; firstOn: string; startMinute: number; repeats: Repeats; nextAt: string | null }
@@ -65,10 +65,10 @@ Shared prop `runs: { powers: { id: Power; ready: boolean }[]; routines: { id: st
 | POST /runs/{id}/stop | | 200 { run }; also when it already ended | 404 |
 | POST /runs/{id}/again | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" } |
 | POST /run-plans | { key, title, instructions, power, model?, routineId?, spendLimitCents?, firstOn, startMinute, repeats } | 201 { plan }; same key: 200 | 422, also for a time that has passed |
-| GET /run-plans/{id} | | 200 { plan } | 404 |
+| GET /run-plans/{id}, GET /run-plans/{key}?by=key | the second finds a plan by the key it was saved with | 200 { plan } | 404 |
 | PATCH /run-plans/{id} | the fields that changed | 200 { plan } | 404; 422; 409 { code: "already_started" } for a run that does not repeat |
-| DELETE /run-plans/{id}, POST /run-plans/{id}/restore | | 204; 200 { plan } | 404 |
-| DELETE /run-plans/{id}/days/{date}, POST .../days/{date}/restore | | 204; 200 { plan } | 404 not a coming day |
+| DELETE /run-plans/{id}, POST /run-plans/{id}/restore | | 204; 200 { plan } | 404; 409 time_passed |
+| DELETE /run-plans/{id}/days/{date}, POST .../days/{date}/restore | | 204; 200 { plan } | 404 not a coming day; 409 time_passed |
 | POST /run-plans/{id}/start | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" } |
 | GET /settings/runs | | page Settings, section runs, props runSettings: { routines: Routine[] } | 404 on the platform |
 | POST /settings/runs/routines | { name, routineId, token } | 201 { routine } | 422 |
@@ -99,7 +99,7 @@ The routine has no session to follow: it implements a separate `fire(&Run) -> Re
 - **`Later` is retried for 10 minutes from the start time**, waiting 5, 10, 20, then 30 seconds; then the run fails as `unavailable`. Following a running session goes on through outages until the time limit.
 - **Following is polling**: every 5 seconds for the first 5 minutes, then every 15. Webhooks need a public address, which a self-host copy often lacks.
 - **Outcome.** Claude: idle with the newest `session.status_idle` stop_reason `end_turn` is done, `requires_action` is waiting, `budget_reached` is budget, `refusal` is declined, `retries_exhausted` is provider_trouble; `terminated` is done only if the last stop_reason was end_turn. OpenAI: the root turn decides (completed, failed, cancelled, waiting); a session in `budget_reached` is budget. An idle session alone proves nothing on either.
-- **Stop** sets `stop_requested_at`; the driver sends the interrupt and shows "stopping" until the provider is idle. After 2 minutes without that the page says that the stop is not confirmed yet, and the driver keeps asking, every 30 seconds, for up to an hour after the stop; only then the run ends as failed, `stop_unconfirmed`, because it may still cost money (BR-RUN-31). The time limit takes the same path and ends as stopped with reason `time_limit`.
+- **Stop** sets `stop_requested_at`; the driver sends the interrupt and shows "stopping" until the provider is idle. After 2 minutes without that the page says that the stop is not confirmed yet, and the driver keeps asking, every 30 seconds, for up to an hour after the stop; only then the run ends as failed, `stop_unconfirmed`, because it may still cost money (BR-RUN-31). While a stop is unconfirmed after 2 minutes, that plan's next run is recorded as overlapping. The time limit takes the same path and ends as stopped with reason `time_limit`.
 - **Spending limit per run**, 2 dollars unless the person changes it, handed to the provider when the session is made (Claude `budget`, OpenAI `spend_control`). It can be passed slightly, by the request that was under way.
 - **What a run can do**: the provider's own workspace and web access. No connection to Facedive until the connector milestone (BR-RUN-28), so it has nothing to ask about.
 - **The work sent** is the person's instructions, after one line with the date, time and zone. They are the person's own words, so nothing in them is hidden or escaped.
