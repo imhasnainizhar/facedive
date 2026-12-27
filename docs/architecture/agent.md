@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-26
+Rev: 6 | Updated: 2026-12-27
 
 # The AI agent: contract, data and design
 
@@ -86,6 +86,7 @@ Dates are `YYYY-MM-DD`, times `HH:MM`, both on the person's clock; the server tu
 |---|---|
 | get_schedule | from, to (at most 31 days): tasks and events with ids, done or not |
 | find_tasks | words?, state: open \| done \| overdue \| no_date; at most 50 |
+| suggest_times | only in a drafted week, see memory.md |
 | add_task | title, date?, start?, minutes?, tag? |
 | edit_task | id, title?, date?, start?, minutes?, tag?, done?, clear?: list of date, start, tag |
 | add_event | title, date, start, end_date?, end |
