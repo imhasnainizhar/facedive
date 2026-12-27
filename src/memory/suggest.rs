@@ -15,8 +15,9 @@ use laravel::validation::{InvalidInput, Sometimes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::agent::actions::{Source, day, minute_of_day};
 use crate::agent::item::Item;
-use crate::agent::tools::{day, minute_of_day, refuse};
+use crate::agent::refusal::refuse;
 use crate::agent::{self, NewTurn, Sent, changes};
 use crate::http::payloads::{ChangePayload, UndoAllPayload};
 use crate::models::{AiChange, AiTurn, Event, Suggestion, SuggestionState, Tag, Task, TaskStatus, User};
@@ -491,7 +492,7 @@ async fn place(user: &User, suggestion: &Suggestion) -> laravel::Result<Option<(
             let after = tasks::edit(user, &before.id.to_string(), &input).await?.after;
             let change = changes::record_edit(
                 user,
-                suggestion.turn_id,
+                Source::Turn(suggestion.turn_id),
                 &Item::Task(before),
                 &Item::Task(after.clone()),
             )
@@ -514,7 +515,7 @@ async fn place(user: &User, suggestion: &Suggestion) -> laravel::Result<Option<(
                 Creation::Created(task) | Creation::Repeated(task) => task,
                 Creation::AtLimit => return Ok(None),
             };
-            let change = changes::record_add(user, suggestion.turn_id, &Item::Task(task.clone())).await?;
+            let change = changes::record_add(user, Source::Turn(suggestion.turn_id), &Item::Task(task.clone())).await?;
 
             (change, task)
         }

@@ -1,7 +1,9 @@
-//! Habits, counted from the last 56 days of tasks and events when asked for and never stored (BR-MEM-08).
+//! Habits, counted from the last 56 days of tasks, events and hours online when asked for and never stored (BR-MEM-03,
+//! 08).
 
 use laravel::db;
 use laravel::prelude::*;
+use laravel::time::civil::Date;
 
 use crate::http::payloads::HabitPayload;
 use crate::models::User;
@@ -45,14 +47,24 @@ struct Finished {
     total: i64,
 }
 
-/// None until the person has used Facedive for two weeks.
+/// The hours between which Facedive is usually in use.
+#[derive(db::FromRow)]
+struct Here {
+    days: i64,
+    first_day: Option<Date>,
+    comes: Option<i32>,
+    leaves: Option<i32>,
+}
+
+/// Nothing is said about tasks and events, or about the hours online, until there are two weeks of them.
 pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
+    let mut habits = Vec::new();
+    habits.extend(usually_here(user).await?);
     if !used_long_enough(user).await? {
-        return Ok(Vec::new());
+        return Ok(habits);
     }
 
     let planned = planned(user).await?;
-    let mut habits = Vec::new();
     habits.extend(usual_hours(&planned));
     habits.extend(busiest_day(&planned));
     habits.extend(finished(user).await?.iter().map(|finished| {
@@ -71,6 +83,37 @@ pub async fn of(user: &User) -> laravel::Result<Vec<HabitPayload>> {
     habits.extend(planned.iter().filter_map(usual_length));
 
     Ok(habits)
+}
+
+/// Only a hint, and worded as one: being here is not working (BR-MEM-03). Today is left out, because it is not over.
+async fn usually_here(user: &User) -> laravel::Result<Option<HabitPayload>> {
+    let today = planner::local_now(user).date();
+    let (user_id, since) = (user.id, today.checked_sub(WINDOW_DAYS.days())?);
+
+    let here = db::query!(
+        "WITH here AS (
+            SELECT day, min(hour) AS comes, max(hour) + 1 AS leaves
+            FROM online_hours, generate_series(0, 23) AS hour
+            WHERE user_id = {user_id} AND day >= {since} AND day < {today} AND hours & (1 << hour) <> 0
+            GROUP BY day
+        )
+        SELECT count(*) AS days, min(day) AS first_day,
+            percentile_disc(0.5) WITHIN GROUP (ORDER BY comes) AS comes,
+            percentile_disc(0.5) WITHIN GROUP (ORDER BY leaves) AS leaves
+        FROM here"
+    )
+    .select_one_as::<Here>()
+    .await?;
+
+    let two_weeks_ago = today.checked_sub(LEAST_DAYS_OF_USE.days())?;
+    Ok(here.and_then(|here| {
+        let (comes, leaves) = (here.comes?, here.leaves?);
+
+        (here.days >= LEAST_TIMES && here.first_day? <= two_weeks_ago).then(|| HabitPayload {
+            text: format!("Usually here from {} to {}", clock(comes * 60), clock(leaves * 60)),
+            basis: format!("from {} days on which Facedive was open", here.days),
+        })
+    }))
 }
 
 async fn used_long_enough(user: &User) -> laravel::Result<bool> {

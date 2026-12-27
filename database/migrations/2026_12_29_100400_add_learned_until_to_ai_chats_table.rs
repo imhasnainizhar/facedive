@@ -11,5 +11,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .statement()
     .await?;
 
+    // Chats from before count as read, so the update costs nobody a request.
+    tx.query("UPDATE ai_chats SET learned_until = now()").statement().await?;
+
     Ok(())
 }

@@ -17,7 +17,8 @@ use laravel::str::Uuid;
 use laravel::validation::invalid;
 
 use crate::config::facedive::Facedive;
-use crate::http::payloads::{AgentStatePayload, ModelPayload};
+use crate::http::payloads::{AgentStatePayload, HabitPayload, ModelPayload};
+use crate::memory;
 use crate::models::{AiChat, AiTurn, NoticeCode, Provider, User};
 
 const MAX_CHATS_LISTED: u64 = 50;
@@ -84,8 +85,9 @@ pub async fn send(user: &User, input: &NewTurn) -> laravel::Result<Sent> {
     let model = model_for(user, chat.as_ref(), input.model.as_ref()).await?;
     let provider = providers::provider_for(user, model.provider).await?;
     let context = prompt::context(user, chat.as_ref()).await?;
+    let habits = memory::habits_of(user).await;
 
-    let sent = match store(user, chat, input, &message, &model, &context).await {
+    let sent = match store(user, chat, input, &message, &model, &context, &habits).await {
         // Another request got there first. The same key is the same message; any other means an answer is being
         // written, because the database holds a person to one running turn (BR-AGT-20).
         Err(error) if db::is_unique_violation(&error) => {
@@ -124,8 +126,11 @@ async fn store(
     message: &str,
     model: &ModelPayload,
     context: &str,
+    habits: &[HabitPayload],
 ) -> laravel::Result<Sent> {
     db::transaction(async |_| {
+        // Read while nobody can delete a memory, so none is sent that is deleted at the same moment (BR-MEM-12).
+        let known = memory::known(&memory::store::hold(user.id).await?, habits).await?;
         let now = laravel::now().timestamp();
         let chat = match chat.clone() {
             Some(mut chat) => {
@@ -155,6 +160,7 @@ async fn store(
             idempotency_key: input.key,
             message,
             context,
+            known,
             activity: Some(notice::THINKING.to_owned()),
             provider: model.provider,
             model: &model.id,

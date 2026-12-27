@@ -31,10 +31,6 @@ const MOST_CHARACTERS_READ: usize = 24_000;
 /// Room for a model that thinks before it answers.
 const MOST_TOKENS: u32 = 4_000;
 
-/// The digits of a phone or identity number; a card has more. A date has 8.
-const LONG_NUMBER: usize = 9;
-const LONG_KEY: usize = 20;
-
 const INSTRUCTIONS: &str = "\
 You keep the notes that Facedive, a simple app for tasks and a calendar, has about one person, so that it can plan for \
 them later. You get the notes there are and what the person wrote in one chat with their planning agent. Say which \
@@ -158,12 +154,17 @@ pub async fn learn(chat: AiChat) -> laravel::Result<()> {
     });
 
     db::transaction(async |_| {
-        let learns = store::hold(person.id).await?;
+        let learns = store::hold(person.id).await?.learns;
         if !move_on(&chat, last).await? || !learns {
             return Ok(());
         }
 
-        for lesson in learned.lessons.iter().take(MOST_LESSONS) {
+        let lessons = &learned.lessons[..learned.lessons.len().min(MOST_LESSONS)];
+        // What the person says no longer holds is not sent again in an older message either (BR-MEM-12).
+        if lessons.iter().any(|lesson| lesson.action != LessonAction::Add) {
+            store::forget_in_turns(person.id).await?;
+        }
+        for lesson in lessons {
             let said_in = lesson.message.checked_sub(1).and_then(|place| turns.get(place));
             let note = lesson
                 .note
@@ -327,7 +328,7 @@ async fn show(turn_id: Uuid, memory_id: Uuid) -> laravel::Result<()> {
 /// thought of it.
 fn worth_keeping(lesson: &Lesson) -> Option<(String, Option<Date>)> {
     let text = store::one_line(lesson.text.as_deref()?);
-    if text.is_empty() || text.chars().count() > MOST_CHARACTERS || holds_a_secret(&text) {
+    if text.is_empty() || text.chars().count() > MOST_CHARACTERS || store::holds_a_secret(&text) {
         return None;
     }
 
@@ -342,30 +343,4 @@ fn worth_keeping(lesson: &Lesson) -> Option<(String, Option<Date>)> {
     };
 
     Some((text, day))
-}
-
-/// A password that is named as one, a long number (card, identity, phone), or a long run of letters and digits (a key).
-fn holds_a_secret(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    if ["password", "passcode", "passphrase"]
-        .iter()
-        .any(|word| lower.contains(word))
-    {
-        return true;
-    }
-
-    // People write long numbers in groups.
-    let long_number = text
-        .split(|c: char| !(c.is_numeric() || c.is_whitespace() || matches!(c, '-' | '.')))
-        .any(|group| group.chars().filter(|c| c.is_numeric()).count() >= LONG_NUMBER);
-
-    let long_key = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '=')))
-        .any(|word| {
-            word.len() >= LONG_KEY
-                && word.contains(|c: char| c.is_ascii_digit())
-                && word.contains(|c: char| c.is_ascii_alphabetic())
-        });
-
-    long_number || long_key
 }

@@ -6,7 +6,7 @@ use laravel::ai::{ContentPart, Message, Role};
 use laravel::prelude::*;
 
 use crate::models::{AiChange, AiChat, AiTurn, ChangeAction, ChangeState, ItemKind, TurnStatus, User};
-use crate::{memory, planner};
+use crate::planner;
 
 /// Ends an earlier turn that has no last words: every provider wants an answer between two messages of the person.
 const CUT_OFF: &str = "(This answer was cut off.)";
@@ -34,14 +34,20 @@ pub fn instructions() -> String {
         .into()
 }
 
-/// The person's message as the model reads it. `context` is stored on the turn, so a replay is word for word the same
-/// and the provider's cache keeps working.
-pub fn message(context: &str, message: &str) -> String {
-    format!("<context>\n{context}\n</context>\n\n{message}")
+/// The person's message as the model reads it. Its parts are stored on the turn, so a replay is word for word the same
+/// and the provider's cache keeps working, until the person makes Facedive forget something.
+pub fn message(turn: &AiTurn) -> String {
+    let mut context = turn.context.clone();
+    if !turn.known.is_empty() {
+        context.push('\n');
+        context.push_str(&turn.known);
+    }
+
+    format!("<context>\n{context}\n</context>\n\n{}", turn.message)
 }
 
-/// The date, time and zone, what Facedive knows about the person, and what happened in `chat` since its last message:
-/// what the person deleted, kept or undid, and what a cut-off answer had already changed.
+/// The date, time and zone, and what happened in `chat` since its last message: what the person deleted, kept or undid,
+/// and what a cut-off answer had already changed.
 pub async fn context(user: &User, chat: Option<&AiChat>) -> laravel::Result<String> {
     let now = planner::local_now(user);
     let mut lines = vec![format!(
@@ -49,10 +55,6 @@ pub async fn context(user: &User, chat: Option<&AiChat>) -> laravel::Result<Stri
         now.format("%A %-d %B %Y, %H:%M"),
         user.timezone
     )];
-    let known = memory::context(user).await?;
-    if !known.is_empty() {
-        lines.push(known);
-    }
 
     let turns = match chat {
         Some(chat) => chat.turns().await?,
@@ -120,7 +122,7 @@ pub async fn history(turn: &AiTurn) -> laravel::Result<Vec<Message>> {
     let mut history = Vec::new();
 
     for turn in earlier {
-        history.push(Message::user(message(&turn.context, &turn.message)));
+        history.push(Message::user(message(&turn)));
         history.extend(sendable(serde_json::from_value::<Vec<Message>>(turn.messages)?));
         if history.last().is_some_and(|last| last.role != Role::Assistant) {
             history.push(Message::assistant(CUT_OFF));
