@@ -1,5 +1,6 @@
 pub mod agent;
 mod app;
+pub mod billing;
 pub mod config;
 pub mod http;
 pub mod models;
