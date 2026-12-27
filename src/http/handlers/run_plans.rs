@@ -3,7 +3,8 @@
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::http::payloads::{KeyUsedPayload, RunEnvelope, RunPlanEnvelope};
+use super::runs::detail_of;
+use crate::http::payloads::{KeyUsedPayload, RunPlanEnvelope};
 use crate::models::{RunPlan, User};
 use crate::runs::plans::{self, Creation, EditRunPlan, NewRunPlan, RunKey};
 
@@ -96,7 +97,7 @@ pub async fn start(
 ) -> laravel::Result<Response> {
     let (run, status) = plans::start_now(&user, &id, input.key).await?.into_parts();
 
-    Ok((status, Json(RunEnvelope::from(&run))).into_response())
+    Ok((status, Json(detail_of(&run).await?)).into_response())
 }
 
 fn shown(plan: &RunPlan, status: StatusCode) -> Response {

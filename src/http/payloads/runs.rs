@@ -95,10 +95,12 @@ pub struct RunDetailPayload {
     pub finished_at: Option<Timestamp>,
     pub cost_cents: Option<i32>,
     pub spend_limit_cents: Option<i32>,
+    /// The app that took the run is disconnected, so no result can come (BR-CON-24).
+    pub app_gone: bool,
 }
 
-impl From<&Run> for RunDetailPayload {
-    fn from(run: &Run) -> Self {
+impl RunDetailPayload {
+    pub fn new(run: &Run, app_gone: bool) -> Self {
         Self {
             run: RunPayload::from(run),
             instructions: run.instructions.clone(),
@@ -110,6 +112,7 @@ impl From<&Run> for RunDetailPayload {
             finished_at: run.finished_at,
             cost_cents: run.cost_cents,
             spend_limit_cents: run.spend_limit_cents,
+            app_gone,
         }
     }
 }
@@ -178,14 +181,6 @@ pub struct RunsEnvelope {
 #[derive(Debug, Serialize)]
 pub struct RunEnvelope {
     pub run: RunDetailPayload,
-}
-
-impl From<&Run> for RunEnvelope {
-    fn from(run: &Run) -> Self {
-        Self {
-            run: RunDetailPayload::from(run),
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]

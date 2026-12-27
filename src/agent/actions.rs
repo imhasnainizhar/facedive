@@ -5,6 +5,8 @@
 //! Dates are `YYYY-MM-DD` and times `HH:MM` on the person's clock. Every function takes the person from its caller,
 //! never from an argument (BR-AGT-05, BR-CON-10).
 
+use std::collections::HashSet;
+
 use laravel::ai::Schema;
 use laravel::db;
 use laravel::prelude::*;
@@ -15,43 +17,22 @@ use laravel::validation::{InvalidInput, Sometimes};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+pub use crate::agent::changes::Source;
+
 use crate::agent::changes;
 use crate::agent::item::{self, Item};
-use crate::models::{Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
+use crate::agent::refusal::refuse;
+use crate::models::{AiChange, ChangeState, Event, EventSource, ItemKind, Tag, Task, TaskStatus, User};
 use crate::planner::events::{self, EditEvent, NewEvent};
 use crate::planner::tasks::{self, Creation, EditTask, NewTask};
 use crate::planner::{self, parse_id};
 
-/// A longer answer says that it was cut instead of flooding the chat.
+// Longer lists are cut and say so, instead of flooding the chat.
 const MAX_SCHEDULE_ROWS: usize = 100;
 const MAX_FOUND_TASKS: usize = 50;
 const MAX_ASKED_ITEMS: usize = 50;
 const MAX_DAYS: i32 = 31;
 const GOOGLE: &str = "This event comes from Google Calendar, so it can't be changed here.";
-
-/// Who made a change: a chat turn of the agent or a connected app. Its changes are recorded under it, and the person
-/// undoes them from the chat or from Settings > Connected apps.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    Turn(Uuid),
-    Connection(Uuid),
-}
-
-impl Source {
-    pub fn turn_id(self) -> Option<Uuid> {
-        match self {
-            Source::Turn(id) => Some(id),
-            Source::Connection(_) => None,
-        }
-    }
-
-    pub fn connection_id(self) -> Option<Uuid> {
-        match self {
-            Source::Turn(_) => None,
-            Source::Connection(id) => Some(id),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
@@ -62,7 +43,6 @@ pub enum TaskState {
     NoDate,
 }
 
-/// A field of a task that an edit can empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Schema)]
 #[serde(rename_all = "snake_case")]
 pub enum Clearable {
@@ -78,7 +58,6 @@ pub struct ItemRef {
     pub id: String,
 }
 
-/// The arguments of `add_task`, as a model or an app sends them.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddTask {
     pub title: String,
@@ -101,7 +80,6 @@ pub struct ChangeTask {
     pub clear: Option<Vec<Clearable>>,
 }
 
-/// The arguments of `add_event`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AddEvent {
     pub title: String,
@@ -127,11 +105,6 @@ pub struct ChangeEvent {
 pub struct Added {
     pub item: Item,
     pub reply: Value,
-}
-
-/// A refusal the model reads as a sentence.
-pub fn refuse(message: impl Into<String>) -> laravel::Error {
-    laravel::abort_with(422, message)
 }
 
 /// Turns what the planner refused with into the sentence a person would have read (BR-AGT-06).
@@ -177,7 +150,6 @@ fn minute_of_day(text: &str) -> laravel::Result<i16> {
     Ok(hours * 60 + minutes)
 }
 
-/// A field that was given, emptied, or left alone.
 fn given_or_cleared<T>(given: Option<Option<T>>, cleared: bool) -> Sometimes<Option<T>> {
     match (given, cleared) {
         (Some(value), _) => Sometimes::Present(value),
@@ -301,7 +273,7 @@ pub async fn get_schedule(user: &User, from: &str, to: &str) -> laravel::Result<
     Ok(schedule)
 }
 
-/// The person's tasks that match, at most 50.
+/// The person's tasks that match; more than `MAX_FOUND_TASKS` are cut and say so.
 pub async fn find_tasks(user: &User, words: Option<&str>, state: TaskState) -> laravel::Result<Value> {
     let mut query = Task::query().filter(Task::user_id.eq(user.id) & Task::deleted_at.is_null());
 
@@ -367,7 +339,6 @@ pub async fn add_task(user: &User, source: Source, input: AddTask) -> laravel::R
     .await
 }
 
-/// Changes a task, only the fields given, and records it under `source`.
 pub async fn edit_task(user: &User, source: Source, input: ChangeTask) -> laravel::Result<Value> {
     let ChangeTask {
         id,
@@ -418,7 +389,6 @@ pub async fn edit_task(user: &User, source: Source, input: ChangeTask) -> larave
     .await
 }
 
-/// Adds an event and records it under `source`.
 pub async fn add_event(user: &User, source: Source, input: AddEvent) -> laravel::Result<Added> {
     let first_day = day(&input.date)?;
     let last_day = input.end_date.as_deref().map(day).transpose()?.unwrap_or(first_day);
@@ -447,8 +417,8 @@ pub async fn add_event(user: &User, source: Source, input: AddEvent) -> laravel:
     .await
 }
 
-/// Changes an event, only the fields given, and records it under `source`. Giving only a day or a start time moves the
-/// whole event and keeps its length. Events that came from Google Calendar cannot be changed.
+/// Giving only a day or a start time moves the whole event and keeps its length. Google Calendar events are refused
+/// with 403.
 pub async fn edit_event(user: &User, source: Source, input: ChangeEvent) -> laravel::Result<Value> {
     let ChangeEvent {
         id,
@@ -486,18 +456,33 @@ pub async fn edit_event(user: &User, source: Source, input: ChangeEvent) -> lara
 }
 
 /// Asks the person whether to delete these items. Nothing is deleted by this call: the person decides inside Facedive,
-/// whoever asks (BR-AGT-02, BR-CON-13).
+/// whoever asks (BR-AGT-02, BR-CON-13). `asked` leaves out the items a question already waits for, so that asking again
+/// never piles a second one on it.
 pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> laravel::Result<Value> {
     if items.len() > MAX_ASKED_ITEMS {
         return Err(refuse(format!("Ask about at most {MAX_ASKED_ITEMS} items at a time.")));
     }
+    let ids = items
+        .iter()
+        .map(|ItemRef { id, .. }| parse_id(id).map_err(|error| explain_refusal(error, "item", id)))
+        .collect::<laravel::Result<Vec<_>>>()?;
 
     db::transaction(async |_| {
+        let mut waiting: HashSet<Uuid> = AiChange::query()
+            .filter(
+                AiChange::user_id.eq(user.id)
+                    & AiChange::item_id.is_in(ids.clone())
+                    & AiChange::state.eq(ChangeState::Asked),
+            )
+            .get()
+            .await?
+            .into_iter()
+            .map(|question| question.item_id)
+            .collect();
         let mut asked = Vec::new();
 
-        for ItemRef { kind, id } in items {
-            let uuid = parse_id(id).map_err(|error| explain_refusal(error, "item", id))?;
-            if asked.iter().any(|(seen, _): &(Uuid, String)| *seen == uuid) {
+        for (ItemRef { kind, id }, uuid) in items.iter().zip(&ids) {
+            if !waiting.insert(*uuid) {
                 continue;
             }
 
@@ -519,13 +504,16 @@ pub async fn ask_to_delete(user: &User, source: Source, items: &[ItemRef]) -> la
             };
 
             changes::record_ask(user, source, &item).await?;
-            asked.push((item.id(), item.title().to_owned()));
+            asked.push(json!({ "id": item.id(), "title": item.title() }));
         }
 
-        Ok(json!({
-            "asked": asked.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
-            "result": "The person has been asked. Nothing is deleted until they press Delete; do not call this again for the same items.",
-        }))
+        let result = if asked.is_empty() {
+            "These are already waiting for the person's answer, in this chat or an earlier one, or under Settings > Connected apps. Nothing is deleted until they press Delete there."
+        } else {
+            "The person has been asked. Nothing is deleted until they press Delete; do not call this again for the same items."
+        };
+
+        Ok(json!({ "asked": asked, "result": result }))
     })
     .await
 }

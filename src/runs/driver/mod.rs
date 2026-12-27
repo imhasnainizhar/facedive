@@ -4,6 +4,7 @@
 //! (docs/architecture/runs.md, "Decisions").
 
 mod claim;
+pub mod own_app;
 mod step;
 
 pub use claim::claim_due;
@@ -13,11 +14,10 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::Timestamp;
-use laravel::time::civil::Date;
 use tokio::sync::{Mutex, Semaphore, SemaphorePermit};
 
 use crate::config::facedive::Facedive;
-use crate::models::{PowerKind, Run, RunPlan, RunState, User};
+use crate::models::{PowerKind, Run, RunState, User};
 use crate::runs::now;
 use crate::runs::power::{self, Way};
 
@@ -31,11 +31,6 @@ const TIME_LIMIT_MINUTES: i64 = 60;
 const STOP_MINUTES: i64 = 60;
 /// How long a stop may take before it is asked for less often, and the page says that it is not confirmed yet.
 const PROMPT_STOP_MINUTES: i64 = 2;
-
-/// How long work is offered to the person's own app, from the run's time (BR-CON-19).
-const OFFER_MINUTES: i64 = 120;
-/// How long that app has to send its result before the run counts as handed over (BR-CON-19).
-const REPLY_MINUTES: i64 = 60;
 
 const STEP_SECONDS: i64 = 55;
 
@@ -120,7 +115,7 @@ async fn step(run: Run) -> laravel::Result<()> {
     match power::choose(&run).await {
         Ok(Way::Session(session)) => follow(run, &session).await,
         Ok(Way::Routine(routine)) => hand_over(run, async |run| routine.fire(run).await).await,
-        Ok(Way::OwnApp) => step::expire(run).await,
+        Ok(Way::OwnApp) => own_app::expire(run).await,
         Err(trouble) => follow(run, &step::NoPower(trouble)).await,
     }
 }
@@ -129,48 +124,9 @@ async fn step(run: Run) -> laravel::Result<()> {
 /// and the driver only comes back when the offer ends.
 pub fn opening(power: PowerKind, starts_at: Timestamp) -> (RunState, Timestamp) {
     match power {
-        PowerKind::OwnApp => (RunState::Offered, starts_at + OFFER_MINUTES.minutes()),
+        PowerKind::OwnApp => (RunState::Offered, own_app::offer_ends(starts_at)),
         PowerKind::Claude | PowerKind::Openai | PowerKind::ClaudeApp => (RunState::Starting, now()),
     }
-}
-
-/// When an app that takes work now must have sent its result.
-pub fn reply_due(taken_at: Timestamp) -> Timestamp {
-    taken_at + REPLY_MINUTES.minutes()
-}
-
-/// Takes back the work of a plan that waits for the person's own app, on `day` or altogether. `false` when none waits:
-/// work an app has taken goes on. An app taking it at this moment holds the row, so only one of the two happens. `at` is
-/// kept as the moment of the stop, by which `plans` knows for an Undo what a cancelled plan took back.
-pub async fn withdraw_offers(plan: &RunPlan, day: Option<Date>, at: Timestamp) -> laravel::Result<bool> {
-    let mut offers = Run::query().filter(Run::plan_id.eq(plan.id) & Run::state.eq(RunState::Offered));
-    if let Some(day) = day {
-        offers = offers.filter(Run::slot_on.eq(day));
-    }
-
-    let withdrawn = update!(offers {
-        state: RunState::Stopped,
-        stop_requested_at: Some(at),
-        finished_at: Some(at),
-        check_at: None::<Timestamp>,
-        lease_until: None::<Timestamp>,
-    })
-    .await?;
-
-    Ok(withdrawn > 0)
-}
-
-/// Undoes `withdraw_offers` for one run: it is on offer again until the time it would have been.
-pub async fn offer_again(mut run: Run) -> laravel::Result<()> {
-    let (state, check_at) = opening(run.power, run.starts_at);
-
-    update!(run {
-        state,
-        stop_requested_at: None::<Timestamp>,
-        finished_at: None::<Timestamp>,
-        check_at: Some(check_at),
-    })
-    .await
 }
 
 /// Asks for a live run to stop; also answers for a run that already ended. The next steps send the interrupt. A run in
@@ -179,15 +135,7 @@ pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
     let run = Run::find_own(user, id).await?;
 
     if run.power == PowerKind::OwnApp {
-        let now = now();
-        update!(Run::query().filter(Run::id.eq(run.id) & Run::state.is_in(RunState::LIVE)) {
-            state: RunState::Stopped,
-            stop_requested_at: Some(now),
-            finished_at: Some(now),
-            check_at: None::<Timestamp>,
-            lease_until: None::<Timestamp>,
-        })
-        .await?;
+        own_app::stop(&run).await?;
 
         return Run::find_own(user, id).await;
     }
@@ -208,7 +156,7 @@ pub async fn request_stop(user: &User, id: &str) -> laravel::Result<Run> {
 
 fn time_limit_of(run: &Run) -> Timestamp {
     if run.state == RunState::Offered {
-        return run.starts_at + OFFER_MINUTES.minutes();
+        return own_app::offer_ends(run.starts_at);
     }
 
     run.started_at.unwrap_or(run.created_at) + TIME_LIMIT_MINUTES.minutes()

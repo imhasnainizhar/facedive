@@ -12,13 +12,13 @@ use laravel::time::civil::Date;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agent::actions::refuse;
+use crate::agent::refusal::refuse;
 use crate::connect::grants::Caller;
 use crate::http::payloads::ReportedPayload;
-use crate::models::{Connection, PowerKind, ReportedSchedule, Run, RunState, User};
+use crate::models::{Connection, ReportedSchedule, User};
 use crate::planner::{self, OUTSIDE_CALENDAR};
 use crate::runs::clock;
-use crate::runs::driver;
+use crate::runs::driver::own_app::{self, Finish};
 use crate::runs::now;
 use crate::runs::reason::Reason;
 
@@ -49,58 +49,24 @@ struct ReportedItem {
     next_at: Option<String>,
 }
 
-/// Gives the caller the person's oldest offered run, once. The row is locked and passed over by others while it is
-/// taken, so two apps asking at once never get the same work.
+/// Gives the caller the person's oldest offered run, once.
 pub async fn take(caller: &Caller) -> laravel::Result<Value> {
     let user = &caller.user;
-    let now = now();
-    let offered = Run::user_id.eq(user.id)
-        & Run::power.eq(PowerKind::OwnApp)
-        & Run::state.eq(RunState::Offered)
-        & Run::check_at.gt(now);
-
-    let taken = db::transaction(async |_| {
-        let Some(mut run) = Run::query()
-            .filter(offered.clone())
-            .order_by(Run::starts_at)
-            .order_by(Run::id)
-            .lock_for_update()
-            .skip_locked()
-            .first()
-            .await?
-        else {
-            return Ok(None);
-        };
-
-        update!(run {
-            state: RunState::Running,
-            connection_id: Some(caller.connection.id),
-            started_at: Some(now),
-            check_at: Some(driver::reply_due(now)),
-            lease_until: None::<Timestamp>,
-        })
-        .await?;
-
-        Ok(Some(run))
-    })
-    .await?;
-
-    let Some(run) = taken else {
+    let Some(run) = own_app::take_offered(user, caller.connection.id).await? else {
         return Ok(json!({ "result": "Nothing is due." }));
     };
-    let left = Run::query().filter(offered).count().await?;
 
     Ok(json!({
         "run_id": run.id,
         "title": run.title,
         "instructions": run.instructions,
         "planned_for": run.starts_at.to_zoned_datetime(planner::zone(user)).format("%Y-%m-%dT%H:%M:%S%:z"),
-        "left": left,
+        "left": own_app::waiting_for(user).await?,
     }))
 }
 
-/// Keeps what the app that took the run sent back, also after the run was shown as handed over (BR-CON-21). The first
-/// result stays: sending the same one again is fine, another one is refused.
+/// Keeps what the app that took the run sent back. The first result stays: sending the same one again is fine, another
+/// one is refused.
 pub async fn finish(caller: &Caller, input: Finished) -> laravel::Result<Value> {
     // PostgreSQL text cannot hold this character.
     let result = input.result.replace('\0', "").trim().to_owned();
@@ -109,52 +75,22 @@ pub async fn finish(caller: &Caller, input: Finished) -> laravel::Result<Value> 
             "The result must have 1 to {RESULT_MAX} characters. Nothing was saved: send it again."
         )));
     }
-    let id: Uuid = input.run_id.trim().parse().map_err(|_| refuse(NOT_YOURS))?;
-    let (state, reason) = if input.failed {
-        (RunState::Failed, Some(Reason::AppFailed))
-    } else {
-        (RunState::Done, None)
-    };
+    let run_id: Uuid = input.run_id.trim().parse().map_err(|_| refuse(NOT_YOURS))?;
+    let reason = input.failed.then_some(Reason::AppFailed);
 
-    db::transaction(async |_| {
-        let mut run = Run::query()
-            .filter(Run::id.eq(id) & Run::user_id.eq(caller.user.id) & Run::connection_id.eq(caller.connection.id))
-            .lock_for_update()
-            .first()
-            .await?
-            .ok_or_else(|| refuse(NOT_YOURS))?;
-
-        match run.state {
-            RunState::Running | RunState::HandedOver => {}
-            RunState::Stopped => {
-                return Err(refuse("The person stopped this run, so its result was not saved."));
-            }
-            _ if run.state == state && run.result.as_deref() == Some(result.as_str()) => {
-                return Ok(json!({ "saved": true, "result": "This result was already saved." }));
-            }
-            _ => {
-                return Err(refuse(
-                    "This run already has a result, which was kept. The new one was not saved.",
-                ));
-            }
-        }
-
-        update!(run {
-            state,
-            reason,
-            result: Some(result.clone()),
-            finished_at: Some(now()),
-            check_at: None::<Timestamp>,
-            lease_until: None::<Timestamp>,
-        })
-        .await?;
-
-        Ok(json!({ "saved": true, "result": "Saved. The person sees it in Facedive." }))
-    })
-    .await
+    match own_app::finish(&caller.user, caller.connection.id, run_id, &result, reason).await? {
+        Finish::Saved => Ok(json!({ "saved": true, "result": "Saved. The person sees it in Facedive." })),
+        Finish::AlreadySaved => Ok(json!({ "saved": true, "result": "This result was already saved." })),
+        Finish::HasAnother => Err(refuse(
+            "This run already has a result, which was kept. The new one was not saved.",
+        )),
+        Finish::Stopped => Err(refuse("The person stopped this run, so its result was not saved.")),
+        Finish::NotTaken => Err(refuse(NOT_YOURS)),
+    }
 }
 
-/// Replaces the list of schedules this app reported before (BR-CON-23).
+/// Replaces the list of schedules this app reported before (BR-CON-23). A schedule with the same name keeps its id, so
+/// what the person has open on the page stays open.
 pub async fn report(caller: &Caller, input: Report) -> laravel::Result<Value> {
     if input.schedules.len() > SCHEDULES_MAX {
         return Err(refuse(format!(
@@ -183,20 +119,35 @@ pub async fn report(caller: &Caller, input: Report) -> laravel::Result<Value> {
             .lock_for_update()
             .first()
             .await?;
-        ReportedSchedule::query()
+        let mut earlier = ReportedSchedule::query()
             .filter(ReportedSchedule::connection_id.eq(connection_id))
-            .delete()
+            .order_by(ReportedSchedule::id)
+            .get()
             .await?;
         for (name, runs_when, next_at) in &schedules {
-            create!(ReportedSchedule {
-                connection_id,
-                name: name.clone(),
-                runs_when: runs_when.clone(),
-                next_at: *next_at,
-                seen_at,
-            })
-            .await?;
+            if let Some(place) = earlier.iter().position(|schedule| schedule.name == *name) {
+                let mut schedule = earlier.remove(place);
+                update!(schedule {
+                    runs_when: runs_when.clone(),
+                    next_at: *next_at,
+                    seen_at,
+                })
+                .await?;
+            } else {
+                create!(ReportedSchedule {
+                    connection_id,
+                    name: name.clone(),
+                    runs_when: runs_when.clone(),
+                    next_at: *next_at,
+                    seen_at,
+                })
+                .await?;
+            }
         }
+        ReportedSchedule::query()
+            .filter(ReportedSchedule::id.is_in(earlier.iter().map(|schedule| schedule.id)))
+            .delete()
+            .await?;
 
         Ok(())
     })

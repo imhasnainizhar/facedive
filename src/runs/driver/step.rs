@@ -116,16 +116,6 @@ pub async fn hand_over(
     }
 }
 
-/// Ends work for the person's own app whose time ran out: offered and never taken, or taken and never answered
-/// (BR-CON-19). Nobody is asked, because only the app knows how it went.
-pub(super) async fn expire(run: Run) -> laravel::Result<()> {
-    if run.state == RunState::Offered {
-        fail(&run, Reason::NotPickedUp).await
-    } else {
-        end(&run, RunState::HandedOver, None).await
-    }
-}
-
 /// Stands in for a power that could not be built, so such a run fails, waits and gives up by the same rules.
 pub(super) struct NoPower(pub Trouble);
 
@@ -302,7 +292,7 @@ async fn look(run: &Run, power: &impl Power) -> laravel::Result<()> {
             run.check_at = Some(now);
             run.tries = 0;
         } else {
-            run.check_at = Some(now + pace(run, now).seconds());
+            run.check_at = Some(next_look(run, pace(run, now)));
             run.tries = if answered { 0 } else { run.tries.saturating_add(1) };
         }
     })
@@ -326,13 +316,12 @@ async fn interrupt(run: &Run, state: RunState, power: &impl Power) -> laravel::R
     let _ = in_time(power.stop(&run)).await;
 
     release(&run, |run| {
-        let now = now();
-        let wait = if stop_drags_on(run, now) {
+        let wait = if stop_drags_on(run, now()) {
             SLOW_STOP_SECONDS
         } else {
             FAST_POLL_SECONDS
         };
-        run.check_at = Some(now + wait.seconds());
+        run.check_at = Some(next_look(run, wait));
     })
     .await
 }
@@ -340,6 +329,16 @@ async fn interrupt(run: &Run, state: RunState, power: &impl Power) -> laravel::R
 /// How a stopped run ends: by itself when the person asked, with the reason when its hour was over.
 fn stopped(run: &Run) -> (RunState, Option<Reason>) {
     (RunState::Stopped, run.timed_out.then_some(Reason::TimeLimit))
+}
+
+/// `seconds` after this step began, less a second. Counted from its end, the moment would fall just behind the tick that
+/// should look, and the run would wait for the one after it. Only for a run whose lease this step still holds.
+fn next_look(run: &Run, seconds: i64) -> Timestamp {
+    let began = run
+        .lease_until
+        .map_or_else(now, |until| until - LEASE_SECONDS.seconds());
+
+    began + (seconds - 1).seconds()
 }
 
 fn pace(run: &Run, now: Timestamp) -> i64 {
@@ -404,7 +403,7 @@ fn ask_again(run: &mut Run) {
 fn set_running(run: &mut Run) {
     run.state = RunState::Running;
     run.started_at = run.sent_at;
-    run.check_at = Some(now() + FAST_POLL_SECONDS.seconds());
+    run.check_at = Some(next_look(run, FAST_POLL_SECONDS));
     run.tries = 0;
 }
 
@@ -419,7 +418,7 @@ async fn fail(run: &Run, reason: Reason) -> laravel::Result<()> {
     end(run, RunState::Failed, Some(reason)).await
 }
 
-async fn end(run: &Run, state: RunState, reason: Option<Reason>) -> laravel::Result<()> {
+pub(super) async fn end(run: &Run, state: RunState, reason: Option<Reason>) -> laravel::Result<()> {
     release(run, |run| finish(run, state, reason)).await
 }
 

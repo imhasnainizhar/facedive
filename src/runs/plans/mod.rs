@@ -24,7 +24,7 @@ use crate::agent::refusal::conflict;
 use crate::models::{PowerKind, Repeats, Run, RunPlan, RunState, User};
 use crate::planner::{self, parse_id};
 use crate::runs::clock::{self, Schedule, Slot};
-use crate::runs::driver::{self, LATE_MINUTES};
+use crate::runs::driver::{LATE_MINUTES, own_app};
 use crate::runs::now;
 use fields::Fields;
 pub use fields::{EditRunPlan, NewRunPlan, RunKey};
@@ -42,11 +42,11 @@ pub enum Creation {
     Differs(RunPlan),
 }
 
-/// For an Undo that comes too late: the slot can no longer start (BR-RUN-16).
+/// For an Undo that comes too late: the slot can no longer start (BR-RUN-16), or its offer is over (BR-CON-19).
 fn time_passed() -> laravel::Error {
     conflict(
         "time_passed",
-        "The time of this run passed more than an hour ago, so it cannot be brought back. Plan it again for a later time.",
+        "The time of this run has passed, so it cannot be brought back. Plan it again for a later time.",
     )
 }
 
@@ -60,6 +60,11 @@ fn still_running() -> laravel::Error {
 /// Whether a slot at `at` may no longer start (BR-RUN-16).
 fn too_late(at: Timestamp) -> bool {
     at + LATE_MINUTES.minutes() < now()
+}
+
+/// Whether work withdrawn from the person's own app would no longer be on offer.
+fn offer_over(run: &Run) -> bool {
+    own_app::offer_ends(run.starts_at) <= now()
 }
 
 fn past_error() -> laravel::Error {
@@ -314,7 +319,7 @@ pub async fn cancel(user: &User, id: &str) -> laravel::Result<()> {
     db::transaction(async |_| {
         let mut plan = lock(user, id, true).await?;
         let now = now();
-        driver::withdraw_offers(&plan, None, now).await?;
+        own_app::withdraw_offers(&plan, None, now).await?;
 
         update!(plan { deleted_at: Some(now) }).await
     })
@@ -322,8 +327,9 @@ pub async fn cancel(user: &User, id: &str) -> laravel::Result<()> {
 }
 
 /// Also answers with a plan that is not cancelled, so a double click on Undo is harmless. A slot that passed less than
-/// an hour ago comes back and starts late (BR-RUN-16), and so does work that was taken back from the person's own app,
-/// unless they started another run meanwhile. 409 `time_passed` when an older one was all the plan had.
+/// an hour ago comes back and starts late (BR-RUN-16). Work that was taken back from the person's own app is on offer
+/// again until its two hours are over, unless they started another run meanwhile. 409 `time_passed` when an older one
+/// was all the plan had.
 pub async fn restore(user: &User, id: &str) -> laravel::Result<RunPlan> {
     db::transaction(async |_| {
         let mut plan = lock(user, id, false).await?;
@@ -337,10 +343,10 @@ pub async fn restore(user: &User, id: &str) -> laravel::Result<RunPlan> {
         .await?;
         settle_next(user, &mut plan, held.filter(|_| !lost)).await?;
         if let Some(run) = withdrawn {
-            if too_late(run.starts_at) {
+            if offer_over(&run) {
                 lost = true;
             } else if !has_live_run(&plan).await? {
-                driver::offer_again(run).await?;
+                own_app::offer_again(run).await?;
             }
         }
         if lost && plan.next_at.is_none() {
@@ -377,7 +383,7 @@ pub async fn cancel_day(user: &User, id: &str, day: &str) -> laravel::Result<()>
 
     db::transaction(async |_| {
         let mut plan = lock(user, id, true).await?;
-        if driver::withdraw_offers(&plan, Some(day), now()).await? {
+        if own_app::withdraw_offers(&plan, Some(day), now()).await? {
             return Ok(());
         }
         let at = actionable_at(&plan, day, &planner::zone(user))?;
@@ -406,8 +412,9 @@ pub async fn cancel_day(user: &User, id: &str, day: &str) -> laravel::Result<()>
 }
 
 /// Also answers for a coming day that is not cancelled. 404 for a day that is not coming or already has a run. A day
-/// that passed less than an hour ago comes back as due (BR-RUN-16), or on offer when its work was taken back from the
-/// person's own app; 409 `time_passed` for an older one, 409 `still_running` when another run was started meanwhile.
+/// that passed less than an hour ago comes back as due (BR-RUN-16); work that was taken back from the person's own app
+/// is on offer again until its two hours are over. 409 `time_passed` for an older one, 409 `still_running` when another
+/// run was started meanwhile.
 pub async fn restore_day(user: &User, id: &str, day: &str) -> laravel::Result<RunPlan> {
     let day = parse_day(day)?;
 
@@ -429,13 +436,13 @@ pub async fn restore_day(user: &User, id: &str, day: &str) -> laravel::Result<Ru
                 run.delete().await?;
             }
             Some(run) if was_withdrawn(&run) => {
-                if too_late(run.starts_at) {
+                if offer_over(&run) {
                     return Err(time_passed());
                 }
                 if has_live_run(&plan).await? {
                     return Err(still_running());
                 }
-                driver::offer_again(run).await?;
+                own_app::offer_again(run).await?;
             }
             Some(_) => return Err(laravel::abort(404)),
             None => {

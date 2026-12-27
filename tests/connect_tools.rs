@@ -1,9 +1,6 @@
 use app::connect::grants;
-use app::models::{
-    AiChange, ChangeState, ConnectCall, ConnectToken, Connection, Event, EventSource, Task, TaskStatus, TokenKind, User,
-};
-use laravel::config::database::ConnectionConfig;
-use laravel::db::{AssertSqlSafe, DatabaseManager, values};
+use app::models::{AiChange, ChangeState, ConnectCall, Event, EventSource, Task, TaskStatus, User};
+use laravel::db::values;
 use laravel::model::create;
 use laravel::str::uuid7;
 use laravel::task;
@@ -12,44 +9,12 @@ use laravel::testing::prelude::*;
 use laravel::time::civil::date;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 mod common;
 
-use common::person;
+use common::{app_of, in_own_database, person, rpc, tool};
 
 const MODERN: &str = "2026-07-28";
-
-/// An app the person allowed, and the bearer token it holds, made through the models as the contract says: the token
-/// is stored only as the SHA-256 of its text.
-async fn app_of(owner: &User, name: &str) -> laravel::Result<(Connection, String)> {
-    let connection = create!(Connection {
-        user: owner,
-        client_id: "https://claude.ai/oauth/client.json",
-        name,
-        redirect_host: "claude.ai",
-        scope: "planner",
-    })
-    .await?;
-    let token = format!("token-{}", connection.id);
-    create!(ConnectToken {
-        connection_id: connection.id,
-        kind: TokenKind::Access,
-        token_hash: hex::encode(Sha256::digest(&token)),
-        expires_at: laravel::now().timestamp() + 1.hour(),
-    })
-    .await?;
-
-    Ok((connection, token))
-}
-
-/// A request of the older era: a bare JSON-RPC message.
-fn rpc(app: &Application, token: &str, method: &str, params: Value) -> laravel::testing::TestRequest {
-    app.post("/mcp")
-        .token(token)
-        .header("accept", "application/json, text/event-stream")
-        .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-}
 
 /// A request of 2026-07-28: version and method in the headers, version in `_meta`.
 fn modern(app: &Application, token: &str, method: &str, params: Value) -> laravel::testing::TestRequest {
@@ -66,26 +31,6 @@ fn modern(app: &Application, token: &str, method: &str, params: Value) -> larave
         .header("mcp-protocol-version", MODERN)
         .header("mcp-method", method)
         .json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-}
-
-/// What a tool answered: its text read as JSON, and whether it was a refusal.
-async fn tool(app: &Application, token: &str, name: &str, arguments: Value) -> (Value, bool) {
-    let response = rpc(
-        app,
-        token,
-        "tools/call",
-        json!({ "name": name, "arguments": arguments }),
-    )
-    .await;
-    response.assert_successful();
-
-    let result = response.json()["result"].clone();
-    let text = result["content"][0]["text"].as_str().expect("a text answer").to_owned();
-    let refused = result["isError"]
-        .as_bool()
-        .expect("isError says whether it was refused");
-
-    (serde_json::from_str(&text).unwrap_or(Value::String(text)), refused)
 }
 
 async fn tasks_of(user: &User) -> laravel::Result<u64> {
@@ -133,7 +78,6 @@ async fn no_token_or_an_ended_connection_gets_nothing(app: Application) -> larav
     );
     list(Some("not-a-token")).await.assert_unauthorized();
 
-    // The same token works until the person disconnects the app, and then it is refused from the next request on.
     let before = list(Some(&token)).await;
     before.assert_successful();
     assert_eq!(before.json()["result"]["tools"].as_array().map(Vec::len), Some(10));
@@ -220,7 +164,6 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     let owner = person("owner@example.com").await?;
     let (connection, token) = app_of(&owner, "Claude").await?;
     let task = json!({ "title": "Call the bank", "date": "2026-12-29", "start": "09:00" });
-    // The same call with its fields in another order is the same call.
     let reordered = json!({ "start": "09:00", "date": "2026-12-29", "title": "Call the bank" });
     let event = json!({ "title": "Review", "date": "2026-12-29", "start": "10:00", "end": "11:00" });
 
@@ -236,7 +179,6 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     assert_eq!(event_again["id"], event_first["id"], "{event_again}");
     assert_eq!(events_of(&owner).await?, 1);
 
-    // A long call is still one call: the key is a hash, whatever the length.
     let long = json!({ "title": "Write the report", "notes": "x".repeat(5_000) });
     let (long_first, refused) = tool(&app, &token, "add_task", long.clone()).await;
     assert!(!refused, "{long_first}");
@@ -244,7 +186,6 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     assert_eq!(long_again["id"], long_first["id"], "{long_again}");
     assert_eq!(tasks_of(&owner).await?, 2);
 
-    // Another title is another call.
     tool(
         &app,
         &token,
@@ -254,7 +195,6 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     .await;
     assert_eq!(tasks_of(&owner).await?, 3);
 
-    // A row that is older than ten minutes does not block a new item.
     ConnectCall::query()
         .filter(ConnectCall::connection_id.eq(connection.id))
         .update_values(values! { created_at: laravel::now().timestamp() - 11.minutes() })
@@ -267,45 +207,13 @@ async fn the_same_call_again_makes_no_second_item_until_ten_minutes_have_passed(
     Ok(())
 }
 
-fn own_database() -> String {
-    format!("facedive_connect_tools_{}", std::process::id())
-}
-
-fn database_url(database: &str) -> String {
-    let base = std::env::var("FACEDIVE_TEST_DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://facedive@127.0.0.1:5432/facedive_test".to_owned());
-
-    format!("{}/{database}", base.rsplit_once('/').expect("a database URL").0)
-}
-
 fn overlapping() -> Application {
-    app::configure()
-        .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([
-            ("APP_ENV", "testing"),
-            ("CACHE_STORE", "memory"),
-            ("SESSION_DRIVER", "memory"),
-            ("QUEUE_CONNECTION", "sync"),
-            ("INERTIA_SSR", "false"),
-            ("FACEDIVE_MODE", "self-host"),
-        ])
-        .with_env("DATABASE_URL", database_url(&own_database()))
-        .create()
+    common::overlapping("connect_tools")
 }
 
-/// The shared test database runs a whole test on one connection, where two calls cannot overlap, so this test gets a
-/// database of its own.
 #[laravel::test(app = overlapping)]
 async fn two_calls_at_once_make_one_item(app: Application) -> laravel::Result<()> {
-    let databases = app.resolve::<DatabaseManager>().await;
-    let admin = databases.connect(ConnectionConfig::new(database_url("postgres")))?;
-    admin
-        .query(AssertSqlSafe(format!("CREATE DATABASE {}", own_database())))
-        .statement()
-        .await?;
-    app.command("migrate").await.assert_successful();
-
-    let outcome = async {
+    let outcome = in_own_database(&app, "connect_tools", async || {
         let owner = person("owner@example.com").await?;
         let (_, token) = app_of(&owner, "Claude").await?;
         let arguments = json!({ "title": "Call the bank", "date": "2026-12-29" });
@@ -315,14 +223,9 @@ async fn two_calls_at_once_make_one_item(app: Application) -> laravel::Result<()
             tool(&app, &token, "add_task", arguments.clone())
         );
 
-        Ok::<_, laravel::Error>((one, two, tasks_of(&owner).await?, ConnectCall::query().count().await?))
-    }
+        Ok((one, two, tasks_of(&owner).await?, ConnectCall::query().count().await?))
+    })
     .await;
-
-    admin
-        .query(AssertSqlSafe(format!("DROP DATABASE {} WITH (FORCE)", own_database())))
-        .statement()
-        .await?;
 
     let ((one, one_refused), (two, two_refused), tasks, calls) = outcome?;
     assert!(!one_refused && !two_refused, "{one} / {two}");
@@ -373,9 +276,54 @@ async fn asking_to_delete_deletes_nothing_and_says_where_the_person_answers(app:
     );
     assert_eq!(waiting_for(&owner).await?, 2);
 
-    // Asking again does not pile a second question on the first.
     tool(&app, &token, "ask_to_delete", items).await;
     assert_eq!(waiting_for(&owner).await?, 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_delete_question_is_refused_when_the_item_is_no_longer_what_the_person_reads(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (_, token) = app_of(&owner, "Claude").await?;
+    let (task, _) = tool(&app, &token, "add_task", json!({ "title": "Contract deadline" })).await;
+    let id = task["id"].clone();
+    let rename = async |title: &str| {
+        let (answer, refused) = tool(&app, &token, "edit_task", json!({ "id": id, "title": title })).await;
+        assert!(!refused, "{answer}");
+    };
+    let items = json!({ "items": [{ "kind": "task", "id": id }] });
+    let ask = async || {
+        tool(&app, &token, "ask_to_delete", items.clone()).await;
+        let page = app.get("/settings/apps").acting_as(&owner).await;
+        let asked = page.assert_inertia().page().props["appSettings"]["asked"].clone();
+
+        asked[0]["id"].as_str().expect("a waiting question").to_owned()
+    };
+    let answer = async |question: &str, delete: bool| {
+        app.post(format!("/agent/changes/{question}/answer"))
+            .acting_as(&owner)
+            .json(json!({ "delete": delete }))
+            .await
+    };
+    let live = async || Task::query().filter(Task::deleted_at.is_null()).count().await;
+
+    rename("test").await;
+    let question = ask().await;
+    rename("Contract deadline").await;
+
+    answer(&question, true)
+        .await
+        .assert_status(409)
+        .assert_json_path("code", "changed_since");
+    assert_eq!(live().await?, 1);
+
+    answer(&question, false).await.assert_ok();
+    let again = ask().await;
+    answer(&again, true).await.assert_ok();
+    assert_eq!(live().await?, 0);
 
     Ok(())
 }
@@ -399,7 +347,6 @@ async fn the_modern_handshake_and_a_call_after_it(app: Application) -> laravel::
     assert_eq!(added.json()["result"]["isError"], json!(false), "{}", added.text());
     assert_eq!(tasks_of(&owner).await?, 1);
 
-    // Headers that say something other than the body are refused, and nothing runs.
     let mismatch = modern(&app, &token, "tools/call", call(json!({ "title": "Never added" })))
         .header("mcp-name", "edit_task")
         .await;
