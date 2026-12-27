@@ -53,6 +53,7 @@ pub async fn shared(user: &User) -> laravel::Result<Option<AgentStatePayload>> {
     Ok(Some(AgentStatePayload {
         ready: !providers::connected(user).await?.is_empty(),
         model: ModelPayload::default_of(user),
+        learns: user.learns,
     }))
 }
 

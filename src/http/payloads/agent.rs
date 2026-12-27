@@ -178,11 +178,13 @@ pub struct ProviderStatePayload {
     pub last_four: Option<String>,
 }
 
-/// The shared prop `agent`: `ready` means at least one key or the local server.
+/// The shared prop `agent`: `ready` means at least one key or the local server, and without `learns` the browser does
+/// not report the hours online.
 #[derive(Debug, Serialize)]
 pub struct AgentStatePayload {
     pub ready: bool,
     pub model: Option<ModelPayload>,
+    pub learns: bool,
 }
 
 #[derive(Debug, Serialize)]
