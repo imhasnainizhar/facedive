@@ -24,8 +24,8 @@ type Props = {
     onClose: () => void;
     /** A save was refused after this panel had gone. */
     onRefusedLate: (draft: Draft, title: string) => void;
-    /** What stands under the form and saves on its own: a task's files. */
-    below?: ReactNode;
+    /** What stands under the form and saves on its own: a task's files. `seePlan` leaves for the plan, keeping the draft. */
+    below?: (seePlan: () => void) => ReactNode;
     onSeePlan: (draft: Draft) => void;
 };
 
@@ -211,6 +211,8 @@ export function ItemPanel(props: Props) {
         }
     }
 
+    const seePlan = () => onSeePlan({ key, target, kind, edits, refusal, code });
+
     const showLimit = creating && counted && limit !== null && limit.used >= LIMIT_NOTICE_FROM;
 
     const header = creating ? (
@@ -302,7 +304,7 @@ export function ItemPanel(props: Props) {
                 ) : null}
                 {refusal !== null && code === 'task_limit' && needsPro ? (
                     <div className="mt-2 px-2">
-                        <Button onClick={() => onSeePlan({ key, target, kind, edits, refusal, code })}>See Pro</Button>
+                        <Button onClick={seePlan}>See Pro</Button>
                     </div>
                 ) : null}
                 {showLimit && limit !== null ? (
@@ -319,7 +321,7 @@ export function ItemPanel(props: Props) {
                     </div>
                 )}
             </form>
-            {below}
+            {below?.(seePlan)}
         </PanelShell>
     );
 }

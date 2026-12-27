@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { SelectControl } from '@/components/ui/Select';
 import { FIELD_CLASSES } from '@/components/ui/TextField';
+import { isComposing } from '@/features/calendar/ItemPanel';
 import type { Model, Provider } from '@/types';
 import { PROVIDER_NAMES } from './api';
 
@@ -16,21 +17,19 @@ type Props = {
     onUse: (model: Model) => void;
 };
 
-/** A button that opens a small form: a model a provider did not list can still be chosen by typing its name. */
+/** A button that opens two fields: a model a provider did not list can still be chosen by typing its name. */
 export function TypedModelForm({ providers, onUse }: Props) {
     const [typing, setTyping] = useState(false);
     const [provider, setProvider] = useState<Provider | null>(null);
     const [name, setName] = useState('');
     const nameId = useId();
-    const providerId = useId();
     const chosen = provider !== null && providers.includes(provider) ? provider : providers[0];
 
     useEffect(() => {
         if (typing) document.getElementById(nameId)?.focus();
     }, [typing, nameId]);
 
-    function submit(event: FormEvent) {
-        event.preventDefault();
+    function use() {
         const id = name.trim();
         if (id === '' || chosen === undefined) return;
         onUse({ provider: chosen, id, name: id });
@@ -46,7 +45,42 @@ export function TypedModelForm({ providers, onUse }: Props) {
     }
 
     return (
-        <form onSubmit={submit} className="flex flex-col gap-2 p-2">
+        <TypedModelFields
+            nameId={nameId}
+            providers={providers}
+            provider={chosen}
+            name={name}
+            onProvider={setProvider}
+            onName={setName}
+            onUse={use}
+        />
+    );
+}
+
+type FieldsProps = {
+    /** The name field's id, so it can be focused once it is on the page. */
+    nameId: string;
+    providers: readonly Provider[];
+    provider: Provider | undefined;
+    name: string;
+    onProvider: (provider: Provider) => void;
+    onName: (name: string) => void;
+    onUse: () => void;
+};
+
+/** Not a form: this sits inside the message box's and the run's, and a form in a form reloads the page. */
+export function TypedModelFields({ nameId, providers, provider, name, onProvider, onName, onUse }: FieldsProps) {
+    const providerId = useId();
+
+    function onEnter(event: KeyboardEvent<HTMLInputElement>) {
+        if (event.key !== 'Enter') return;
+        // Enter would otherwise submit the form around these fields.
+        event.preventDefault();
+        if (!isComposing(event.nativeEvent)) onUse();
+    }
+
+    return (
+        <div className="flex flex-col gap-2 p-2">
             <div className="flex flex-col gap-1">
                 <label htmlFor={providerId} className="text-small font-medium">
                     Provider
@@ -55,10 +89,10 @@ export function TypedModelForm({ providers, onUse }: Props) {
                     id={providerId}
                     data-nav
                     className={FIELD_CLASSES}
-                    value={chosen ?? ''}
+                    value={provider ?? ''}
                     onChange={(event) => {
                         const next = providers.find((each) => each === event.target.value);
-                        if (next !== undefined) setProvider(next);
+                        if (next !== undefined) onProvider(next);
                     }}
                     options={providers.map((each) => ({ value: each, label: PROVIDER_NAMES[each] }))}
                 />
@@ -75,15 +109,16 @@ export function TypedModelForm({ providers, onUse }: Props) {
                     autoCapitalize="off"
                     spellCheck={false}
                     value={name}
-                    onChange={(event) => setName(event.target.value)}
+                    onChange={(event) => onName(event.target.value)}
+                    onKeyDown={onEnter}
                     className={FIELD_CLASSES}
                 />
             </div>
             <div>
-                <Button type="submit" data-nav disabled={name.trim() === ''}>
+                <Button data-nav disabled={name.trim() === ''} onClick={onUse}>
                     Use this model
                 </Button>
             </div>
-        </form>
+        </div>
     );
 }

@@ -138,6 +138,8 @@ export function ModelPicker({
         };
         if (event.key === 'ArrowDown' && !(event.target instanceof HTMLSelectElement)) return move(at + 1);
         if (event.key === 'ArrowUp' && !(event.target instanceof HTMLSelectElement)) return move(at - 1);
+        // The search field sits inside the message box's or the run's form, which Enter would submit.
+        if (event.key === 'Enter' && event.target instanceof HTMLInputElement) return event.preventDefault();
         if (!typingInField && event.key === 'Home') return move(0);
         if (!typingInField && event.key === 'End') return move(stops.length - 1);
     }
