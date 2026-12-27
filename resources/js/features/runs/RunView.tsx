@@ -4,6 +4,7 @@ import { usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx, useToast } from '@/components/ui';
+import { UNDO_MS } from '@/components/ui/Toast';
 import { AnswerText } from '../agent/AnswerText';
 import { billingWall, useAsksForKeys, useNeedsPro } from '../billing/access';
 import { NeedsPro, PlanNotice, goToPlan } from '../billing/NeedsPro';
@@ -17,8 +18,6 @@ import { sameSession, sessionNow } from './session';
 import { POWER_MARK, RUN_STATE, STOP_LATE_MS, isLive, isReady, runWord } from './state';
 import { closeRun, openRun, refreshRuns, useRunRevision } from './store';
 import type { Run, RunDetail, RunPlan, SharedProps } from '@/types';
-
-const UNDO_MS = 10_000;
 
 type Loaded = { detail: RunDetail | null; plan: RunPlan | null };
 
