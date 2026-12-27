@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-27
+Rev: 3 | Updated: 2026-12-27
 
 # Connecting the Claude and ChatGPT apps
 
@@ -10,7 +10,7 @@ A person adds Facedive as a connector in their own Claude or ChatGPT app. That a
 - BH-CON-07 The app sends the person to Facedive, where they sign in if needed and see which app asks, where its answer goes, and what it may do: read their tasks and events, add and change them, and ask to delete them. They press Allow or Cancel.
 - BR-CON-08 Nothing is shared before the person presses Allow. No other site can press it for them.
 - BH-CON-09 Settings lists every connected app with when it was connected and last used, and Disconnect beside it. Disconnecting works from the app's next request on.
-- BR-CON-10 A connected app reaches only the tasks and events of the person who allowed it.
+- BR-CON-10 A connected app reaches only the tasks and events of the person who allowed it, and the runs they planned for their own app. The consent page says both. Any connected app may take such a run. `ASSUMED 2026-12-27`
 - BR-CON-11 Any app that speaks the same standard may connect, not only Claude and ChatGPT. The person always sees the site the answer goes to, because an app's name is only what it calls itself. `ASSUMED 2026-12-27`
 - BR-CON-12 A connection unused for 90 days ends by itself. Changing or resetting the password ends every connection. `ASSUMED 2026-12-27`
 
