@@ -6,7 +6,6 @@ use laravel::{inertia, model};
 use crate::agent;
 use crate::config::facedive::{BRAND, Facedive};
 use crate::http::middleware::{HandleInertiaRequests, forbid_framing, keep_out_of_browser_cache};
-use crate::memory;
 use crate::models::User;
 use crate::routes;
 use crate::runs;
@@ -38,10 +37,6 @@ pub fn configure() -> ApplicationBuilder {
             ticks
                 .every(5.seconds(), runs::driver::tick)
                 .name("runs")
-                .when(|host| host.is_server());
-            ticks
-                .every(30.seconds(), memory::learn::tick)
-                .name("learning")
                 .when(|host| host.is_server());
         })
         .with_errors(|errors, _| agent::refusal::render(errors))

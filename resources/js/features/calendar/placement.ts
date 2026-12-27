@@ -2,10 +2,10 @@ import { DEFAULT_TASK_MINUTES, MINUTES_PER_DAY, weekDays } from './dates';
 import type { IsoDate } from './dates';
 import type { IconName } from '@/components/ui';
 import type { RunFace } from '@/features/runs/RunBlock';
-import { KINDS, REPORTED_KIND, RUN_KIND, SUGGESTION_KIND, runKey } from './kinds';
+import { KINDS, REPORTED_KIND, RUN_KIND, runKey } from './kinds';
 import type { CalendarKind } from './kinds';
 import { wallAt, wallLine } from './zone';
-import type { Event, Reported, Run, Suggestion, Task } from '@/types';
+import type { Event, Reported, Run, Task } from '@/types';
 
 /** Items shorter than this are drawn this tall, so they still lay out beside what is near them. */
 export const MIN_DRAWN_MINUTES = 20;
@@ -132,22 +132,6 @@ function runItem(run: Run, days: readonly IsoDate[], timeZone: string): { date: 
     };
 }
 
-function suggestionItem(suggestion: Suggestion): DayItem {
-    const start = Math.max(0, Math.min(MINUTES_PER_DAY - 1, suggestion.startMinute));
-    return {
-        key: `suggestion-${suggestion.id}`,
-        kind: 'suggestion',
-        id: suggestion.id,
-        title: suggestion.title,
-        startMinute: start,
-        endMinute: Math.min(MINUTES_PER_DAY, start + suggestion.durationMinutes),
-        done: false,
-        kindName: SUGGESTION_KIND.spokenName,
-        icon: SUGGESTION_KIND.icon,
-        look: SUGGESTION_KIND.look,
-    };
-}
-
 /** A reported schedule's block at its next time; null when that is not one of `days`. */
 function reportedItem(
     schedule: Reported,
@@ -266,7 +250,6 @@ export function buildWeek({
     events,
     runs = [],
     reported = [],
-    suggestions = [],
     timeZone,
 }: {
     weekStart: IsoDate;
@@ -274,7 +257,6 @@ export function buildWeek({
     events: readonly Event[];
     runs?: readonly Run[];
     reported?: readonly Reported[];
-    suggestions?: readonly Suggestion[];
     timeZone: string;
 }): DayColumn[] {
     const days = weekDays(weekStart);
@@ -295,7 +277,6 @@ export function buildWeek({
         const placed = reportedItem(schedule, days, timeZone);
         if (placed !== null) timed.get(placed.date)?.push(placed.item);
     }
-    for (const suggestion of suggestions) timed.get(suggestion.dueOn)?.push(suggestionItem(suggestion));
     for (const task of tasks) {
         if (task.dueOn !== null) (task.startMinute === null ? allDay : timed).get(task.dueOn)?.push(taskItem(task));
     }

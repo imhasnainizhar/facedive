@@ -4,20 +4,15 @@
 //!
 //! The tools that write are `sequential`: two at once could lock the person and the turn in opposite order.
 
-use laravel::ai::{self, Agent, PendingStep, Tools};
+use laravel::ai::{self, Agent, Tools};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use serde_json::Value;
 
 use crate::agent::actions::{self, AddEvent, AddTask, ChangeEvent, ChangeTask, Source};
-use crate::agent::refusal::refuse;
-use crate::memory::suggest::{self, MAX_PROPOSED, ProposedTime};
 use crate::models::{Tag, User};
 
 pub use crate::agent::actions::{Clearable, ItemRef, TaskState};
-
-/// All a drafted week is offered: it looks and suggests, and nothing is kept until the person accepts (BH-MEM-16).
-const DRAFT_TOOLS: [&str; 3] = ["get_schedule", "find_tasks", "suggest_times"];
 
 /// The running agent: whose tasks and events it may touch, and the turn its changes belong to.
 pub struct PlannerAgent {
@@ -41,20 +36,8 @@ impl Agent for PlannerAgent {
             edit_task,
             add_event,
             edit_event,
-            ask_to_delete,
-            suggest_times
+            ask_to_delete
         ]
-    }
-
-    async fn prepare_step(&self, step: PendingStep) -> laravel::Result<PendingStep> {
-        Ok(match suggest::draft_of(self.turn_id).await? {
-            Some(draft) => step.only_tools(DRAFT_TOOLS).with_instructions(format!(
-                "{}\n\n{}",
-                self.instructions(),
-                draft.instructions()
-            )),
-            None => step.without_tools(["suggest_times"]),
-        })
     }
 }
 
@@ -69,17 +52,6 @@ impl PlannerAgent {
             .first()
             .await?
             .or_abort(404)
-    }
-
-    /// The framework runs a call of a tool that was not offered, so each tool that writes asks first.
-    async fn may_change(&self) -> laravel::Result<()> {
-        if suggest::draft_of(self.turn_id).await?.is_some() {
-            return Err(refuse(
-                "Only suggest times now. Nothing is changed until the person accepts.",
-            ));
-        }
-
-        Ok(())
     }
 }
 
@@ -124,7 +96,6 @@ pub async fn add_task(
     minutes: Option<i16>,
     tag: Option<Tag>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = AddTask {
         title,
         date,
@@ -160,7 +131,6 @@ pub async fn edit_task(
     /// the start time also clears the length.
     clear: Option<Vec<Clearable>>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = ChangeTask {
         id,
         title,
@@ -190,7 +160,6 @@ pub async fn add_event(
     /// End time, `HH:MM`.
     end: String,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = AddEvent {
         title,
         date,
@@ -221,7 +190,6 @@ pub async fn edit_event(
     /// End time, `HH:MM`.
     end: Option<String>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     let input = ChangeEvent {
         id,
         title,
@@ -243,23 +211,5 @@ pub async fn ask_to_delete(
     #[validate(max_items = 50)]
     items: Vec<ItemRef>,
 ) -> laravel::Result<Value> {
-    agent.may_change().await?;
     actions::ask_to_delete(&agent.person().await?, agent.source(), &items).await
-}
-
-/// Suggests times for the days being planned. Nothing goes on the calendar until the person accepts. The blocks that
-/// fit are kept and the others come back with the reason: call again with corrected ones only.
-#[ai::tool(sequential)]
-pub async fn suggest_times(
-    agent: &PlannerAgent,
-    // `max_items` takes only a literal: keep it, and the line below, equal to `MAX_PROPOSED`.
-    /// At most 50 blocks.
-    #[validate(max_items = 50)]
-    times: Vec<ProposedTime>,
-) -> laravel::Result<Value> {
-    if times.len() > MAX_PROPOSED {
-        return Err(refuse(format!("Suggest at most {MAX_PROPOSED} blocks at a time.")));
-    }
-
-    suggest::suggest_times(&agent.person().await?, agent.turn_id, times).await
 }

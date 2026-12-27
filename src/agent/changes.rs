@@ -26,8 +26,9 @@ use crate::planner::{self, TRASH_DAYS};
 /// What people read when an undo finds the item changed again (BH-AGT-12).
 pub const CHANGED_SINCE: &str = "This was changed again since, so it was left as it is";
 
-const ASKED_BEFORE_CHANGE: &str = "This was changed after the question was asked, so it was not deleted";
-const ALREADY_ANSWERED: &str = "You already answered this question the other way";
+const ASKED_BEFORE_CHANGE: &str =
+    "This was changed after the question was asked, so it was not deleted. Keep it, or ask for the deletion again";
+const ALREADY_ANSWERED: &str = "This question is closed: you answered it the other way, or were asked again since";
 
 /// Who made a change: a chat turn of the agent or a connected app. Its changes are recorded under it, and the person
 /// undoes them from the chat or from Settings > Connected apps.
@@ -105,6 +106,40 @@ pub async fn record_ask(user: &User, source: Source, item: &Item) -> laravel::Re
     };
 
     record(user, source, item, change).await
+}
+
+/// The delete questions about these items that nobody answered yet, held against an answer until the transaction ends.
+pub async fn questions_about(user: &User, items: &[Uuid]) -> laravel::Result<Vec<AiChange>> {
+    AiChange::query()
+        .filter(
+            AiChange::user_id.eq(user.id)
+                & AiChange::item_id.is_in(items.to_vec())
+                & AiChange::state.eq(ChangeState::Asked),
+        )
+        .order_by(AiChange::id)
+        .lock_for_update()
+        .get()
+        .await
+}
+
+/// Whether the person can still answer `question` with Delete. One about the item as it no longer is could only be
+/// refused, so it is closed as kept and makes room for a new one.
+pub async fn still_waits(question: &mut AiChange, item: &Item) -> laravel::Result<bool> {
+    if describes(question, item) {
+        return Ok(true);
+    }
+
+    update!(question {
+        state: ChangeState::Kept,
+        answered_at: Some(laravel::now().timestamp()),
+    })
+    .await?;
+
+    Ok(false)
+}
+
+fn describes(question: &AiChange, item: &Item) -> bool {
+    item.equals(&object(question.before.clone().unwrap_or_default()))
 }
 
 struct NewChange {
@@ -243,7 +278,7 @@ pub async fn answer(user: &User, change_id: &str, delete: bool) -> laravel::Resu
             (ChangeState::Asked, true) => {
                 // An item that is already gone counts as deleted.
                 if let Some(item) = Item::lock_live(user, change.item_kind, change.item_id).await? {
-                    if !item.equals(&object(change.before.clone().unwrap_or_default())) {
+                    if !describes(&change, &item) {
                         return Err(conflict("changed_since", ASKED_BEFORE_CHANGE));
                     }
                     delete_item(user, change.item_kind, change.item_id).await?;

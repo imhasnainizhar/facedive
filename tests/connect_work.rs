@@ -350,6 +350,30 @@ async fn disconnecting_an_app_hands_its_unfinished_work_over_at_once(app: Applic
 }
 
 #[laravel::test]
+async fn without_a_connected_app_no_run_is_started_for_your_own_app(app: Application) -> laravel::Result<()> {
+    let owner = person("owner@example.com").await?;
+    let (connection, token) = app_of(&owner, "Claude").await?;
+    let run = offered(&app, &owner).await?;
+    take(&app, &token).await;
+    grants::end(&owner, &connection.id.to_string()).await?;
+
+    for start in [
+        format!("/runs/{}/again", run.id),
+        format!("/run-plans/{}/start", run.plan_id),
+    ] {
+        app.post(start)
+            .acting_as(&owner)
+            .json(json!({ "key": uuid7() }))
+            .await
+            .assert_status(409)
+            .assert_json_path("code", "no_app");
+    }
+    only_run(&owner).await?;
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_app_that_is_disconnected_while_it_asks_takes_nothing(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
     let (connection, _) = app_of(&owner, "Claude").await?;
@@ -465,6 +489,7 @@ async fn work_without_an_answer_is_handed_over_until_its_result_comes(app: Appli
 #[laravel::test]
 async fn a_slot_does_not_start_while_earlier_work_is_still_on_offer(app: Application) -> laravel::Result<()> {
     let owner = person("owner@example.com").await?;
+    app_of(&owner, "Claude").await?;
     eight_on_monday(&app);
     let plan = plan_at_nine(&app, &owner, "Summarise my day", "daily").await;
     app.travel_to("2027-01-04T07:30:00Z".parse::<Timestamp>()?);

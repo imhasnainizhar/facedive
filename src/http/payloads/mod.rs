@@ -3,12 +3,10 @@
 
 mod agent;
 mod connect;
-mod memory;
 mod runs;
 
 pub use agent::*;
 pub use connect::*;
-pub use memory::*;
 pub use runs::*;
 
 use laravel::str::Uuid;

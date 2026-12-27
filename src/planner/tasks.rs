@@ -216,11 +216,7 @@ impl Slot {
 /// One transaction holding a lock on the person, so two requests cannot both take the last place (BR-TSK-08).
 async fn create_once(user: &User, input: &NewTask, slot: Slot) -> laravel::Result<Creation> {
     db::transaction(async |_| {
-        User::query()
-            .filter(User::id.eq(user.id))
-            .lock_for_update()
-            .value(User::id)
-            .await?;
+        User::hold(user.id).await?;
 
         if let Some(repeated) = repeat_of(user, input.key).await? {
             return Ok(repeated);
