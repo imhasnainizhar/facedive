@@ -1,0 +1,1 @@
+export { PeopleAtWork } from './PeopleAtWork';

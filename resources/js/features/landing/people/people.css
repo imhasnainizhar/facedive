@@ -1,0 +1,119 @@
+/* The people scenes. Only transform and opacity move; phones and reduced motion get them still (BH-APP-09). */
+
+.paw-deck {
+    perspective: 1400px;
+}
+
+.paw-frame {
+    container-type: inline-size;
+    width: min(100%, 36rem);
+    perspective: 1600px;
+}
+
+.paw-board {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+/* The room the person works in. One lamp, up and to the left, lights every scene. */
+.paw-art {
+    position: relative;
+    overflow: hidden;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 1rem;
+    background: #121214;
+}
+
+/* The floor falls into shadow, so nothing ends on a hard cut. */
+.paw-art::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 16%;
+    background: linear-gradient(to bottom, transparent, #121214);
+}
+
+/* Wider than the room, so a layer moving sideways never shows its edge. */
+.paw-layer {
+    position: absolute;
+    inset: 0 -8%;
+    width: 116%;
+    height: 100%;
+    transform-origin: 50% 100%;
+}
+
+.paw-bits {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    width: min(100% - 1.5rem, 24rem);
+    min-width: 0;
+    margin-top: -1.5rem;
+}
+
+/* Cards stand in front of the room and throw their shadow away from the lamp. */
+.paw-bits > * {
+    box-shadow:
+        var(--shadow-raised),
+        16px 24px 48px -12px rgb(0 0 0 / 0.75);
+}
+
+@container (min-width: 640px) {
+    .paw-board {
+        flex-direction: row;
+    }
+
+    .paw-art {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .paw-bits {
+        flex: none;
+        width: clamp(17rem, 34cqw, 22rem);
+        margin: 0 0 0 -2.5rem;
+    }
+}
+
+.paw:not([data-pinned]) .paw-frame {
+    width: min(100%, 64rem);
+}
+
+/* Pinned, the room is as tall as the window leaves under the two lines, and keeps its shape. */
+.paw[data-pinned] .paw-frame {
+    --room: min(40rem, 100vh - 16rem);
+    width: min(100%, calc(var(--room) * 1.35 + 19.5rem));
+}
+
+.paw[data-pinned] .paw-art {
+    height: var(--room);
+    aspect-ratio: auto;
+}
+
+@keyframes paw-blink {
+    50% {
+        opacity: 0;
+    }
+}
+
+@keyframes paw-glow {
+    50% {
+        opacity: 0.7;
+    }
+}
+
+.paw[data-live] .paw-caret {
+    animation: paw-blink 1.1s steps(1) infinite;
+}
+
+.paw[data-live] .paw-glow {
+    animation: paw-glow 5s ease-in-out infinite;
+}
+
+.paw:not([data-live]) .paw-bits .animate-pulse {
+    animation: none;
+}
