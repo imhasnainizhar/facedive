@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-27
+Rev: 6 | Updated: 2026-12-28
 
 # Agent runs on the calendar
 
@@ -43,5 +43,5 @@ A run is a piece of work a person hands to an outside agent, at a time on their 
 - BR-RUN-30 A run through an API key has a spending limit, 2 US dollars unless the person sets another between 10 cents and 50 dollars. At the limit it stops and says so. The provider may pass it slightly. `ASSUMED 2026-12-27`
 - BR-RUN-06 A run follows the agent's limits: it asks before deleting, inviting or posting to Slack.
 - BR-RUN-28 A run through an API key or a routine cannot see or change the person's tasks and events. It knows only its own instructions, the date and the time zone. `ASSUMED 2026-12-26`
-- BR-RUN-29 On the platform, runs are not shown until plans and the monthly AI allowance exist. `DEFERRED 2026-12-26` to the billing milestone, as BR-AGT-34.
+- BR-RUN-29 On the platform, runs are not shown until plans and the monthly AI allowance exist. Met since plans and the allowance were built, as BR-AGT-34.
 - BR-RUN-08 Schedules reported by the person's own app: see connector.md.

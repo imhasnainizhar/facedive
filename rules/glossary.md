@@ -13,6 +13,6 @@ Rev: 2 | Updated: 2026-12-26
 - **Run**: work handed to an outside agent at a time on the calendar.
 - **Routine**: something a person set up in their own Claude app that Facedive can start.
 - **Memory**: something Facedive has learned about a person. A *preference* lasts; an *episode* is one dated moment.
-- **Accent**: the highlight colour a person picks.
+- **Accent**: the highlight colour, white until a person picks another.
 - **Allowance**: AI usage included in Pro each month, counted at what it costs Facedive.
 - **Credits**: extra AI usage a person buys.

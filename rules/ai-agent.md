@@ -1,4 +1,4 @@
-Rev: 2 | Updated: 2026-12-26
+Rev: 3 | Updated: 2026-12-28
 
 # AI agent
 
@@ -48,7 +48,7 @@ The agent is a chat beside the calendar that plans a person's time by changing t
 - BH-AGT-33 Settings > AI models says that chats, and the tasks and events the agent looks at, are sent to the chosen provider.
 
 ## Platform
-- BR-AGT-34 On the platform the agent is not shown to anyone who is signed in until plans and the monthly AI allowance exist, so nobody can run up a cost that is not counted. `DEFERRED 2026-12-26` to the billing milestone; the plan rules are in later-milestones.md.
+- BR-AGT-34 On the platform the agent is not shown to anyone who is signed in until plans and the monthly AI allowance exist, so nobody can run up a cost that is not counted. Met since plans and the allowance were built; the plan rules are in later-milestones.md.
 
 ## When something fails
 - BH-AGT-35 The person reads what went wrong in plain words, and can try again without typing the message again: the key was refused; the provider account is out of credit; too many requests, try again in a moment; the provider is not answering; the model declined to answer; the chat is too long, start a new one; the answer reached its longest length and stopped there.
