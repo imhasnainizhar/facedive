@@ -67,7 +67,7 @@ export function PlanPane() {
                     {error}
                 </p>
             )}
-            <div className="mt-3 border-t border-hairline">
+            <div>
                 <PlanSection
                     info={info}
                     owner={owner}

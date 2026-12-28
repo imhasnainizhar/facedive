@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { Card } from '@/features/settings/kit';
 import type { PlanInfo } from '@/types';
 import { PayButton, PaymentClosed } from './PayButton';
 import type { PayState } from './PayButton';
-import { Section } from './Section';
+import { Row } from './Row';
 import { PACKS, billingApi } from './api';
 import type { Pack } from './api';
 import { dollars, longDate, refundWords } from './format';
@@ -16,19 +17,23 @@ export function CreditsSection(props: { info: PlanInfo; owner: string; awaited: 
     const pro = info.plan === 'pro';
 
     return (
-        <Section title="Credits">
-            <p className="text-ui tabular-nums">
-                {info.creditMicros < 0 ? `-${dollars(-info.creditMicros)}` : dollars(info.creditMicros)} left
-            </p>
-            <p className="text-ui text-secondary">
-                {pro
-                    ? 'Used after the monthly usage. Credits do not expire.'
-                    : 'Credits do not expire. They wait until you are on Pro again.'}
-            </p>
+        <Card title="Credits">
+            <Row>
+                <p className="text-ui tabular-nums">
+                    {info.creditMicros < 0 ? `-${dollars(-info.creditMicros)}` : dollars(info.creditMicros)} left
+                </p>
+                <p className="text-small text-secondary">
+                    {pro
+                        ? 'Used after the monthly usage. Credits do not expire.'
+                        : 'Credits do not expire. They wait until you are on Pro again.'}
+                </p>
+            </Row>
             {!pro ? null : !info.paymentsOpen ? (
-                <PaymentClosed />
+                <Row>
+                    <PaymentClosed />
+                </Row>
             ) : awaited ? null : (
-                <>
+                <div className="flex flex-col items-start gap-3 py-3">
                     <fieldset disabled={state.blocked}>
                         <legend className="mb-1 text-ui">Buy once, price before tax</legend>
                         <div className="flex flex-wrap gap-1">
@@ -70,20 +75,20 @@ export function CreditsSection(props: { info: PlanInfo; owner: string; awaited: 
                     >
                         Buy US${pack} before tax on the payment page
                     </PayButton>
-                </>
+                </div>
             )}
-        </Section>
+        </Card>
     );
 }
 
 export function PurchasesSection({ purchases, zone }: { purchases: PlanInfo['purchases']; zone: string }) {
     return (
-        <Section title="Bought">
-            <ul className="flex w-full max-w-[420px] flex-col">
+        <Card title="Bought">
+            <ul className="flex flex-col divide-y divide-hairline">
                 {purchases.map((bought) => {
                     const refunded = refundWords(bought.micros, bought.refundedMicros);
                     return (
-                        <li key={bought.id} className="flex justify-between gap-3 py-1 text-ui tabular-nums">
+                        <li key={bought.id} className="flex justify-between gap-3 py-3 text-ui tabular-nums">
                             <span>{longDate(bought.boughtAt, zone)}</span>
                             <span className="flex flex-col items-end">
                                 <span>{dollars(bought.micros)} before tax</span>
@@ -93,6 +98,6 @@ export function PurchasesSection({ purchases, zone }: { purchases: PlanInfo['pur
                     );
                 })}
             </ul>
-        </Section>
+        </Card>
     );
 }
