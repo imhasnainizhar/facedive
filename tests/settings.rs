@@ -2,7 +2,7 @@ use app::models::{Accent, Plan, User};
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn only_the_six_accents_are_stored(app: Application) -> laravel::Result<()> {
+async fn only_the_seven_accents_are_stored(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let choose = async |accent: &str| {
         app.patch("/settings/appearance")
@@ -69,7 +69,7 @@ async fn a_signed_out_person_cannot_change_settings(app: Application) -> laravel
         .assert_unauthorized();
 
     let stored = User::find_or_fail(user.id).await?;
-    assert_eq!((stored.accent, stored.name), (Accent::Blue, user.name));
+    assert_eq!((stored.accent, stored.name), (Accent::White, user.name));
 
     Ok(())
 }

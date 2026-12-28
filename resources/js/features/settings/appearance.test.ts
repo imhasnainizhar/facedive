@@ -34,8 +34,8 @@ describe('changing the accent', () => {
 });
 
 describe('the accent of a page', () => {
-    it('is blue for a signed-out page, whatever was shown before', () => {
-        expect(accentOfProps({ user: null })).toBe('blue');
+    it('is white for a signed-out page, whatever was shown before', () => {
+        expect(accentOfProps({ user: null })).toBe('white');
     });
 
     it("is the signed-in person's own choice", () => {

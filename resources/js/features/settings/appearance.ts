@@ -22,6 +22,7 @@ export async function changeAccent({ previous, next, apply, save }: Change): Pro
 }
 
 export const ACCENT_NAMES: Record<Accent, string> = {
+    white: 'White',
     blue: 'Blue',
     red: 'Red',
     orange: 'Orange',
