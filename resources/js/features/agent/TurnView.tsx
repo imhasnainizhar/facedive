@@ -107,12 +107,12 @@ export function TurnView({ turn, latest, agent, onPlan, readOnly = false }: Prop
             aria-label="Message and answer"
             className="flex flex-col gap-3 focus-visible:outline-2 focus-visible:outline-accent-text"
         >
-            <div className="flex justify-end">
+            <div className="agent-enter flex justify-end">
                 <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-panel bg-tint-grey px-2.5 py-1.5 text-ui">
                     {turn.message}
                 </p>
             </div>
-            <div className="flex flex-col gap-2">
+            <div className="agent-answer flex flex-col gap-2">
                 {turn.parts.map((part, at) =>
                     part.kind === 'text' ? (
                         <AnswerText key={at} text={part.text} />

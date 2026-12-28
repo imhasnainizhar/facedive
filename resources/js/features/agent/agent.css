@@ -1,0 +1,95 @@
+.agent-window {
+    /* The same critically damped spring as spring.ts, so opening and restoring feel like letting go of a drag. */
+    --spring: linear(
+        0,
+        0.075 5%,
+        0.228 10%,
+        0.391 15%,
+        0.537 20%,
+        0.751 30%,
+        0.874 40%,
+        0.939 50%,
+        0.971 60%,
+        0.987 70%,
+        0.994 80%,
+        1
+    );
+    transform-origin: var(--agent-ox, 100%) var(--agent-oy, 100%);
+    transition-property: transform, opacity;
+    transition-duration: 450ms, 240ms;
+    transition-timing-function: var(--spring), cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.agent-window[data-phase='away'] {
+    transform: scale(var(--agent-sx, 0.1), var(--agent-sy, 0.1));
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 340ms;
+    transition-timing-function: var(--spring), cubic-bezier(0.7, 0, 0.84, 0);
+}
+
+@media (min-width: 768px) {
+    .agent-window {
+        right: var(--agent-right);
+        bottom: 80px;
+        width: 380px;
+        height: min(600px, calc(100% - 96px));
+        max-width: calc(100% - 16px);
+    }
+
+    .agent-window[data-placed] {
+        right: var(--agent-x);
+        bottom: var(--agent-y);
+        width: var(--agent-w);
+        height: var(--agent-h);
+    }
+
+    .agent-window[data-docked] {
+        top: 0;
+        right: var(--agent-x);
+        bottom: 0;
+        width: var(--agent-w);
+        height: auto;
+        border-radius: 0;
+    }
+
+    /* The side panel lies where the round button is. */
+    .agent-button:has(~ .agent-window[data-docked]:not([data-phase='away'])) {
+        visibility: hidden;
+    }
+}
+
+@keyframes agent-enter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+@keyframes agent-pulse {
+    50% {
+        opacity: 0.25;
+    }
+}
+
+.agent-enter,
+.agent-answer > * {
+    animation: agent-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.agent-pulse {
+    animation: agent-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .agent-window,
+    .agent-window[data-phase='away'] {
+        transform: none;
+        transition: none;
+    }
+
+    .agent-window *,
+    .agent-button * {
+        animation: none !important;
+    }
+}
