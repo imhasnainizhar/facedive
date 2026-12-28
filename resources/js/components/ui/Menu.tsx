@@ -36,7 +36,8 @@ export function Menu({ label, trigger, items, align = 'start', compact = false, 
 
     useEffect(() => {
         if (!open) return;
-        enabled()[0]?.focus({ preventScroll: true });
+        // With nothing to pick, the list takes the focus, so that Escape still reaches it.
+        (enabled()[0] ?? list.current)?.focus({ preventScroll: true });
         list.current?.scrollIntoView({ block: 'nearest' });
 
         function onPointerDown(event: PointerEvent) {
@@ -105,11 +106,12 @@ export function Menu({ label, trigger, items, align = 'start', compact = false, 
                     ref={list}
                     id={menuId}
                     role="menu"
+                    tabIndex={-1}
                     aria-label={label}
                     onKeyDown={onMenuKeyDown}
                     className={cx(
-                        'absolute z-30 mt-1 max-h-72 w-max min-w-48 max-w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-panel bg-popover p-1 shadow-float',
-                        align === 'end' ? 'right-0' : 'left-0',
+                        'absolute z-30 mt-1 max-h-72 focus-visible:outline-none w-max min-w-48 max-w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-popover bg-popover p-1 shadow-float motion-safe:animate-menu-in',
+                        align === 'end' ? 'right-0 origin-top-right' : 'left-0 origin-top-left',
                     )}
                 >
                     {items.map((item, index) => (

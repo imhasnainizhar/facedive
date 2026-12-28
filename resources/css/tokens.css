@@ -5,19 +5,20 @@
  */
 
 :root {
-    --page: #191919;
-    --sidebar: #202020;
-    --popover: #252525;
-    --hover: rgb(255 255 255 / 0.055);
+    --page: #0f0f0f;
+    --sidebar: #141414;
+    --card: #171717;
+    --popover: #1c1c1c;
+    --hover: rgb(255 255 255 / 0.05);
     --selected: rgb(255 255 255 / 0.08);
-    --hairline: rgb(255 255 255 / 0.094);
-    /* The edge of an input or select: 3.5:1 on the page, sidebar and popover (NF-CAL-07). Hairlines elsewhere stay quiet. */
+    --hairline: rgb(255 255 255 / 0.09);
+    /* The edge of an input or select: at least 3:1 on the page, sidebar, card and popover (WCAG 1.4.11). */
     --field-line: rgb(255 255 255 / 0.38);
 
-    --text: #e3e2e0;
-    --secondary: #9b9a97;
-    /* Icons, large text and placeholders: 5.2:1 on the page. */
-    --faint: #8d8c89;
+    --text: #f2f2f2;
+    --secondary: #a3a3a3;
+    /* Icons, placeholders and large text only. */
+    --faint: #8a8a8a;
 
     /* Tags and event tints. Text on them is --text. */
     --tint-grey: #373737;
@@ -30,21 +31,28 @@
     --tint-pink: #69314c;
     --tint-red: #6e3630;
 
-    --radius-row: 6px;
-    --radius-panel: 10px;
-    --radius-tag: 4px;
-    --radius-check: 3px;
+    --radius-row: 8px;
+    --radius-button: 10px;
+    --radius-popover: 12px;
+    --radius-card: 16px;
+    --radius-panel: 16px;
+    --radius-tag: 6px;
+    --radius-check: 4px;
 
-    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.4), 0 0 0 1px var(--hairline);
+    --shadow-raised: 0 0 0 1px var(--hairline), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 2px 8px rgb(0 0 0 / 0.35);
+    --shadow-float: 0 0 0 1px var(--hairline), inset 0 1px 0 rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+
+    --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-exit: cubic-bezier(0.7, 0, 0.84, 0);
+    --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+    --duration-press: 120ms;
+    --duration-menu: 240ms;
+    --duration-panel: 450ms;
 
     --sidebar-width: 240px;
     --topbar-height: 44px;
     /* Where the agent's button and panel stand: 24px from the edge. */
     --agent-right: 24px;
-
-    /* Accent: Blue until a person picks another. --accent-fill carries white text; --accent-text is text on --page. */
-    --accent-fill: #2076cb;
-    --accent-text: #398fe5;
 
     /* Form errors: text on --page and the field outline. Not an accent. */
     --danger-text: #f08a8d;
@@ -58,33 +66,50 @@
     }
 }
 
+/*
+ * The accent a person picked (BR-APP-01), White until then. --accent-fill carries --accent-on text; --accent-text is
+ * text on a surface.
+ */
+:root,
+[data-accent='white'] {
+    --accent-fill: #e8e8e8;
+    --accent-on: #0f0f0f;
+    --accent-text: #f2f2f2;
+}
+
 [data-accent='blue'] {
     --accent-fill: #2076cb;
+    --accent-on: #ffffff;
     --accent-text: #398fe5;
 }
 
 [data-accent='red'] {
     --accent-fill: #d04246;
+    --accent-on: #ffffff;
     --accent-text: #e85e62;
 }
 
 [data-accent='orange'] {
     --accent-fill: #b25e0b;
+    --accent-on: #ffffff;
     --accent-text: #d9730d;
 }
 
 [data-accent='green'] {
     --accent-fill: #2b835c;
+    --accent-on: #ffffff;
     --accent-text: #4d9f7b;
 }
 
 [data-accent='purple'] {
     --accent-fill: #8d63ac;
+    --accent-on: #ffffff;
     --accent-text: #a27ebd;
 }
 
 [data-accent='pink'] {
     --accent-fill: #bd4a87;
+    --accent-on: #ffffff;
     --accent-text: #cc6c9f;
 }
 
@@ -93,6 +118,7 @@
 
     --color-page: var(--page);
     --color-sidebar: var(--sidebar);
+    --color-card: var(--card);
     --color-popover: var(--popover);
     --color-hover: var(--hover);
     --color-selected: var(--selected);
@@ -103,6 +129,7 @@
     --color-faint: var(--faint);
     --color-accent-fill: var(--accent-fill);
     --color-accent-text: var(--accent-text);
+    --color-accent-on: var(--accent-on);
     --color-danger: var(--danger-text);
     --color-danger-line: var(--danger-line);
 
@@ -117,15 +144,51 @@
     --color-tint-red: var(--tint-red);
 
     --radius-row: var(--radius-row);
+    --radius-button: var(--radius-button);
+    --radius-popover: var(--radius-popover);
+    --radius-card: var(--radius-card);
     --radius-panel: var(--radius-panel);
     --radius-tag: var(--radius-tag);
     --radius-check: var(--radius-check);
 
+    --shadow-raised: var(--shadow-raised);
     --shadow-float: var(--shadow-float);
 
-    --text-title: 40px;
-    --text-title--line-height: 48px;
-    --text-title--font-weight: 700;
+    --ease-enter: var(--ease-enter);
+    --ease-exit: var(--ease-exit);
+    --ease-move: var(--ease-move);
+
+    /* Used behind motion-safe: only, so a person who asked for less motion gets the still version (BH-APP-09). */
+    --animate-fade-in: fade-in var(--duration-menu) var(--ease-enter);
+    --animate-menu-in: menu-in var(--duration-menu) var(--ease-enter);
+    --animate-dialog-in: dialog-in var(--duration-panel) var(--ease-enter);
+
+    @keyframes fade-in {
+        from {
+            opacity: 0;
+        }
+    }
+    @keyframes menu-in {
+        from {
+            opacity: 0;
+            transform: translateY(-4px) scale(0.97);
+        }
+    }
+    @keyframes dialog-in {
+        from {
+            opacity: 0;
+            transform: translateY(12px) scale(0.98);
+        }
+    }
+
+    --text-display: clamp(2.75rem, 7vw, 6rem);
+    --text-display--line-height: 1;
+    --text-display--font-weight: 600;
+    --text-display--letter-spacing: -0.04em;
+    --text-title: 32px;
+    --text-title--line-height: 40px;
+    --text-title--font-weight: 600;
+    --text-title--letter-spacing: -0.02em;
     --text-heading: 20px;
     --text-heading--line-height: 26px;
     --text-heading--font-weight: 600;
@@ -137,9 +200,10 @@
     --text-small--line-height: 16px;
     --text-panel-title: 32px;
     --text-panel-title--line-height: 40px;
-    --text-panel-title--font-weight: 700;
+    --text-panel-title--font-weight: 600;
+    --text-panel-title--letter-spacing: -0.02em;
     --text-wordmark: 22px;
     --text-wordmark--line-height: 28px;
-    --text-wordmark--font-weight: 700;
+    --text-wordmark--font-weight: 600;
     --text-wordmark--letter-spacing: -0.03em;
 }
