@@ -27,7 +27,7 @@ type Tag = 'work' | 'personal' | 'admin' | 'health'
 type Task = { id: string; title: string; status: 'todo' | 'done'; dueOn: string | null; startMinute: number | null; durationMinutes: number | null; tag: Tag | null; doneAt: string | null }
 type Event = { id: string; title: string; startsAt: string; endsAt: string; source: 'own' | 'google' }
 type Limit = { used: number; max: number }
-type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
+type Accent = 'white' | 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
 ```
 
 ## Actions (JSON)
@@ -45,6 +45,8 @@ type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink'
 | POST /login, /register, /logout, /forgot-password, /reset-password | form fields | redirect | form errors |
 
 Another person's item answers 404, the same as one that does not exist (ACC-08). Validation errors are `{ message, errors: { field: string[] } }`.
+
+`Accent` is `white` until a person picks another (BR-APP-01). The server puts it on the root as `data-accent`, and `white` for anyone signed out.
 
 Responses are shaped only in `src/http/payloads/`, which mirrors `resources/js/types.ts`. 
 ## Decisions
