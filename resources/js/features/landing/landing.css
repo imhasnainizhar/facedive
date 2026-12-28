@@ -1,0 +1,248 @@
+/* Styles only the landing page has. Only transform and opacity move, and every motion has a still version (BH-APP-09). */
+
+.l-display {
+    font-size: clamp(2.75rem, 7vw, 6rem);
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    line-height: 1;
+}
+
+.l-hero {
+    font-size: clamp(2.75rem, 5.2vw, 5rem);
+}
+
+.l-h2 {
+    font-size: clamp(2rem, 4.5vw, 3.5rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+}
+
+.l-h3 {
+    font-size: clamp(1.75rem, 3vw, 2.25rem);
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+}
+
+.l-perspective {
+    perspective: 1600px;
+}
+
+.l-3d {
+    transform-style: preserve-3d;
+}
+
+.l-follow {
+    transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.l-raised {
+    box-shadow: var(--shadow-raised);
+}
+
+.l-window,
+.l-window > [data-layer='grid'] {
+    box-shadow: var(--shadow-float);
+}
+
+.l-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.35em 0.6em;
+    border-radius: var(--radius-popover);
+    background: var(--popover);
+    box-shadow: var(--shadow-raised);
+    font-size: max(0.75rem, 0.17em);
+    font-weight: 500;
+    letter-spacing: 0;
+    line-height: 1.4;
+    vertical-align: 0.18em;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.l-nav {
+    container-type: inline-size;
+}
+
+.l-nav-wide,
+.l-nav-tight {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-card);
+    background: color-mix(in srgb, var(--popover) 88%, transparent);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(12px);
+}
+
+.l-nav-wide {
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+}
+
+.l-nav-tight {
+    opacity: 0;
+}
+
+.l-nav-wide,
+.l-nav-tight,
+.l-nav-start,
+.l-nav-end {
+    transition:
+        opacity 450ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 450ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.l-nav[data-condensed] .l-nav-tight {
+    opacity: 1;
+}
+
+@media (min-width: 900px) and (prefers-reduced-motion: no-preference) {
+    .l-nav-tight {
+        inset: 0 9%;
+    }
+
+    .l-nav[data-condensed] .l-nav-start {
+        transform: translateX(9cqw);
+    }
+
+    .l-nav[data-condensed] .l-nav-end {
+        transform: translateX(-9cqw);
+    }
+}
+
+/* The story's texts change in time, not with the scroll, so that one can be read wherever the scrolling rests. */
+.l-caption {
+    opacity: 0;
+    transform: translateY(24px);
+    transition:
+        opacity 160ms,
+        transform 160ms;
+}
+
+.l-caption[data-passed] {
+    transform: translateY(-24px);
+}
+
+.l-caption[data-current] {
+    opacity: 1;
+    transform: none;
+    transition:
+        opacity 240ms 140ms,
+        transform 240ms cubic-bezier(0.16, 1, 0.3, 1) 140ms;
+}
+
+/* The dark that falls off behind the story's words, so they read over the week. */
+.l-falloff {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: linear-gradient(to right, var(--page) 65%, transparent);
+    pointer-events: none;
+}
+
+.l-soft-edge {
+    mask-image: linear-gradient(to bottom, transparent, black 7%, black 93%, transparent);
+}
+
+.l-flat > [data-layer='grid'] {
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.l-flyer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 5;
+    pointer-events: none;
+    opacity: 0;
+}
+
+.l-glow {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-row);
+    box-shadow: inset 0 0 0 2px var(--accent-fill);
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    opacity: 0;
+}
+
+.l-card {
+    min-height: 260px;
+    transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.l-light {
+    position: absolute;
+    top: -200px;
+    left: -200px;
+    width: 400px;
+    height: 400px;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--text) 8%, transparent), transparent);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 240ms;
+}
+
+.l-card:hover > .l-light {
+    opacity: 1;
+}
+
+.l-dusk {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+        to bottom,
+        transparent,
+        color-mix(in srgb, var(--page) 70%, transparent) 55%,
+        var(--page) 88%
+    );
+    pointer-events: none;
+    opacity: 0;
+}
+
+.l-ground {
+    background: linear-gradient(to bottom, transparent, var(--page) 45%);
+}
+
+@keyframes l-land {
+    from {
+        transform: scale(1.12);
+        opacity: 0;
+    }
+}
+
+@keyframes l-tick {
+    0%,
+    12% {
+        transform: scale(0);
+    }
+    22%,
+    100% {
+        transform: scale(1);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .l-land {
+        animation: l-land 450ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .l-tick {
+        animation: l-tick 4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .l-nav-wide,
+    .l-nav-tight,
+    .l-nav-start,
+    .l-nav-end,
+    .l-card,
+    .l-light {
+        transition: none;
+    }
+}
