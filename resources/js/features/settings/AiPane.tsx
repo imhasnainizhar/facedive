@@ -1,239 +1,23 @@
 import { router, usePage } from '@inertiajs/react';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
-import { Button } from '@/components/ui/Button';
-import { Icon } from '@/components/ui/Icon';
-import { Spinner } from '@/components/ui/Spinner';
-import { FIELD_CLASSES } from '@/components/ui/TextField';
-import { cx } from '@/components/ui/cx';
+import { useEffect, useState } from 'react';
 import { PROVIDER_NAMES } from '@/features/agent/api';
 import { ModelPicker } from '@/features/agent/ModelPicker';
 import { loadModels, useModels } from '@/features/agent/models';
 import { useAsksForKeys } from '@/features/billing/access';
-import { settledFocus, useStatus } from '@/features/agent/status';
-import type { Say } from '@/features/agent/status';
-import type { Provider, ProviderState, SharedProps } from '@/types';
-import { chooseModel, isReady, loadAi, parseAiState, removeKey, saveKey, withKeyChange } from './aiApi';
+import { useStatus } from '@/features/agent/status';
+import type { SharedProps } from '@/types';
+import { chooseModel, isReady, loadAi, parseAiState, withKeyChange } from './aiApi';
 import type { AiState, KeyChange } from './aiApi';
-import { Confirm, useConfirm } from './Confirm';
+import { KeyRow } from './KeyRow';
+import type { KeyedProvider } from './KeyRow';
 import { PaneLoading } from './PaneLoading';
-
-type KeyedProvider = Exclude<Provider, 'local'>;
+import { Card, Chip, RowText, SETTING_ROW } from './kit';
 
 const KEYED: readonly { id: KeyedProvider; note: string }[] = [
     { id: 'anthropic', note: 'For Claude models' },
     { id: 'openai', note: 'For GPT models' },
     { id: 'google', note: 'For Gemini models' },
 ];
-
-const ROW = 'grid gap-2 border-b border-hairline py-4 sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4';
-
-function RowLabel({ id, name, note }: { id?: string; name: string; note: string }) {
-    return (
-        <div className="sm:pt-1.5">
-            <div id={id} className="text-ui font-medium">
-                {name}
-            </div>
-            <div className="mt-0.5 text-small text-secondary">{note}</div>
-        </div>
-    );
-}
-
-type KeyRowProps = {
-    provider: KeyedProvider;
-    note: string;
-    state: ProviderState;
-    onChanged: (change: KeyChange) => void;
-    say: Say;
-};
-
-/** One provider's key. What is typed lives in this component only: it is gone when the section is left. */
-function KeyRow({ provider, note, state, onChanged, say }: KeyRowProps) {
-    const name = PROVIDER_NAMES[provider];
-    const [replacing, setReplacing] = useState(false);
-    const [value, setValue] = useState('');
-    const [checking, setChecking] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [removing, setRemoving] = useState(false);
-    const errorId = useId();
-    const labelId = useId();
-    const row = useRef<HTMLDivElement>(null);
-    const field = useRef<HTMLInputElement>(null);
-    const opener = useRef<HTMLButtonElement>(null);
-    const { asking, question, ask, keep, close } = useConfirm(() => opener.current, say);
-    const entering = !state.connected || replacing;
-
-    async function save() {
-        if (value.trim() === '' || checking) return;
-        const typed = field.current;
-        setChecking(true);
-        setError(null);
-        const result = await saveKey(provider, value.trim());
-        setChecking(false);
-        if (!result.ok) {
-            setError(result.errors.key ?? result.message);
-            return;
-        }
-        setValue('');
-        setReplacing(false);
-        onChanged(result.body);
-        // The form is replaced by the saved key.
-        if (typed !== null)
-            settledFocus(
-                typed,
-                () => row.current,
-                () => `${name} key saved`,
-                say,
-            );
-    }
-
-    function replace(event: MouseEvent<HTMLElement>) {
-        setReplacing(true);
-        settledFocus(
-            event.currentTarget,
-            () => field.current,
-            () => '',
-            say,
-        );
-    }
-
-    function cancel(event: MouseEvent<HTMLElement>) {
-        setReplacing(false);
-        setValue('');
-        setError(null);
-        settledFocus(
-            event.currentTarget,
-            () => row.current,
-            () => '',
-            say,
-        );
-    }
-
-    async function remove(event: MouseEvent<HTMLElement>) {
-        const pressed = event.currentTarget;
-        setRemoving(true);
-        setError(null);
-        const result = await removeKey(provider);
-        setRemoving(false);
-        close();
-        // Refused: the focus goes back to Remove, and the reason is read from its own alert.
-        if (!result.ok) {
-            setError(result.errors.key ?? result.message);
-            return;
-        }
-        onChanged(result.body);
-        settledFocus(
-            pressed,
-            () => row.current,
-            () => `${name} key removed`,
-            say,
-        );
-    }
-
-    return (
-        <div
-            ref={row}
-            tabIndex={-1}
-            className={cx(
-                ROW,
-                'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
-            )}
-        >
-            <RowLabel id={labelId} name={name} note={note} />
-            <div className="flex min-w-0 flex-col gap-2">
-                {entering ? (
-                    <form
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            void save();
-                        }}
-                        className="flex flex-col gap-2 sm:flex-row"
-                    >
-                        <input
-                            ref={field}
-                            type="password"
-                            name={`${provider}-key`}
-                            autoComplete="new-password"
-                            autoCapitalize="off"
-                            spellCheck={false}
-                            aria-label={`${name} API key`}
-                            aria-invalid={error === null ? undefined : true}
-                            aria-describedby={error === null ? undefined : errorId}
-                            placeholder="Paste your key"
-                            readOnly={checking}
-                            value={value}
-                            onChange={(event) => {
-                                setValue(event.target.value);
-                                setError(null);
-                            }}
-                            className={cx(FIELD_CLASSES, 'min-w-0 sm:flex-1')}
-                        />
-                        <div className="flex gap-2">
-                            <Button
-                                type="submit"
-                                loading={checking}
-                                disabled={value.trim() === ''}
-                                aria-label={`Save ${name} key`}
-                            >
-                                {checking ? 'Checking' : 'Save'}
-                            </Button>
-                            {replacing ? (
-                                <Button variant="text" disabled={checking} onClick={cancel}>
-                                    Cancel
-                                </Button>
-                            ) : null}
-                        </div>
-                    </form>
-                ) : (
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                        <div className="flex min-h-9 min-w-0 flex-1 items-center gap-2 text-ui text-secondary">
-                            <span aria-hidden="true" className="truncate tracking-[0.15em]">
-                                {'\u2022'.repeat(12)} {state.lastFour}
-                            </span>
-                            <span className="sr-only">{`Key saved, ends in ${state.lastFour ?? ''}`}</span>
-                            <span className="inline-flex flex-none items-center gap-1.5 text-text">
-                                <Icon name="check" size={14} className="text-secondary" />
-                                Saved
-                            </span>
-                        </div>
-                        {asking ? null : (
-                            <div className="flex gap-2">
-                                <Button aria-label={`Replace ${name} key`} onClick={replace}>
-                                    Replace
-                                </Button>
-                                <Button ref={opener} variant="text" aria-label={`Remove ${name} key`} onClick={ask}>
-                                    Remove
-                                </Button>
-                            </div>
-                        )}
-                    </div>
-                )}
-                {checking ? (
-                    <p role="status" className="flex items-center gap-2 text-small text-secondary">
-                        <Spinner size={12} />
-                        {`Checking the key with ${name}`}
-                    </p>
-                ) : null}
-                {asking ? (
-                    <Confirm
-                        ref={question}
-                        label={`Remove ${name} key?`}
-                        question={`Remove this key? The agent stops using ${name} from your next message.`}
-                        confirmLabel="Remove key"
-                        busy={removing}
-                        onConfirm={(event) => void remove(event)}
-                        onKeep={keep}
-                    />
-                ) : null}
-                {error === null ? null : (
-                    <p id={errorId} role="alert" className="text-small text-danger">
-                        {error}
-                    </p>
-                )}
-            </div>
-        </div>
-    );
-}
 
 /** Settings > AI models. Only mounted when the shared prop `agent` is not null. */
 export function AiPane() {
@@ -298,40 +82,40 @@ export function AiPane() {
 
     return (
         <div>
-            <div className="mt-3 flex flex-col gap-3 border-t border-hairline py-4 sm:flex-row sm:items-center sm:gap-4">
-                <div className="flex-1">
-                    <div className="text-ui font-medium">Default model</div>
-                    <div className="mt-0.5 text-small text-secondary">
-                        The agent uses it unless you pick another in a chat.
+            <Card>
+                <div className="py-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+                        <div className="flex-1">
+                            <RowText
+                                label="Default model"
+                                help="The agent uses it unless you pick another in a chat."
+                            />
+                        </div>
+                        <ModelPicker
+                            label="Default model"
+                            value={agent?.model ?? null}
+                            models={list.models}
+                            failed={list.failed}
+                            loading={list.loading}
+                            unreachable={list.unreachable}
+                            onRetry={() => void list.reload()}
+                            onPick={(model) => void pick(model)}
+                        />
                     </div>
+                    {modelError === null ? null : (
+                        <p role="alert" className="mt-3 text-small text-danger">
+                            {modelError}
+                        </p>
+                    )}
+                    {list.unreachable && !list.loading ? (
+                        <p className="mt-3 text-small text-secondary">The list of models could not be loaded.</p>
+                    ) : null}
                 </div>
-                <ModelPicker
-                    label="Default model"
-                    value={agent?.model ?? null}
-                    models={list.models}
-                    failed={list.failed}
-                    loading={list.loading}
-                    unreachable={list.unreachable}
-                    onRetry={() => void list.reload()}
-                    onPick={(model) => void pick(model)}
-                />
-            </div>
-            {modelError === null ? null : (
-                <p role="alert" className="pb-3 text-small text-danger">
-                    {modelError}
-                </p>
-            )}
-            {list.unreachable && !list.loading ? (
-                <p className="pb-3 text-small text-secondary">The list of models could not be loaded.</p>
-            ) : null}
+            </Card>
 
             {keys && ai !== null ? (
                 <>
-                    <h3 className="mt-6 text-body font-semibold">API keys</h3>
-                    <p className="mt-1 text-ui text-secondary">
-                        Bring your own keys. Facedive does not charge for AI here.
-                    </p>
-                    <div className="mt-2 border-t border-hairline">
+                    <Card title="API keys" note="Bring your own keys. Facedive does not charge for AI here.">
                         {KEYED.map(({ id, note }) => (
                             <KeyRow
                                 key={id}
@@ -349,17 +133,20 @@ export function AiPane() {
                             />
                         ))}
                         {ai.localServer ? (
-                            <div className={ROW}>
-                                <RowLabel name={PROVIDER_NAMES.local} note="Set up by whoever runs this installation" />
+                            <div className={SETTING_ROW}>
+                                <RowText label={PROVIDER_NAMES.local} help="Set up by whoever runs this installation" />
+                                <div className="flex items-center">
+                                    <Chip tone="good">Connected</Chip>
+                                </div>
                             </div>
                         ) : null}
-                    </div>
+                    </Card>
                     <div role="status" aria-live="polite" className="sr-only">
                         {said}
                     </div>
                 </>
             ) : null}
-            <p className="mt-5 text-ui text-secondary">
+            <p className="mt-4 text-small text-secondary">
                 Chats, and the tasks and events the agent looks at, are sent to the provider you choose.
             </p>
         </div>

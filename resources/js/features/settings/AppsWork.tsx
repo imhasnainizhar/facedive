@@ -10,6 +10,7 @@ import { ago } from '@/features/connect/time';
 import { cleanName } from '@/lib/text';
 import { useCopy } from '@/lib/useCopy';
 import type { ListedReport } from '@/types';
+import { Card } from './kit';
 
 const TASK_WORDS =
     'Every hour, ask Facedive for due work with take_due_work, do it, then send the result back with finish_work. ' +
@@ -20,14 +21,13 @@ export function RepeatingTask({ say }: { say: Say }) {
     const { field, copy } = useCopy<HTMLTextAreaElement>(TASK_WORDS, 'Text', say);
 
     return (
-        <section aria-labelledby={`${id}-heading`}>
-            <h3 id={`${id}-heading`} className="mt-8 text-body font-semibold">
-                Let your app do planned runs
-            </h3>
-            <p className="mt-1 text-ui text-secondary">
-                A run planned "In my own app" waits until your app asks for it. Set up a repeating task in the app once.
-            </p>
-            <ol className="mt-2 flex list-decimal flex-col gap-2 pl-5 text-ui text-secondary">
+        <Card
+            title="Let your app do planned runs"
+            note={
+                'A run planned "In my own app" waits until your app asks for it. Set up a repeating task in the app once.'
+            }
+        >
+            <ol className="flex list-decimal flex-col gap-2 py-4 pl-5 text-ui text-secondary">
                 <li>Connect the app with the steps above.</li>
                 <li>
                     <label htmlFor={id}>
@@ -51,7 +51,7 @@ export function RepeatingTask({ say }: { say: Say }) {
                     two hours is shown as failed.
                 </li>
             </ol>
-        </section>
+        </Card>
     );
 }
 
@@ -64,22 +64,17 @@ function nextWords(nextAt: string | null, timeZone: string): string {
 }
 
 export function ReportedSchedules({ schedules, now, timeZone }: ListProps) {
-    const id = useId();
-
     return (
-        <section aria-labelledby={id}>
-            <h3 id={id} className="mt-8 text-body font-semibold">
-                Schedules your apps reported
-            </h3>
-            <p className="mt-1 text-ui text-secondary">
-                This list may not be complete, and it cannot be changed here. Change a schedule in its own app.
-            </p>
+        <Card
+            title="Schedules your apps reported"
+            note="This list may not be complete, and it cannot be changed here. Change a schedule in its own app."
+        >
             {schedules.length === 0 ? (
-                <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">No app has reported any.</p>
+                <p className="py-4 text-ui text-secondary">No app has reported any.</p>
             ) : (
-                <ul className="mt-2 border-t border-hairline">
+                <ul className="divide-y divide-hairline">
                     {schedules.map((schedule) => (
-                        <li key={schedule.id} className="border-b border-hairline py-3">
+                        <li key={schedule.id} className="py-3">
                             <p className="break-words text-ui font-medium">
                                 {cleanName(schedule.name, 'A schedule without a name')}
                             </p>
@@ -90,6 +85,6 @@ export function ReportedSchedules({ schedules, now, timeZone }: ListProps) {
                     ))}
                 </ul>
             )}
-        </section>
+        </Card>
     );
 }

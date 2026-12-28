@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
+import { cx } from '@/components/ui/cx';
+import { CARD } from './kit';
 
 /** What a settings pane shows until its data is there. */
 type Props = {
@@ -12,7 +14,7 @@ type Props = {
 
 export function PaneLoading({ failure, onRetry, children }: Props) {
     return (
-        <div className="mt-3 border-t border-hairline pt-5 text-ui text-secondary">
+        <div className={cx('mt-4 flex flex-col gap-4 p-4 text-ui text-secondary sm:px-5', CARD)}>
             {children}
             {failure === null ? (
                 <p role="status" className="flex items-center gap-2">

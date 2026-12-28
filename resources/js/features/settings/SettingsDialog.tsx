@@ -1,56 +1,26 @@
 import { usePage } from '@inertiajs/react';
+import { useEffect, useRef, useState } from 'react';
 import { CloseButton, Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
-import type { IconName } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
 import { PlanPane } from '@/features/billing/PlanPane';
 import { sectionShown } from '@/features/billing/access';
 import type { SharedProps } from '@/types';
-import { WaitingMark } from '@/features/connect/WaitingMark';
-import { AiPane } from './AiPane';
-import { AppsPane } from './AppsPane';
-import { RunsPane } from './RunsPane';
 import { AccountPane } from './AccountPane';
-import { MemoryPane } from './MemoryPane';
+import { AiPane } from './AiPane';
 import { AppearancePane } from './AppearancePane';
+import { AppsPane } from './AppsPane';
 import { ConnectionsPane } from './ConnectionsPane';
+import { MemoryPane } from './MemoryPane';
+import { RunsPane } from './RunsPane';
+import { SettingsNav } from './SettingsNav';
+import { UnsavedQuestion } from './UnsavedQuestion';
+import { FOCUS_RING } from './kit';
+import { SECTIONS } from './sections';
+import type { SettingsSection } from './sections';
+import { LeaveGuard, createLeaveGuard } from './unsaved';
 
-export type SettingsSection = 'appearance' | 'account' | 'plan' | 'ai' | 'memory' | 'runs' | 'apps' | 'connections';
-
-const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
-    { id: 'appearance', label: 'Appearance', icon: 'palette' },
-    { id: 'account', label: 'Account', icon: 'user' },
-    { id: 'plan', label: 'Plan', icon: 'card' },
-    { id: 'ai', label: 'AI models', icon: 'cpu' },
-    { id: 'memory', label: 'Memory', icon: 'book' },
-    { id: 'runs', label: 'Agent runs', icon: 'refresh' },
-    { id: 'apps', label: 'Connected apps', icon: 'plug' },
-    { id: 'connections', label: 'Connections', icon: 'plug' },
-];
-
-const TITLES: Record<SettingsSection, string> = {
-    appearance: 'Appearance',
-    account: 'Account',
-    plan: 'Plan',
-    ai: 'AI models',
-    memory: 'Memory',
-    runs: 'Agent runs',
-    apps: 'Connected apps',
-    connections: 'Connections',
-};
-
-export function sectionOf(url: string): SettingsSection {
-    const last = url.split('?')[0]?.split('/').pop();
-    return last === 'account' ||
-        last === 'plan' ||
-        last === 'ai' ||
-        last === 'memory' ||
-        last === 'runs' ||
-        last === 'apps' ||
-        last === 'connections'
-        ? last
-        : 'appearance';
-}
+export type { SettingsSection };
 
 type Props = { section: SettingsSection; onSection: (section: SettingsSection) => void; onClose: () => void };
 
@@ -58,76 +28,145 @@ type Props = { section: SettingsSection; onSection: (section: SettingsSection) =
 export function SettingsDialog({ section, onSection, onClose }: Props) {
     const { props } = usePage<SharedProps>();
     const { user, connections } = props;
+    const [listing, setListing] = useState(false);
+    const columns = useRef<HTMLDivElement>(null);
+    const heading = useRef<HTMLHeadingElement>(null);
+    const scroller = useRef<HTMLDivElement>(null);
+    const wanted = useRef<SettingsSection | null>(null);
+    const [asking, setAsking] = useState(false);
+    const shower = useRef<(section: SettingsSection | undefined) => void>(() => {});
+    const [guard] = useState(() => createLeaveGuard(setAsking, (section) => shower.current(section)));
+    const asker = useRef<Element | null>(null);
     // Whatever the address says, a section that is not listed is not shown.
-    const shown = (item: SettingsSection) => sectionShown(item, props);
-    const waiting = connections?.waiting ?? 0;
-    const sections = SECTIONS.filter((item) => shown(item.id));
-    const current = shown(section) ? section : 'appearance';
+    const sections = SECTIONS.filter((item) => sectionShown(item.id, props));
+    const current = sections.some((item) => item.id === section) ? section : 'appearance';
+    const entry = SECTIONS.find((item) => item.id === current);
+
+    useEffect(() => {
+        if (scroller.current !== null) scroller.current.scrollTop = 0;
+    }, [current]);
+
+    // After a switch or the back step, the control that had the focus may be gone or hidden.
+    useEffect(() => {
+        const active = document.activeElement;
+        const lost = active === document.body || (active instanceof HTMLElement && active.offsetParent === null);
+        const arrived = wanted.current === current;
+        if (arrived) wanted.current = null;
+        if (!lost && !arrived) return;
+        const target = listing
+            ? columns.current?.querySelector<HTMLElement>('nav [aria-current="page"]')
+            : heading.current;
+        target?.focus();
+    }, [current, listing]);
+
+    useEffect(() => {
+        shower.current = (section) => {
+            setListing(false);
+            if (section === undefined || section === current) return;
+            wanted.current = section;
+            onSection(section);
+        };
+    });
+
+    useEffect(() => () => guard.forget(), [guard]);
 
     if (user === null) return null;
 
+    function remember() {
+        if (!asking) asker.current = document.activeElement;
+    }
+
+    function keep() {
+        guard.keep();
+        const back = asker.current;
+        // Once what is under the question takes the focus again.
+        setTimeout(() => {
+            if (back instanceof HTMLElement && back.offsetParent !== null && back !== document.body) back.focus();
+            else heading.current?.focus();
+        }, 0);
+    }
+
+    /** Escape, the backdrop and Close. While the question is up they answer it with "Keep editing". */
+    function close() {
+        if (asking) return keep();
+        remember();
+        guard.leave(onClose);
+    }
+
+    function go(next: SettingsSection, focusHeading = false) {
+        const move = () => {
+            if (focusHeading) wanted.current = next;
+            setListing(false);
+            onSection(next);
+        };
+        if (next === current) return move();
+        remember();
+        guard.change(move);
+    }
+
+    function jump(next: SettingsSection) {
+        const here = next === current && !listing;
+        if (here) heading.current?.focus();
+        go(next, !here);
+    }
+
     return (
-        <Dialog open onClose={onClose} title="Settings" showTitle={false} size="lg">
-            <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-                <nav
-                    aria-label="Settings"
-                    className="flex flex-none flex-row flex-wrap gap-1 bg-sidebar p-2 sm:w-60 sm:flex-col sm:flex-nowrap sm:overflow-auto sm:px-2 sm:py-3"
-                >
-                    <div className="hidden px-2 pb-1.5 pt-1 text-small font-medium text-secondary sm:block">
-                        Account
-                    </div>
-                    <div className="hidden items-center gap-2.5 px-2 pb-3.5 pt-1.5 sm:flex">
-                        <span
-                            aria-hidden="true"
-                            className="grid size-7 flex-none place-items-center rounded-full bg-tint-brown text-ui font-semibold"
-                        >
-                            {user.name.slice(0, 1).toUpperCase()}
-                        </span>
-                        <span className="min-w-0">
-                            <span className="block truncate text-ui font-medium">{user.name}</span>
-                            <span className="block truncate text-small text-secondary">{user.email}</span>
-                        </span>
-                    </div>
-                    {sections.map((item) => (
-                        <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => onSection(item.id)}
-                            aria-current={item.id === current ? 'page' : undefined}
-                            className={cx(
-                                'flex h-[30px] flex-none items-center gap-2 whitespace-nowrap rounded-row px-2 text-left text-ui font-medium hover:bg-hover pointer-coarse:min-h-11',
-                                'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
-                                item.id === current ? 'bg-selected text-text' : 'text-secondary',
-                            )}
-                        >
-                            <Icon name={item.icon} />
-                            {item.label}
-                            {item.id === 'apps' && waiting > 0 ? <WaitingMark count={waiting} /> : null}
-                        </button>
-                    ))}
-                </nav>
-                <section
-                    aria-labelledby="settings-heading"
-                    className="relative min-w-0 flex-1 overflow-y-auto px-4 pb-10 pt-5 sm:px-10 sm:pt-7"
-                >
-                    <CloseButton onClose={onClose} className="absolute right-3 top-3" />
-                    <h2 id="settings-heading" className="text-heading">
-                        {TITLES[current]}
-                    </h2>
-                    <div hidden={current !== 'appearance'}>
-                        <AppearancePane />
-                    </div>
-                    <div hidden={current !== 'account'}>
-                        <AccountPane key={user.id} user={user} />
-                    </div>
-                    {current === 'plan' ? <PlanPane /> : null}
-                    {current === 'ai' ? <AiPane /> : null}
-                    {current === 'memory' ? <MemoryPane onPlan={() => onSection('plan')} /> : null}
-                    {current === 'runs' ? <RunsPane onSection={onSection} /> : null}
-                    {current === 'apps' ? <AppsPane onPlan={() => onSection('plan')} /> : null}
-                    {current === 'connections' ? <ConnectionsPane onPlan={() => onSection('plan')} /> : null}
-                </section>
-            </div>
+        <Dialog open onClose={close} title="Settings" showTitle={false} size="lg">
+            <LeaveGuard value={guard}>
+                <div ref={columns} inert={asking} className="flex min-h-0 flex-1 flex-col sm:flex-row">
+                    <CloseButton onClose={close} className="absolute right-3 top-3 z-20" />
+                    <SettingsNav
+                        sections={sections}
+                        current={current}
+                        waiting={connections?.waiting ?? 0}
+                        onChoose={go}
+                        onJump={jump}
+                        className={listing ? 'flex' : 'hidden sm:flex'}
+                    />
+                    <section
+                        aria-labelledby="settings-heading"
+                        className={cx('min-h-0 min-w-0 flex-1 flex-col', listing ? 'hidden sm:flex' : 'flex')}
+                    >
+                        <header className="flex-none border-b border-hairline px-4 pb-3 pt-3 sm:px-8 sm:pt-6">
+                            <button
+                                type="button"
+                                onClick={() => setListing(true)}
+                                className={cx(
+                                    '-ml-2 mb-1 inline-flex min-h-11 items-center gap-1 rounded-row px-2 text-ui font-medium text-secondary hover:bg-hover sm:hidden',
+                                    FOCUS_RING,
+                                )}
+                            >
+                                <Icon name="chevron-left" size={16} />
+                                All settings
+                            </button>
+                            <h2
+                                id="settings-heading"
+                                ref={heading}
+                                tabIndex={-1}
+                                className={cx('rounded-row pr-10 text-heading', FOCUS_RING)}
+                            >
+                                {entry?.label}
+                            </h2>
+                            <p className="mt-1 pr-10 text-ui text-secondary">{entry?.line}</p>
+                        </header>
+                        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-4 pb-10 sm:px-8">
+                            <div hidden={current !== 'appearance'}>
+                                <AppearancePane />
+                            </div>
+                            <div hidden={current !== 'account'}>
+                                <AccountPane key={user.id} user={user} />
+                            </div>
+                            {current === 'plan' ? <PlanPane /> : null}
+                            {current === 'ai' ? <AiPane /> : null}
+                            {current === 'memory' ? <MemoryPane onPlan={() => go('plan')} /> : null}
+                            {current === 'runs' ? <RunsPane onSection={go} /> : null}
+                            {current === 'apps' ? <AppsPane onPlan={() => go('plan')} /> : null}
+                            {current === 'connections' ? <ConnectionsPane onPlan={() => go('plan')} /> : null}
+                        </div>
+                    </section>
+                </div>
+            </LeaveGuard>
+            {asking ? <UnsavedQuestion onKeep={keep} onDiscard={() => guard.discard()} /> : null}
         </Dialog>
     );
 }

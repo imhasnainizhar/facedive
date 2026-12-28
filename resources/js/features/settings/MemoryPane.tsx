@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch';
+import { cx } from '@/components/ui/cx';
 import { billingWall, useNeedsPro } from '@/features/billing/access';
 import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
 import { isValidTimeZone, wallAt } from '@/features/calendar/zone';
@@ -13,17 +14,19 @@ import { MemoryRow } from '@/features/memory/MemoryRow';
 import { useMemorySettings } from '@/features/memory/useMemorySettings';
 import type { Memory, MemoryKind, SharedProps } from '@/types';
 import { PaneLoading } from './PaneLoading';
+import { CARD, Card, FOCUS_RING } from './kit';
 
-const GROUP = 'mt-2 border-t border-hairline';
 const ROW = 'border-b border-hairline py-3';
-const NOTE = 'mt-1 text-ui text-secondary';
 
 function Group({ title, empty, children }: { title: string; empty: string | null; children: ReactNode }) {
     return (
-        <>
-            <h3 className="mt-6 text-body font-semibold">{title}</h3>
-            {empty === null ? <ul className={GROUP}>{children}</ul> : <p className={NOTE}>{empty}</p>}
-        </>
+        <Card title={title}>
+            {empty === null ? (
+                <ul className="[&>li:last-child]:border-b-0">{children}</ul>
+            ) : (
+                <p className="py-4 text-ui text-secondary">{empty}</p>
+            )}
+        </Card>
     );
 }
 
@@ -81,24 +84,23 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
             <div
                 ref={top}
                 tabIndex={-1}
-                className="mt-3 flex flex-col border-t border-hairline focus-visible:outline-2 focus-visible:outline-accent-text"
+                className={cx('mt-4 flex flex-col divide-y divide-hairline px-4 py-1 sm:px-5', CARD, FOCUS_RING)}
             >
-                {basic ? <div className="pt-5">{needs}</div> : null}
+                {basic ? <div className="py-4">{needs}</div> : null}
                 {/* Without Pro a switch can only be turned off, so only one that is on is offered. */}
                 {!basic || data.learns ? (
-                    <>
+                    <div className="py-4">
                         <Switch
                             label="Learn from what I do here"
                             checked={data.learns}
                             loading={busy === 'learns'}
                             onChange={(on) => void settings.flip('learns', on)}
-                            className="pt-4"
                         />
-                        <p className={NOTE}>
+                        <p className="mt-1 text-small text-secondary">
                             From your chats, tasks, calendar and time online. Turning this off keeps what is already
                             remembered.
                         </p>
-                    </>
+                    </div>
                 ) : null}
                 {!basic || data.uses ? (
                     <Switch
@@ -106,11 +108,11 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                         checked={data.uses}
                         loading={busy === 'uses'}
                         onChange={(on) => void settings.flip('uses', on)}
-                        className="pt-4"
+                        className="py-4"
                     />
                 ) : null}
                 {basic ? null : (
-                    <ul className="mt-4 flex list-disc flex-col gap-1 pl-5 text-ui text-secondary">
+                    <ul className="flex list-disc flex-col gap-1 py-4 pl-5 text-small text-secondary">
                         <li>Memories are sent to the AI provider you chose with each message.</li>
                         <li>Learning from a chat makes one more small request to that provider.</li>
                         <li>
@@ -128,18 +130,18 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
                 </p>
             )}
 
-            {basic ? null : (
-                <div className="mt-5">
-                    {editing === NEW ? (
-                        <MemoryForm
-                            {...settings.formFor(NEW, { kind: 'preference', text: '', happenedOn: today })}
-                            submitLabel="Remember this"
-                        />
-                    ) : (
-                        <Button data-opens={NEW} onClick={() => settings.openForm(NEW)}>
-                            Add a memory
-                        </Button>
-                    )}
+            {basic ? null : editing === NEW ? (
+                <div className={cx('mt-4 p-4 sm:px-5', CARD)}>
+                    <MemoryForm
+                        {...settings.formFor(NEW, { kind: 'preference', text: '', happenedOn: today })}
+                        submitLabel="Remember this"
+                    />
+                </div>
+            ) : (
+                <div className="mt-4">
+                    <Button data-opens={NEW} onClick={() => settings.openForm(NEW)}>
+                        Add a memory
+                    </Button>
                 </div>
             )}
 
@@ -172,7 +174,9 @@ export function MemoryPane({ onPlan }: { onPlan: () => void }) {
             )}
 
             {data.memories.length === 0 && !data.online ? null : (
-                <DeleteAll busy={busy === 'all'} onDelete={settings.removeAll} say={settings.say} />
+                <div className={cx('mt-4 p-4 sm:px-5 [&>*]:mt-0', CARD)}>
+                    <DeleteAll busy={busy === 'all'} onDelete={settings.removeAll} say={settings.say} />
+                </div>
             )}
             <div role="status" aria-live="polite" className="sr-only">
                 {settings.said}

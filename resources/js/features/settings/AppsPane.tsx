@@ -3,229 +3,21 @@
 // Mounted when the shared prop `connections` is not null, and for a Basic person, who keeps what they had.
 
 import { usePage } from '@inertiajs/react';
-import { useId, useRef, useState } from 'react';
-import type { MouseEvent } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { FIELD_CLASSES } from '@/components/ui/TextField';
-import { cx } from '@/components/ui/cx';
 import { agentApi, notDeleted } from '@/features/agent/api';
-import { ChangeCard, changeWords } from '@/features/agent/ChangeCard';
-import { SayProvider, settledFocus, useStatus } from '@/features/agent/status';
-import type { Say } from '@/features/agent/status';
+import { changeWords } from '@/features/agent/ChangeCard';
+import { SayProvider, useStatus } from '@/features/agent/status';
 import { useNeedsPro } from '@/features/billing/access';
 import { NeedsPro } from '@/features/billing/NeedsPro';
-import { isLocalAddress } from '@/features/connect/address';
-import { connectApi } from '@/features/connect/api';
-import { ago } from '@/features/connect/time';
 import { useApps } from '@/features/connect/useApps';
-import type { Problem } from '@/features/connect/useApps';
 import { cleanName } from '@/lib/text';
-import { useCopy } from '@/lib/useCopy';
+import type { Change, Connection, SharedProps } from '@/types';
+import { Address, Steps } from './AppsConnect';
+import { ChangeList, ConnectionRow } from './AppsRows';
 import { RepeatingTask, ReportedSchedules } from './AppsWork';
-import { Confirm, useConfirm } from './Confirm';
 import { PaneLoading } from './PaneLoading';
-import type { AppChange, Change, Connection, SharedProps } from '@/types';
-
-const FOCUSABLE = 'focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text';
-const SECTION_HEADING = 'mt-8 text-body font-semibold';
-
-const STEPS: readonly { app: string; steps: readonly string[] }[] = [
-    {
-        app: 'Claude',
-        steps: [
-            'Open Settings, then Connectors, and choose to add a custom connector.',
-            'Paste the address above and confirm.',
-            'Claude opens Facedive. Check the app and the site it returns to, then press Allow.',
-        ],
-    },
-    {
-        app: 'ChatGPT',
-        steps: [
-            'Open Settings, then Apps. Adding an app by its address may need developer mode or a plan that allows it.',
-            'Add a custom app and paste the address above.',
-            'ChatGPT opens Facedive. Check the app and the site it returns to, then press Allow.',
-        ],
-    },
-];
-
-function Address({ address, say }: { address: string; say: Say }) {
-    const id = useId();
-    const { field, copy } = useCopy<HTMLInputElement>(address, 'Address', say);
-
-    return (
-        <div className="mt-3 border-t border-hairline pt-4">
-            <label htmlFor={id} className="text-ui font-medium">
-                Address
-            </label>
-            <p className="mt-0.5 text-small text-secondary">Paste this into the app you want to connect.</p>
-            <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                <input
-                    ref={field}
-                    id={id}
-                    readOnly
-                    value={address}
-                    onFocus={(event) => event.currentTarget.select()}
-                    spellCheck={false}
-                    className={cx(FIELD_CLASSES, 'min-w-0 sm:flex-1')}
-                />
-                <Button onClick={() => void copy()}>Copy address</Button>
-            </div>
-            {isLocalAddress(address) ? (
-                <p className="mt-2 text-small text-secondary">
-                    This address only works on this computer. Claude and ChatGPT reach Facedive from their own servers,
-                    so they need an address on the internet.
-                </p>
-            ) : null}
-        </div>
-    );
-}
-
-function Steps() {
-    return (
-        <div className="mt-6 flex flex-col gap-5">
-            {STEPS.map(({ app, steps }) => (
-                <section key={app} aria-label={`Connect ${app}`}>
-                    <h3 className="text-ui font-medium">{`In ${app}`}</h3>
-                    <ol className="mt-1.5 flex list-decimal flex-col gap-1 pl-5 text-ui text-secondary">
-                        {steps.map((step) => (
-                            <li key={step}>{step}</li>
-                        ))}
-                    </ol>
-                </section>
-            ))}
-            <p className="text-small text-secondary">
-                These steps follow what each company has published. Menu names change, and we have not yet tried them
-                with a real account.
-            </p>
-        </div>
-    );
-}
-
-function underWayWords(runs: number): string {
-    if (runs === 0) return '';
-    return runs === 1
-        ? ' It is still working on 1 run: that run will show as handed over, and no result will come.'
-        : ` It is still working on ${runs} runs: they will show as handed over, and no results will come.`;
-}
-
-type RowProps = {
-    connection: Connection;
-    now: number;
-    onAsk: () => void;
-    onEnded: (connection: Connection) => void;
-    say: Say;
-};
-
-function ConnectionRow({ connection, now, onAsk, onEnded, say }: RowProps) {
-    const name = cleanName(connection.name);
-    const [ending, setEnding] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const row = useRef<HTMLLIElement>(null);
-    const opener = useRef<HTMLButtonElement>(null);
-    const { asking, question, ask, keep } = useConfirm(() => opener.current, say);
-
-    async function end(event: MouseEvent<HTMLElement>) {
-        const pressed = event.currentTarget;
-        setEnding(true);
-        setError(null);
-        const result = await connectApi.disconnect(connection.id);
-        setEnding(false);
-        // Already gone counts as done: the person asked for it not to be connected.
-        if (result.ok || result.code === 'gone') {
-            onEnded(connection);
-            return;
-        }
-        setError(result.message);
-        settledFocus(
-            pressed,
-            () => row.current,
-            () => result.message,
-            say,
-        );
-    }
-
-    return (
-        <li
-            ref={row}
-            tabIndex={-1}
-            data-connection={connection.id}
-            className={cx('flex flex-col gap-2 border-b border-hairline py-4', FOCUSABLE)}
-        >
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-                <div className="min-w-0 flex-1">
-                    <p className="break-words text-ui font-medium">{name}</p>
-                    <p className="break-words text-small text-secondary">
-                        {`Returns to ${connection.host} · Connected ${ago(connection.connectedAt, now)} · `}
-                        {connection.lastUsedAt === null
-                            ? 'Not used yet'
-                            : `Last used ${ago(connection.lastUsedAt, now)}`}
-                    </p>
-                </div>
-                {asking ? null : (
-                    <Button
-                        ref={opener}
-                        aria-label={`Disconnect ${name}`}
-                        onClick={(event) => {
-                            ask(event);
-                            onAsk();
-                        }}
-                    >
-                        Disconnect
-                    </Button>
-                )}
-            </div>
-            {asking ? (
-                <Confirm
-                    ref={question}
-                    label={`Disconnect ${name}?`}
-                    question={`Disconnect this app? It loses access from its next request.${underWayWords(connection.workUnderWay)} What it changed stays, and you can still undo it.`}
-                    confirmLabel="Disconnect"
-                    confirmName={`Disconnect ${name}, confirm`}
-                    busy={ending}
-                    onConfirm={(event) => void end(event)}
-                    onKeep={(event) => {
-                        setError(null);
-                        keep(event);
-                    }}
-                />
-            ) : null}
-            {error === null ? null : (
-                <p role="alert" className="text-small text-danger">
-                    {error}
-                </p>
-            )}
-        </li>
-    );
-}
-
-type ChangesProps = {
-    changes: readonly AppChange[];
-    now: number;
-    refused: Record<string, string>;
-    problem: Problem | null;
-    onUndo: (change: Change) => Promise<void>;
-    onAnswer: (change: Change, remove: boolean) => Promise<void>;
-};
-
-function ChangeList({ changes, now, refused, problem, onUndo, onAnswer }: ChangesProps) {
-    return (
-        <ul className="mt-2 flex flex-col gap-3">
-            {changes.map((change) => (
-                <li key={change.id} data-change={change.id} className="flex flex-col gap-1">
-                    <p className="break-words text-small text-secondary">
-                        {`${cleanName(change.app)} · ${ago(change.at, now)}`}
-                    </p>
-                    <ChangeCard change={change} refusal={refused[change.id]} onUndo={onUndo} onAnswer={onAnswer} />
-                    {problem?.id !== change.id ? null : (
-                        <p role="alert" className="text-small text-danger">
-                            {problem.message}
-                        </p>
-                    )}
-                </li>
-            ))}
-        </ul>
-    );
-}
+import { Card } from './kit';
 
 export function AppsPane({ onPlan }: { onPlan: () => void }) {
     const basic = useNeedsPro();
@@ -273,9 +65,7 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
         );
     }
 
-    const needs = basic ? (
-        <NeedsPro feature="apps" onSeePlan={onPlan} className="mt-3 border-t border-hairline pt-5" />
-    ) : null;
+    const needs = basic ? <NeedsPro feature="apps" onSeePlan={onPlan} /> : null;
 
     if (apps === null) {
         return (
@@ -298,36 +88,37 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
     return (
         <SayProvider value={say}>
             <div ref={pane}>
-                {needs ?? (
+                {basic ? (
+                    <Card>
+                        <div className="py-4">{needs}</div>
+                    </Card>
+                ) : (
                     <>
-                        <Address address={apps.address} say={say} />
-                        <Steps />
+                        <Card>
+                            <Address address={apps.address} say={say} />
+                            <Steps />
+                        </Card>
                         <RepeatingTask say={say} />
                     </>
                 )}
 
                 {apps.asked.length === 0 ? null : (
-                    <section aria-labelledby="apps-asked">
-                        <h3 id="apps-asked" className={SECTION_HEADING}>
-                            {`Waiting for your answer (${apps.asked.length})`}
-                        </h3>
-                        <p className="mt-1 text-ui text-secondary">
-                            An app can only ask. Nothing is deleted until you say so.
-                        </p>
+                    <Card
+                        id="apps-asked"
+                        title={`Waiting for your answer (${apps.asked.length})`}
+                        note="An app can only ask. Nothing is deleted until you say so."
+                    >
                         <ChangeList changes={apps.asked} {...decided} />
-                    </section>
+                    </Card>
                 )}
 
-                <section aria-labelledby="apps-connected" tabIndex={-1} className={FOCUSABLE}>
-                    <h3 id="apps-connected" className={SECTION_HEADING}>
-                        Connected apps
-                    </h3>
+                <Card id="apps-connected" title="Connected apps" refocusWhenEmptied>
                     {apps.connections.length === 0 ? (
-                        <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
+                        <p className="py-4 text-ui text-secondary">
                             {basic ? 'No app is connected.' : 'No app is connected. Follow the steps above to add one.'}
                         </p>
                     ) : (
-                        <ul className="mt-2 border-t border-hairline">
+                        <ul className="divide-y divide-hairline">
                             {apps.connections.map((connection) => (
                                 <ConnectionRow
                                     key={connection.id}
@@ -340,16 +131,13 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
                             ))}
                         </ul>
                     )}
-                </section>
+                </Card>
 
                 <ReportedSchedules schedules={apps.reported} now={now} timeZone={page.props.user?.timezone ?? 'UTC'} />
 
-                <section aria-labelledby="apps-changes">
-                    <h3 id="apps-changes" className={SECTION_HEADING}>
-                        Changes by apps
-                    </h3>
+                <Card id="apps-changes" title="Changes by apps">
                     {apps.changes.length === 0 ? (
-                        <p className="mt-2 border-t border-hairline pt-4 text-ui text-secondary">
+                        <p className="py-4 text-ui text-secondary">
                             {basic
                                 ? 'Nothing yet.'
                                 : 'Nothing yet. What connected apps add or change shows up here, newest first, with Undo.'}
@@ -358,12 +146,12 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
                         <ChangeList changes={apps.changes} {...decided} />
                     )}
                     {moreFailure === null ? null : (
-                        <p role="alert" className="mt-3 text-small text-danger">
+                        <p role="alert" className="py-3 text-small text-danger">
                             {moreFailure}
                         </p>
                     )}
                     {apps.more === null ? null : (
-                        <div className="mt-4">
+                        <div className="py-4">
                             <Button
                                 loading={loadingMore}
                                 onClick={() => void more().then((shown) => shown && say('More changes shown'))}
@@ -372,7 +160,7 @@ export function AppsPane({ onPlan }: { onPlan: () => void }) {
                             </Button>
                         </div>
                     )}
-                </section>
+                </Card>
 
                 <div role="status" aria-live="polite" className="sr-only">
                     {said}
