@@ -1,6 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import { AppShell } from '@/components/shell/AppShell';
-import { SettingsDialog, sectionOf } from '@/features/settings/SettingsDialog';
+import { SettingsDialog } from '@/features/settings/SettingsDialog';
+import { sectionOf } from '@/features/settings/sections';
 
 /** A direct link to one settings section; opened from inside the app, the dialog sits over the current page instead. */
 export default function Settings() {
@@ -8,7 +9,7 @@ export default function Settings() {
 
     return (
         <>
-            <AppShell current="settings" title="Settings" icon="settings">
+            <AppShell current="settings" title="Settings">
                 <div />
             </AppShell>
             <SettingsDialog

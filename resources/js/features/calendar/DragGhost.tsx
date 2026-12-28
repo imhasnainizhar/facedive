@@ -1,12 +1,13 @@
-// Laid out by buildWeek, so an event over midnight shows both of its parts.
+// A ghost is laid out by buildWeek, so an event over midnight shows both of its parts.
 
 import { cx } from '@/components/ui';
 import { isWholeDay, verticalOf } from './blocks';
-import { clock, weekStartOf } from './dates';
+import { clock, durationLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import type { Subject } from './drag';
 import { buildWeek } from './placement';
 import type { DayColumn, DayItem } from './placement';
+import type { Part } from './select';
 
 export type Ghosts = ReadonlyMap<IsoDate, DayColumn>;
 
@@ -59,5 +60,29 @@ export function GhostChip({ item }: { item: DayItem }) {
                 {time === null ? null : <span className="shrink-0 tabular-nums text-text">{time}</span>}
             </div>
         </li>
+    );
+}
+
+export function RangeBlock({ part, length, live }: { part: Part; length: number; live: boolean }) {
+    const { startMinute, endMinute } = part;
+    const { top, height } = verticalOf(part);
+    const short = height < TWO_LINES_PX;
+    return (
+        <div
+            aria-hidden="true"
+            data-testid="range-block"
+            className={cx(
+                SURFACE,
+                'absolute inset-x-0.5 z-[5] flex px-1.5 tabular-nums transition-transform duration-[240ms] ease-[cubic-bezier(.16,1,.3,1)] motion-reduce:transition-none',
+                short ? 'items-center gap-1.5' : 'flex-col py-[3px]',
+                live && 'motion-safe:scale-x-[1.03]',
+            )}
+            style={{ top, height }}
+        >
+            <span className="shrink-0 font-medium text-text">
+                {clock(startMinute)}–{clock(endMinute)}
+            </span>
+            <span className="truncate text-secondary">{durationLabel(length)}</span>
+        </div>
     );
 }

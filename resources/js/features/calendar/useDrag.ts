@@ -1,16 +1,30 @@
-// Mouse and pen only, so a finger still scrolls (BH-CAL-15). Nothing is a drag until the pointer has moved, so a press
-// still opens the item.
+// Mouse and pen only, so a finger still scrolls (BH-CAL-15, 17). Nothing is a drag until the pointer has moved, so a
+// press still opens the item, or a new one on empty time.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useToast } from '@/components/ui';
-import { rebased, subjectOf } from './drag';
+import { isSame, rebased, subjectOf } from './drag';
 import type { Drop, Grab, Subject } from './drag';
-import { grabbed, startDrag } from './gesture';
+import { grabbed, itemAt, pressedSlot, rangeAt, startDrag } from './gesture';
 import type { Dragging, Gesture, Options } from './gesture';
+import { selectedRange } from './select';
+import type { Range } from './select';
+import { prefersReducedMotion } from '@/lib/motion';
+
+function settle(items: NodeListOf<Element> | undefined) {
+    if (prefersReducedMotion()) return;
+    items?.forEach((item) =>
+        item.animate([{ transform: 'scale(1.03)' }, { transform: 'scale(1)' }], {
+            duration: 240,
+            easing: 'cubic-bezier(.16,1,.3,1)',
+        }),
+    );
+}
 
 type DragOptions = Options & {
     onDrop: (drop: Drop, mode: Grab['mode'], boxes: readonly DOMRect[]) => void;
+    onSelect: (range: Range) => void;
 };
 
 export function useDrag(options: DragOptions) {
@@ -18,6 +32,7 @@ export function useDrag(options: DragOptions) {
     latest.current = options;
     const toast = useToast();
     const [dragging, setDragging] = useState<Dragging | null>(null);
+    const [selecting, setSelecting] = useState<Range | null>(null);
     const gesture = useRef<Gesture | null>(null);
     /** The height of the day heads as last laid out, while a drag is on. */
     const headsHeight = useRef<number | null>(null);
@@ -75,10 +90,10 @@ export function useDrag(options: DragOptions) {
         // An event over midnight is drawn in two parts, and either may be the one held.
         const held = document.activeElement?.closest(key) != null;
         onDrop(drop, grab.mode, boxes);
-        if (!held) return;
-        // On another day the item is a new element, and the focus went with the old one.
         window.requestAnimationFrame(() => {
-            if (document.activeElement !== document.body) return;
+            settle(scroller.current?.querySelectorAll(key));
+            // On another day the item is a new element, and the focus went with the old one.
+            if (!held || document.activeElement !== document.body) return;
             scroller.current?.querySelector<HTMLElement>(`${key} > button`)?.focus({ preventScroll: true });
         });
     }
@@ -89,18 +104,37 @@ export function useDrag(options: DragOptions) {
         if (!isPrimary || button !== 0 || (pointerType !== 'mouse' && pointerType !== 'pen')) return;
         if (area === null || !(target instanceof Element)) return;
         gesture.current?.stop();
+        const options = () => latest.current;
+        const onStop = () => (gesture.current = null);
         const grab = grabbed(latest.current, target, clientX, clientY);
-        if (grab === null) return;
+        if (grab !== null) {
+            gesture.current = startDrag({
+                first: grab.subject,
+                at: itemAt(grab, options),
+                press,
+                area,
+                options,
+                onShow: (subject) => show(subject && { subject, mode: grab.mode }),
+                onDrop: (shown, boxes) => {
+                    if (!isSame(grab.subject, shown)) land(grab, shown, boxes);
+                },
+                onStop,
+            });
+            return;
+        }
+        const anchor = pressedSlot(latest.current, target, clientX, clientY);
+        if (anchor === null) return;
         gesture.current = startDrag({
-            grab,
+            first: selectedRange(anchor, anchor.minute),
+            at: rangeAt(anchor, options),
             press,
             area,
-            options: () => latest.current,
-            onShow: show,
-            onDrop: (shown, boxes) => land(grab, shown, boxes),
-            onStop: () => (gesture.current = null),
+            options,
+            onShow: setSelecting,
+            onDrop: (range) => latest.current.onSelect(range),
+            onStop,
         });
     }
 
-    return { dragging, onPointerDown };
+    return { dragging, selecting, onPointerDown };
 }

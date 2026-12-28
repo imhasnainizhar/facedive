@@ -33,7 +33,7 @@ export function TaskCheckbox({
                 aria-hidden="true"
                 className={cx(
                     'grid place-items-center rounded-check',
-                    done ? 'bg-accent-fill' : 'shadow-[inset_0_0_0_1.5px_rgb(255_255_255/0.65)]',
+                    done ? 'bg-accent-fill text-accent-on' : 'shadow-[inset_0_0_0_1.5px_rgb(255_255_255/0.65)]',
                     boxClassName ?? 'size-3.5',
                 )}
             >
@@ -43,7 +43,7 @@ export function TaskCheckbox({
                         height="10"
                         viewBox="0 0 16 16"
                         fill="none"
-                        stroke="#fff"
+                        stroke="currentColor"
                         strokeWidth="2.6"
                         strokeLinecap="round"
                         strokeLinejoin="round"

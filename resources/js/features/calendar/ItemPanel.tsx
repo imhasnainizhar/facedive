@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Icon, cx } from '@/components/ui';
 import { useNeedsPro } from '@/features/billing/access';
@@ -10,6 +10,8 @@ import type { Draft, FormErrors, FormValues } from './form';
 import { KINDS } from './kinds';
 import type { ItemKind, ItemOf } from './kinds';
 import { GoogleSource, KIND_ROWS } from './rows';
+import { rangeOf } from './select';
+import type { Range } from './select';
 import type { Event, Limit } from '@/types';
 
 type Props = {
@@ -22,6 +24,7 @@ type Props = {
     onSubmit: (draft: Draft, values: FormValues, seen: Event | null) => Promise<Outcome>;
     onDelete: () => void;
     onClose: () => void;
+    onRange: (range: Range | null) => void;
     /** A save was refused after this panel had gone. */
     onRefusedLate: (draft: Draft, title: string) => void;
     /** What stands under the form and saves on its own: a task's files. `seePlan` leaves for the plan, keeping the draft. */
@@ -98,6 +101,7 @@ export function PanelShell({ label, onClose, header, children }: ShellProps) {
     return (
         <div
             ref={panel}
+            data-side-panel
             role="dialog"
             aria-label={label}
             tabIndex={-1}
@@ -123,7 +127,8 @@ export function PanelShell({ label, onClose, header, children }: ShellProps) {
 }
 
 export function ItemPanel(props: Props) {
-    const { draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRefusedLate, onSeePlan, below } = props;
+    const { draft, timeZone, today, limit, onSubmit, onDelete, onClose, onRange, onRefusedLate, onSeePlan, below } =
+        props;
     const needsPro = useNeedsPro();
     const { target } = draft;
     const creating = target.mode === 'create';
@@ -150,6 +155,9 @@ export function ItemPanel(props: Props) {
             : { ...EMPTY_VALUES, ...target.seed }),
         ...edits,
     };
+    const range = creating ? rangeOf(kind, values) : null;
+    // Before the paint, so the grid never shows the range of a moment ago.
+    useLayoutEffect(() => onRange(range), [range?.date, range?.startMinute, range?.durationMinutes]);
 
     useEffect(() => {
         if (!readOnly) titleBox.current?.focus();

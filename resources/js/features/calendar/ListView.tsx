@@ -43,31 +43,31 @@ function Row({ task, onOpen, onToggle }: { task: Task } & Pick<Props, 'onOpen' |
             <button
                 type="button"
                 onClick={() => onOpen(task)}
-                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-1 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-1 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text @max-xl:flex-col @max-xl:justify-center @max-xl:gap-0.5 @xl:items-center @xl:gap-2 pointer-coarse:min-h-11"
             >
                 <span
                     title={task.title}
                     className={cx(
-                        'line-clamp-2 min-w-0 wrap-anywhere md:flex-1',
+                        'line-clamp-2 min-w-0 wrap-anywhere @xl:flex-1',
                         done ? 'text-secondary line-through' : 'text-text',
                     )}
                 >
                     {task.title}
                 </span>
                 {day === '' && task.tag === null ? null : (
-                    <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary md:hidden">
+                    <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary @xl:hidden">
                         {[day, time, length].map((text) => (text === '' ? null : <span key={text}>{text}</span>))}
                         {tag}
                     </span>
                 )}
-                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
+                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary @xl:block">
                     {day}
                 </span>
-                <span className="hidden w-12 shrink-0 tabular-nums text-secondary md:block">{time}</span>
-                <span className="hidden w-[84px] shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
+                <span className="hidden w-12 shrink-0 tabular-nums text-secondary @xl:block">{time}</span>
+                <span className="hidden w-[84px] shrink-0 whitespace-nowrap tabular-nums text-secondary @xl:block">
                     {length}
                 </span>
-                <span className="hidden w-24 shrink-0 md:block">{tag}</span>
+                <span className="hidden w-24 shrink-0 @xl:block">{tag}</span>
             </button>
         </li>
     );
@@ -85,15 +85,15 @@ function ReportedListRow({
             <button
                 type="button"
                 onClick={() => onOpen(schedule)}
-                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text @max-xl:flex-col @max-xl:justify-center @max-xl:gap-0.5 @xl:items-center @xl:gap-2 pointer-coarse:min-h-11"
             >
-                <span className="flex min-w-0 items-center gap-2 md:flex-1">
+                <span className="flex min-w-0 items-center gap-2 @xl:flex-1">
                     <Icon name={REPORTED_KIND.icon} size={14} className="shrink-0 text-text/80" />
                     <span className="min-w-0 wrap-anywhere text-text">{REPORTED_KIND.words(schedule)}</span>
                 </span>
-                <span className="flex gap-2.5 text-small tabular-nums text-secondary md:text-ui">
-                    <span className="md:w-24">{shortDate(date)}</span>
-                    <span className="md:w-12">{clock(minute)}</span>
+                <span className="flex gap-2.5 text-small tabular-nums text-secondary @xl:text-ui">
+                    <span className="@xl:w-24">{shortDate(date)}</span>
+                    <span className="@xl:w-12">{clock(minute)}</span>
                 </span>
             </button>
         </li>
@@ -143,24 +143,24 @@ function RunListRow({ row: { run, date, minute }, onOpen }: { row: RunRow; onOpe
             <button
                 type="button"
                 onClick={() => onOpen(run)}
-                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text max-md:flex-col max-md:justify-center max-md:gap-0.5 md:items-center md:gap-2 pointer-coarse:min-h-11"
+                className="flex min-h-[34px] min-w-0 flex-1 rounded-row py-1 pl-2 pr-2 text-left text-ui focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text @max-xl:flex-col @max-xl:justify-center @max-xl:gap-0.5 @xl:items-center @xl:gap-2 pointer-coarse:min-h-11"
             >
-                <span className="flex min-w-0 items-center gap-2 md:flex-1">
+                <span className="flex min-w-0 items-center gap-2 @xl:flex-1">
                     <RunMark run={run} size={14} />
                     <span title={run.title} className="line-clamp-2 min-w-0 wrap-anywhere text-text">
                         {run.title}
                     </span>
                 </span>
-                <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary md:hidden">
+                <span className="flex flex-wrap items-center gap-x-2.5 text-small tabular-nums text-secondary @xl:hidden">
                     <span>{shortDate(date)}</span>
                     <span>{clock(minute)}</span>
                     <span>{word}</span>
                 </span>
-                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary md:block">
+                <span className="hidden w-24 shrink-0 whitespace-nowrap tabular-nums text-secondary @xl:block">
                     {shortDate(date)}
                 </span>
-                <span className="hidden w-12 shrink-0 tabular-nums text-secondary md:block">{clock(minute)}</span>
-                <span className="hidden w-28 shrink-0 whitespace-nowrap text-secondary md:block">{word}</span>
+                <span className="hidden w-12 shrink-0 tabular-nums text-secondary @xl:block">{clock(minute)}</span>
+                <span className="hidden w-28 shrink-0 whitespace-nowrap text-secondary @xl:block">{word}</span>
             </button>
         </li>
     );
@@ -226,7 +226,7 @@ export function ListView({
         );
 
     return (
-        <div className="mt-3 flex flex-col gap-3.5 pb-8">
+        <div className="@container mt-3 flex flex-col gap-3.5 pb-8">
             {groups.map((group) => {
                 const open = !closed.has(group.key);
                 return (
