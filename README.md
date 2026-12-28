@@ -82,6 +82,6 @@ Tests use the `facedive_test` database and give every test its own copy, so they
 
 ## License
 
-Facedive is open source under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You can run it, change it and share it. If you run a changed version for other people over a network, you must offer them its source.
+Facedive is open source under the [MIT License](LICENSE).
 
 Copyright (C) 2026 Hasnain Izhar

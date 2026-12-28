@@ -15,6 +15,6 @@ Rev: 2 | Updated: 2026-12-26
 - BH-ACC-11 Asking for a password reset gives the same answer whether or not the email has an account.
 - BH-ACC-12 A signed-out person who opens the site sees the landing page. A signed-in person sees their calendar.
 - BR-ACC-13 A person's time zone is taken from their browser at sign-up and can be changed in settings. `ASSUMED 2026-12-26`
-- BR-ACC-14 Facedive is open source under the AGPL-3.0 licence, self-host and platform alike. (U-32; the choice of licence is `ASSUMED 2026-12-26`)
+- BR-ACC-14 Facedive is open source under the MIT licence, self-host and platform alike.
 - BH-ACC-15 Every running copy links to its source. `DEFERRED 2026-12-26` until the repository is public.
 - Sign in with Google. `DEFERRED 2026-12-26` until Google credentials exist.
