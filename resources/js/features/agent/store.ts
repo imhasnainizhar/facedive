@@ -29,6 +29,8 @@ export type AgentView = {
     /** The model the person chose for the next message; null leaves it to the chat's own. */
     picked: Model | null;
     isOpen: boolean;
+    shrunk: boolean;
+    unread: boolean;
     /** The answer of this person that runs, in whichever chat; null when none is known. */
     runningId: string | null;
     /** What the panel says above the message box when a send, retry, stop, chat or model action failed. */
@@ -47,11 +49,15 @@ const EMPTY: AgentView = {
     sending: false,
     picked: null,
     isOpen: false,
+    shrunk: false,
+    unread: false,
     runningId: null,
     problem: null,
     problemCode: null,
     refused: {},
 };
+
+const SHOWN = { isOpen: true, shrunk: false, unread: false } as const;
 
 export const isRunning = (turns: readonly Turn[]): boolean => turns.some((turn) => turn.status === 'running');
 
@@ -270,6 +276,7 @@ export function createAgent({
     function receive(seen: Turn) {
         if (closed) return;
         const turn = accept(seen);
+        if (state.shrunk && state.runningId === turn.id && turn.status !== 'running') set({ unread: true });
         set({ ...running(turn), ...(state.chat?.id === turn.chatId ? { turns: upsert(state.turns, turn) } : {}) });
         reach(turn.parts);
     }
@@ -415,7 +422,7 @@ export function createAgent({
     async function planWeek(weekStart: string): Promise<void> {
         if (closed) return;
         touched = true;
-        set({ isOpen: true, problem: null });
+        set({ ...SHOWN, problem: null });
         void start();
         if (state.sending) return;
         const view = views;
@@ -582,17 +589,21 @@ export function createAgent({
             },
             open: () => {
                 if (closed) return;
-                set({ isOpen: true });
+                set(SHOWN);
                 void (starting === 'loaded' ? refresh() : start());
             },
             /** Opens the panel for a person whose plan has no agent: the old chats are read, to read and delete. */
             show: () => {
                 if (closed) return;
-                set({ isOpen: true });
+                set(SHOWN);
                 void start();
             },
+            /** Puts the agent away as a pill; what runs and what was typed stay. */
+            shrink: () => {
+                if (!closed) set({ shrunk: true });
+            },
             close: () => {
-                if (!closed) set({ isOpen: false });
+                if (!closed) set({ isOpen: false, shrunk: false, unread: false });
             },
         },
         /** The person is gone: nothing more is sent, shown or kept. */

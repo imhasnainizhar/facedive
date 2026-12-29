@@ -116,7 +116,10 @@ export function Composer({ agent, inputRef }: Props) {
                         aria-label="Send"
                         aria-disabled={!ready}
                         aria-describedby={ready ? undefined : reasonId}
-                        className={cx(ICON_BUTTON, ready && 'bg-white/[.14] text-text')}
+                        className={cx(
+                            ICON_BUTTON,
+                            ready && 'bg-accent-fill text-accent-on hover:bg-accent-fill hover:text-accent-on',
+                        )}
                     >
                         {agent.sending ? <Spinner /> : <Icon name="arrow-up" size={16} />}
                     </button>

@@ -3,17 +3,22 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
+import { buttonClasses } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { cx } from '@/components/ui/cx';
 import { MoneyLine, useMoneyRefresh } from '@/features/billing/MoneyLine';
 import { NeedsPro, PlanNotice } from '@/features/billing/NeedsPro';
 import { billingWall, useAsksForKeys, useNeedsPro } from '@/features/billing/access';
+import { prefersReducedMotion } from '@/lib/motion';
 import { ITEM_PANEL_FLAG, isComposing } from '../calendar/ItemPanel';
 import { AgentButton } from './AgentButton';
+import { AgentWindow } from './AgentWindow';
 import { announcementOf } from './announcement';
 import { ChatList } from './ChatList';
 import { Composer, ICON_BUTTON } from './Composer';
+import { ITEM_PANEL_ATTRIBUTE } from './itemPanelAttribute';
 import { isOpening, wasClosed } from './opening';
+import { pillOf } from './pill';
 import { SayProvider, useStatus } from './status';
 import type { Say } from './status';
 import { TurnView } from './TurnView';
@@ -91,21 +96,25 @@ type NotReadyProps = { onSettings: () => void; linkRef: RefObject<HTMLAnchorElem
 function NotReady({ onSettings, linkRef }: NotReadyProps) {
     // There is nothing for the person to add on the platform.
     const keys = useAsksForKeys();
-    if (!keys) return <p className="text-ui">The agent is not available right now.</p>;
     return (
-        <div className="flex flex-col items-start gap-1">
-            <p className="text-ui">The agent needs a model to talk to: add a key or a local model.</p>
-            <a
-                ref={linkRef}
-                href="/settings/ai"
-                onClick={(event) => {
-                    event.preventDefault();
-                    onSettings();
-                }}
-                className="-mx-1 inline-flex min-h-7 items-center rounded-row px-1 text-ui text-accent-text underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent-text pointer-coarse:min-h-11"
-            >
-                Settings &gt; AI models
-            </a>
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+            <Icon name="sparkles" size={20} className="text-secondary" />
+            <p className="text-ui">
+                {keys ? 'The agent needs a model to talk to.' : 'The agent is not available right now.'}
+            </p>
+            {keys ? (
+                <a
+                    ref={linkRef}
+                    href="/settings/ai"
+                    onClick={(event) => {
+                        event.preventDefault();
+                        onSettings();
+                    }}
+                    className={buttonClasses({ variant: 'primary' })}
+                >
+                    Add a model
+                </a>
+            ) : null}
         </div>
     );
 }
@@ -158,9 +167,19 @@ function Body({ agent, ready, view, onView, onSettings, linkRef, inputRef, onPla
     ));
 }
 
-type PanelProps = { agent: Agent; ready: boolean; onSettings: () => void; onPlan: () => void };
+type PanelProps = {
+    agent: Agent;
+    ready: boolean;
+    onSettings: () => void;
+    onPlan: () => void;
+    panelRef: RefObject<HTMLElement | null>;
+    buttonRef: RefObject<HTMLButtonElement | null>;
+    behind: RefObject<HTMLElement | null>;
+    /** Closed or shrunk, and only still here while it goes back into its button. */
+    leaving: boolean;
+};
 
-function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
+function Panel({ agent, ready, onSettings, onPlan, panelRef, buttonRef, behind, leaving }: PanelProps) {
     const needsPro = useNeedsPro();
     const seePro = useRef<HTMLButtonElement>(null);
     const [view, setView] = useState<'chat' | 'chats'>(needsPro ? 'chats' : 'chat');
@@ -173,6 +192,8 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
     const wasList = useRef(false);
     const [said, say] = useStatus();
     const inset = useKeyboardInset(true);
+    const opening = useRef(false);
+    const left = useRef(false);
     const close = agent.close;
     const wall = billingWall(agent.problemCode);
     // The chat already says the money is gone, with its own button.
@@ -189,8 +210,17 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
 
     // The cursor goes where the person types when they open the panel, not when the next page draws it again.
     useEffect(() => {
-        if (isOpening()) (needsPro ? seePro.current : ready ? input.current : link.current)?.focus();
-    }, [ready, needsPro]);
+        if (leaving) {
+            left.current = true;
+            return;
+        }
+        // Opened again before it had gone: that is the person opening it too.
+        if (left.current) opening.current = isOpening();
+        left.current = false;
+        if (!opening.current) return;
+        opening.current = false;
+        (needsPro ? seePro.current : ready ? input.current : link.current)?.focus({ preventScroll: true });
+    }, [ready, needsPro, leaving]);
 
     useEffect(() => {
         if (view === 'chat' && wasList.current) (needsPro ? chatsButton.current : input.current)?.focus();
@@ -209,6 +239,7 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
 
     // Escape closes the panel wherever the focus is, unless something on top of it takes the key first.
     useEffect(() => {
+        if (leaving) return;
         const besideItemPanel = new WeakSet<Event>();
         // Taken before the item panel's own handler can close it and remove its flag.
         const note = (event: Event) => {
@@ -227,7 +258,7 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
             document.removeEventListener('keydown', note, true);
             document.removeEventListener('keydown', onKey);
         };
-    }, [close]);
+    }, [close, leaving]);
 
     useLayoutEffect(() => {
         stick.current = true;
@@ -253,51 +284,47 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
     }
 
     return (
-        <aside
-            aria-label="Agent"
-            tabIndex={-1}
-            onKeyDown={onKeyDown}
-            style={{ '--kb': `${inset}px` } as React.CSSProperties}
-            className={cx(
-                // Beside the item panel where there is room; elsewhere over it while the person is in this one.
-                'absolute bottom-20 right-[var(--agent-right)] z-20 md:focus-within:z-40 flex w-[380px] max-w-[calc(100%-2rem)] flex-col rounded-panel bg-popover text-text shadow-float outline-none',
-                'max-h-[min(600px,calc(100%-6rem))]',
-                'max-md:inset-x-0 max-md:bottom-[var(--kb)] max-md:top-[var(--topbar-height)] max-md:w-auto max-md:max-w-none max-md:max-h-none max-md:rounded-none',
-            )}
-        >
-            <SayProvider value={say}>
-                <div className="flex h-11 flex-none items-center gap-1 pl-3.5 pr-2">
-                    <Icon name="sparkles" size={16} className="flex-none" />
-                    <h2 className="flex-1 text-ui font-semibold">Agent</h2>
-                    {ready ? (
-                        <button
-                            type="button"
-                            aria-label="New chat"
-                            className={ICON_BUTTON}
-                            onClick={() => {
-                                agent.newChat();
-                                setView('chat');
-                            }}
-                        >
-                            <Icon name="compose" size={16} />
-                        </button>
-                    ) : null}
-                    {ready || oldChats ? (
-                        <button
-                            ref={chatsButton}
-                            type="button"
-                            aria-label="Chats"
-                            aria-pressed={view === 'chats'}
-                            className={ICON_BUTTON}
-                            onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
-                        >
-                            <Icon name="history" size={16} />
-                        </button>
-                    ) : null}
-                    <button type="button" aria-label="Close agent" className={ICON_BUTTON} onClick={close}>
-                        <Icon name="x" size={16} />
-                    </button>
-                </div>
+        <SayProvider value={say}>
+            <AgentWindow
+                panelRef={panelRef}
+                buttonRef={buttonRef}
+                justOpened={opening}
+                leaving={leaving}
+                behind={behind}
+                onShrink={agent.shrink}
+                onClose={close}
+                onKeyDown={onKeyDown}
+                style={{ '--kb': `${inset}px` } as React.CSSProperties}
+                actions={
+                    <>
+                        {ready ? (
+                            <button
+                                type="button"
+                                aria-label="New chat"
+                                className={ICON_BUTTON}
+                                onClick={() => {
+                                    agent.newChat();
+                                    setView('chat');
+                                }}
+                            >
+                                <Icon name="compose" size={16} />
+                            </button>
+                        ) : null}
+                        {ready || oldChats ? (
+                            <button
+                                ref={chatsButton}
+                                type="button"
+                                aria-label="Chats"
+                                aria-pressed={view === 'chats'}
+                                className={ICON_BUTTON}
+                                onClick={() => setView(view === 'chats' ? 'chat' : 'chats')}
+                            >
+                                <Icon name="history" size={16} />
+                            </button>
+                        ) : null}
+                    </>
+                }
+            >
                 <div
                     ref={body}
                     onScroll={onScroll}
@@ -347,9 +374,26 @@ function Panel({ agent, ready, onSettings, onPlan }: PanelProps) {
                 <div role="status" aria-live="polite" className="sr-only">
                     {said}
                 </div>
-            </SayProvider>
-        </aside>
+            </AgentWindow>
+        </SayProvider>
     );
+}
+
+/** As long as the window takes to go back into its button (agent.css). */
+const EXIT_MS = 340;
+
+/** True while the window is shown, and for as long as it then takes to leave. Showing it again turns it round. */
+function useMounted(shown: boolean): boolean {
+    const [mounted, setMounted] = useState(shown);
+    if (shown && !mounted) setMounted(true);
+
+    useEffect(() => {
+        if (shown || !mounted) return;
+        const gone = window.setTimeout(() => setMounted(false), prefersReducedMotion() ? 0 : EXIT_MS);
+        return () => window.clearTimeout(gone);
+    }, [shown, mounted]);
+
+    return mounted;
 }
 
 /**
@@ -368,10 +412,7 @@ function useInertBehind(active: boolean, behind: RefObject<HTMLElement | null>):
         apply();
         phone.addEventListener('change', apply);
         const flag = new MutationObserver(apply);
-        flag.observe(root, {
-            attributes: true,
-            attributeFilter: [`data-${ITEM_PANEL_FLAG.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`],
-        });
+        flag.observe(root, { attributeFilter: [ITEM_PANEL_ATTRIBUTE] });
         return () => {
             flag.disconnect();
             phone.removeEventListener('change', apply);
@@ -393,27 +434,39 @@ export function AgentDock({ ready, onSettings, onPlan, behind }: DockProps) {
     const needsPro = useNeedsPro();
     useMoneyRefresh(agent.sending || isBusy(agent));
     const button = useRef<HTMLButtonElement>(null);
-    const wasOpen = useRef(false);
-    useInertBehind(agent.isOpen, behind);
+    const panel = useRef<HTMLElement>(null);
+    const shown = agent.isOpen && !agent.shrunk;
+    const mounted = useMounted(shown);
+    const wasShown = useRef(false);
+    useInertBehind(shown, behind);
 
     useEffect(() => {
-        // Only a focus that fell with the panel comes back to the button; one the person put elsewhere stays.
-        if (wasOpen.current && !agent.isOpen && (document.activeElement ?? document.body) === document.body) {
+        // Only a focus that was in the window comes back to the button; one the person put elsewhere stays.
+        const active = document.activeElement ?? document.body;
+        if (wasShown.current && !shown && (active === document.body || panel.current?.contains(active))) {
             button.current?.focus();
         }
-        wasOpen.current = agent.isOpen;
-        if (!agent.isOpen) wasClosed();
-    }, [agent.isOpen]);
+        wasShown.current = shown;
+        if (!shown) wasClosed();
+    }, [shown]);
+
+    const show = needsPro ? agent.show : agent.open;
+    const pill = agent.isOpen && agent.shrunk ? pillOf(agent) : null;
 
     return (
         <>
-            <AgentButton
-                ref={button}
-                open={agent.isOpen}
-                onToggle={agent.isOpen ? agent.close : needsPro ? agent.show : agent.open}
-            />
-            {agent.isOpen ? (
-                <Panel agent={agent} ready={ready && !needsPro} onSettings={onSettings} onPlan={onPlan} />
+            <AgentButton ref={button} open={shown} pill={pill} onToggle={shown ? agent.close : show} />
+            {mounted ? (
+                <Panel
+                    agent={agent}
+                    ready={ready && !needsPro}
+                    onSettings={onSettings}
+                    onPlan={onPlan}
+                    panelRef={panel}
+                    buttonRef={button}
+                    behind={behind}
+                    leaving={!shown}
+                />
             ) : null}
         </>
     );
