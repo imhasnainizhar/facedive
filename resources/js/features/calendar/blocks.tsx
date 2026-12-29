@@ -40,7 +40,10 @@ const CHECKBOX =
 export const isWholeDay = ({ startMinute, endMinute }: DayItem) => startMinute === 0 && endMinute === MINUTES_PER_DAY;
 
 /** Where an item sits in the hours, in pixels. */
-export function verticalOf({ startMinute, endMinute }: DayItem): { top: number; height: number } {
+export function verticalOf({ startMinute, endMinute }: Pick<DayItem, 'startMinute' | 'endMinute'>): {
+    top: number;
+    height: number;
+} {
     const height = (Math.max(endMinute - startMinute, MIN_DRAWN_MINUTES) / 60) * HOUR_PX - 2;
     return { top: (startMinute / 60) * HOUR_PX + 1, height };
 }

@@ -27,7 +27,7 @@ export function DayStrip({ weekStart, today, chosen, onChoose }: Props) {
                     <span
                         className={cx(
                             'grid size-7 place-items-center text-ui font-medium tabular-nums',
-                            date === today && 'rounded-full bg-accent-fill text-white',
+                            date === today && 'rounded-full bg-accent-fill text-accent-on',
                         )}
                     >
                         {dayOfMonth(date)}

@@ -5,9 +5,10 @@ import type { IsoDate } from './dates';
 import { changed } from './form';
 import type { ItemKind, ItemOf, ItemRef } from './kinds';
 import { instantAt, isoOfInstant, wallAt, wallLine } from './zone';
+import { clamp } from '@/lib/math';
 import type { Event, Task } from '@/types';
 
-const STEP = 15;
+export const STEP = 15;
 
 export type Subject = { kind: 'task'; item: Task } | { kind: 'event'; item: Event };
 export type Find = <K extends ItemKind>(kind: K, id: string) => ItemOf[K] | undefined;
@@ -45,8 +46,7 @@ export function canResize(subject: Subject, date: IsoDate, timeZone: string): bo
     return !subject.item.allDay && lastDayOf(subject.item, timeZone) === date;
 }
 
-const snap = (minutes: number) => Math.round(minutes / STEP) * STEP;
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+export const snap = (minutes: number) => Math.round(minutes / STEP) * STEP;
 const dayLine = (date: IsoDate) => wallLine({ date, minute: 0 });
 /** Under half a step up or down, so that a drag to another day keeps a time such as 10:05. */
 const level = (delta: number) => Math.abs(delta) < STEP / 2;
@@ -63,14 +63,16 @@ function droppedTask({ mode, at }: Grab, task: Task, to: Target): Task {
     }
     // The last quarter hour from which it still ends by midnight (BR-TSK-05).
     const latest = Math.floor((MINUTES_PER_DAY - length) / STEP) * STEP;
+    // Below 0 only for a task longer than a day, which then ends at midnight.
+    const earliest = Math.min(0, latest);
     const dueOn = to.date;
     if (task.startMinute === null) {
         if (to.over === 'row') return { ...task, dueOn };
-        const startMinute = clamp(Math.floor(to.minute / STEP) * STEP, 0, latest);
+        const startMinute = clamp(Math.floor(to.minute / STEP) * STEP, earliest, latest);
         return { ...task, dueOn, startMinute, durationMinutes: length };
     }
     const start = shifted(task.startMinute, delta);
-    return { ...task, dueOn, startMinute: start === task.startMinute ? start : clamp(start, 0, latest) };
+    return { ...task, dueOn, startMinute: start === task.startMinute ? start : clamp(start, earliest, latest) };
 }
 
 function droppedEvent({ mode, from, at }: Grab, event: Event, to: Target, timeZone: string): Event {

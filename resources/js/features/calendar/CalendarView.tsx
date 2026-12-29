@@ -1,7 +1,7 @@
 import { router, usePage } from '@inertiajs/react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { KeyboardEvent } from 'react';
-import { Button, Icon, Menu, cx, useToast } from '@/components/ui';
+import { cx, useToast } from '@/components/ui';
+import { AppShell } from '@/components/shell/AppShell';
 import { UNDO_MS } from '@/components/ui/Toast';
 import { agentOf } from '@/features/agent/store';
 import { TaskFiles } from '@/features/connections/TaskFiles';
@@ -12,16 +12,17 @@ import { SuggestionBar } from '@/features/suggestions/SuggestionBar';
 import { SuggestionList } from '@/features/suggestions/SuggestionList';
 import { SuggestionPanel } from '@/features/suggestions/SuggestionPanel';
 import { useWeekSuggestions } from '@/features/suggestions/useWeekSuggestions';
-import { PlanWeekButton } from '@/features/suggestions/PlanWeekButton';
 import { NeedsPro, goToPlan } from '@/features/billing/NeedsPro';
 import { useNeedsPro } from '@/features/billing/access';
 import { Dialog } from '@/components/ui/Dialog';
 import type { Outcome } from './api';
+import { CalendarHeader, NewButton, PhoneHeader, PhoneNav, WeekButtons } from './CalendarHeader';
+import type { CalendarMode } from './CalendarHeader';
 import { useCalendarData } from './data';
 import { useGoogleSync } from './useGoogleSync';
 import { useLookAgain } from './useLookAgain';
 import { useDropSave } from './useDropSave';
-import { addDays, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
+import { addDays, shortDate, weekDays, weekdayIndex, weekInWords, weekRangeLabel, weekStartOf } from './dates';
 import type { IsoDate } from './dates';
 import { DayStrip } from './DayStrip';
 import { editTarget, newDraft, seenOf } from './form';
@@ -32,12 +33,12 @@ import { KINDS, runKey } from './kinds';
 import type { ItemKind, ItemOf, ItemRef } from './kinds';
 import { ListView } from './ListView';
 import { buildWeek } from './placement';
+import { heldRange } from './select';
+import type { Range } from './select';
 import { WeekGrid } from './WeekGrid';
 import { wallAt } from './zone';
 import type { Wall } from './zone';
 import type { CalendarProps, Event, Reported, Run, SharedProps } from '@/types';
-
-export type CalendarMode = 'calendar' | 'list';
 
 const PHONE = '(width < 48rem)';
 
@@ -64,72 +65,6 @@ function useNow(timeZone: string): Wall | null {
         return () => window.clearInterval(timer);
     }, [timeZone]);
     return now;
-}
-
-function IconButton({
-    label,
-    icon,
-    onClick,
-}: {
-    label: string;
-    icon: 'chevron-left' | 'chevron-right';
-    onClick: () => void;
-}) {
-    return (
-        <button
-            type="button"
-            aria-label={label}
-            onClick={onClick}
-            className="grid size-7 place-items-center rounded-row text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text pointer-coarse:size-11"
-        >
-            <Icon name={icon} size={16} />
-        </button>
-    );
-}
-
-function Tab({
-    id,
-    label,
-    icon,
-    on,
-    onSelect,
-    onKey,
-}: {
-    id: CalendarMode;
-    label: string;
-    icon: 'calendar' | 'list';
-    on: boolean;
-    onSelect: () => void;
-    onKey: (event: KeyboardEvent) => void;
-}) {
-    return (
-        <button
-            type="button"
-            role="tab"
-            id={`tab-${id}`}
-            aria-selected={on}
-            aria-controls="calendar-view"
-            tabIndex={on ? 0 : -1}
-            onClick={onSelect}
-            onKeyDown={onKey}
-            className={`flex h-9 items-center gap-1.5 border-b-2 px-2.5 text-ui font-medium hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text pointer-coarse:min-h-11 ${on ? 'border-text text-text' : 'border-transparent text-secondary'}`}
-        >
-            <Icon name={icon} size={16} />
-            {label}
-        </button>
-    );
-}
-
-function WeekButtons({ onToday, onMove }: { onToday: () => void; onMove: (days: -7 | 7) => void }) {
-    return (
-        <div className="flex shrink-0 items-center gap-1">
-            <Button variant="text" onClick={onToday}>
-                Today
-            </Button>
-            <IconButton label="Previous week" icon="chevron-left" onClick={() => onMove(-7)} />
-            <IconButton label="Next week" icon="chevron-right" onClick={() => onMove(7)} />
-        </div>
-    );
 }
 
 type Props = CalendarProps & {
@@ -181,6 +116,7 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         weekday !== null ? addDays(weekStart, weekday) : weekStartOf(today) === weekStart ? today : weekStart;
     const [opened, setOpened] = useState<Draft | null>(null);
     const [loadingDone, setLoadingDone] = useState(false);
+    const [draftAsTyped, setDraftAsTyped] = useState<{ key: string; range: Range | null } | null>(null);
     const draft = opened ?? data.unsaved[0] ?? null;
     const lookAgain = useLookAgain({
         weekStart,
@@ -383,15 +319,16 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
         });
     }
 
-    function onTabKey(event: KeyboardEvent) {
-        if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
-            event.preventDefault();
-            visit({ view: view === 'calendar' ? 'list' : 'calendar' });
-        }
-    }
-
     const editing = draft?.target.mode === 'edit' ? draft.target : null;
     const live = editing && editTarget(editing.kind, data.find(editing.kind, editing.item.id) ?? editing.item);
+    const seed = draft?.target.mode === 'create' ? draft.target.seed : null;
+    // Only a dragged range has a length of its own. It is drawn while its panel is open, and follows it (BH-CAL-17).
+    const dragged =
+        seed?.durationMinutes === undefined || seed.startMinute === null
+            ? null
+            : { date: seed.date, startMinute: seed.startMinute, durationMinutes: seed.durationMinutes };
+    const selection =
+        dragged !== null && draftAsTyped !== null && draftAsTyped.key === draft?.key ? draftAsTyped.range : dragged;
     const selected: ItemRef | null =
         suggestion !== null
             ? { kind: 'suggestion', id: suggestion.id }
@@ -404,253 +341,198 @@ export function CalendarView({ view, timeZone, owner, ...props }: Props) {
                   : { kind: live.kind, id: live.item.id };
     const newDate = view === 'calendar' && phone ? chosen : today;
 
-    const weekButtons = (
-        <WeekButtons
-            onToday={() => showWeek(weekStartOf(today), today)}
-            onMove={(days) => showWeek(addDays(weekStart, days), chosen)}
-        />
-    );
+    const weekButtons =
+        view === 'calendar' ? (
+            <WeekButtons
+                onToday={() => showWeek(weekStartOf(today), today)}
+                onMove={(days) => showWeek(addDays(weekStart, days), chosen)}
+            />
+        ) : null;
+    const newTask = () => open({ mode: 'create', kind: 'task', seed: { date: newDate, startMinute: null } });
+    const newButton = <NewButton onTask={newTask} onRun={runsOn || needsPro ? () => newRun(newDate) : null} />;
+    const plan = view === 'calendar' && (agentOn || needsPro) && weekEnd >= today ? { owner, onPlan: planWeek } : null;
+    const line = view === 'calendar' ? weekRangeLabel(weekStart) : shortDate(today);
+    const showView = (next: CalendarMode) => visit({ view: next });
 
     return (
-        <div className="flex h-full min-h-[560px] flex-col px-4 pb-4 pt-2 md:px-12 md:pt-5">
-            <Icon
-                name={view === 'list' ? 'check-square' : 'calendar'}
-                size={40}
-                strokeWidth={1.4}
-                className="mb-1.5 text-secondary max-md:hidden"
-            />
-            <h1 className="text-title text-text">{view === 'list' ? 'Tasks' : 'My week'}</h1>
+        <AppShell
+            current={view === 'list' ? 'tasks' : 'calendar'}
+            title={view === 'list' ? 'Tasks' : 'Calendar'}
+            header={
+                phone ? (
+                    <PhoneHeader view={view} plan={plan} newButton={newButton} />
+                ) : (
+                    <CalendarHeader
+                        view={view}
+                        line={line}
+                        weekButtons={weekButtons}
+                        plan={plan}
+                        newButton={newButton}
+                        onView={showView}
+                    />
+                )
+            }
+        >
+            <div className="flex h-full min-h-[480px] flex-col">
+                {phone ? <PhoneNav view={view} line={line} weekButtons={weekButtons} onView={showView} /> : null}
 
-            <div
-                className={cx(
-                    'mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-hairline md:mt-3.5',
-                    view === 'calendar' && 'md:-mx-8 md:px-8',
-                )}
-            >
-                <div role="tablist" aria-label="View" className="flex items-center gap-1">
-                    <Tab
-                        id="calendar"
-                        label="Calendar"
-                        icon="calendar"
-                        on={view === 'calendar'}
-                        onSelect={() => visit({ view: 'calendar' })}
-                        onKey={onTabKey}
-                    />
-                    <Tab
-                        id="list"
-                        label="List"
-                        icon="list"
-                        on={view === 'list'}
-                        onSelect={() => visit({ view: 'list' })}
-                        onKey={onTabKey}
-                    />
-                </div>
-                <div className="flex grow flex-wrap items-center justify-end gap-1 pb-0.5">
-                    {view === 'calendar' && !phone ? (
+                <div
+                    id="calendar-view"
+                    ref={calendar}
+                    tabIndex={-1}
+                    role="tabpanel"
+                    aria-labelledby={`tab-${view}`}
+                    className={cx(
+                        'flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
+                        view === 'calendar' && 'max-md:px-3',
+                    )}
+                >
+                    {view === 'calendar' ? (
                         <>
-                            <span className="whitespace-nowrap px-1.5 text-ui tabular-nums text-secondary">
-                                {weekRangeLabel(weekStart)}
-                            </span>
-                            {weekButtons}
-                        </>
-                    ) : null}
-                    {view === 'calendar' && (agentOn || needsPro) && weekEnd >= today ? (
-                        <PlanWeekButton owner={owner} onPlan={planWeek} />
-                    ) : null}
-                    {runsOn || needsPro ? (
-                        <div className="ml-1.5">
-                            <Menu
-                                label="New"
-                                align="end"
-                                triggerClassName="bg-accent-fill! px-3! text-white! hover:bg-accent-fill! hover:brightness-110 active:bg-accent-fill! active:brightness-90 aria-expanded:bg-accent-fill!"
-                                trigger={
-                                    <>
-                                        <Icon name="plus" size={14} strokeWidth={2.4} />
-                                        New
-                                        <Icon name="chevron-down" size={14} />
-                                    </>
+                            <p className="sr-only" aria-live="polite">
+                                Week of {weekInWords(weekStart)}
+                            </p>
+                            {phone ? (
+                                <div className="pt-1.5">
+                                    <DayStrip
+                                        weekStart={weekStart}
+                                        today={today}
+                                        chosen={chosen}
+                                        onChoose={(date) => setWeekday(weekdayIndex(date))}
+                                    />
+                                </div>
+                            ) : null}
+                            {/* The bar brings its own wider inset; this lines it up with the header. */}
+                            <div className="md:-mx-4">
+                                <SuggestionBar
+                                    ids={suggestions.map(({ id }) => id)}
+                                    busy={drafted.busy.size > 0}
+                                    failed={drafted.failed}
+                                    onAccept={drafted.accept}
+                                    onDismiss={drafted.dismiss}
+                                    onRetry={drafted.retry}
+                                    onReview={phone ? openList : null}
+                                />
+                            </div>
+                            <WeekGrid
+                                columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
+                                maxLanes={phone ? 3 : 2}
+                                today={today}
+                                now={now}
+                                selected={selected}
+                                onSlot={(date, minute) =>
+                                    open({ mode: 'create', kind: 'task', seed: { date, startMinute: minute } })
                                 }
-                                items={[
-                                    {
-                                        label: 'Task',
-                                        icon: 'check-square',
-                                        onSelect: () =>
-                                            open({
-                                                mode: 'create',
-                                                kind: 'task',
-                                                seed: { date: newDate, startMinute: null },
-                                            }),
-                                    },
-                                    { label: 'Agent run', icon: 'cpu', onSelect: () => newRun(newDate) },
-                                ]}
+                                onSelect={(range) => open({ mode: 'create', kind: 'task', seed: range })}
+                                selection={selection}
+                                onOpen={openItem}
+                                onToggle={toggle}
+                                timeZone={timeZone}
+                                find={data.find}
+                                onDrop={drop}
+                            />
+                        </>
+                    ) : (
+                        <div className="min-h-0 flex-1 overflow-y-auto px-3 md:px-4">
+                            <ListView
+                                groups={groups}
+                                runs={listRuns}
+                                onOpenRun={showRun}
+                                reported={listReported}
+                                onOpenReported={showReported}
+                                onOpen={(task) => openItem({ kind: 'task', id: task.id })}
+                                onToggle={toggle}
+                                onAdd={(group) =>
+                                    open({
+                                        mode: 'create',
+                                        kind: 'task',
+                                        seed: { date: group.seed.dueOn ?? '', startMinute: null },
+                                    })
+                                }
+                                onMoreDone={data.moreDone ? moreDone : null}
+                                loadingDone={loadingDone}
                             />
                         </div>
-                    ) : (
-                        <Button
-                            variant="primary"
-                            className="ml-1.5"
-                            onClick={() =>
-                                open({ mode: 'create', kind: 'task', seed: { date: newDate, startMinute: null } })
-                            }
-                        >
-                            <Icon name="plus" size={14} strokeWidth={2.4} />
-                            New
-                        </Button>
                     )}
                 </div>
-            </div>
 
-            <div
-                id="calendar-view"
-                ref={calendar}
-                tabIndex={-1}
-                role="tabpanel"
-                aria-labelledby={`tab-${view}`}
-                className={cx(
-                    'flex min-h-0 flex-1 flex-col focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text',
-                    view === 'calendar' && 'md:-mx-8',
+                {runsOn ? <RunPanel /> : null}
+
+                <Dialog
+                    open={wall !== null}
+                    onClose={() => setWall(null)}
+                    title={wall === 'agent' ? 'Plan my week' : 'Agent run'}
+                >
+                    <NeedsPro feature={wall ?? 'runs'} onSeePlan={goToPlan} className="px-5 pb-5" />
+                </Dialog>
+
+                {listing ? (
+                    <SuggestionList
+                        suggestions={suggestions}
+                        busy={drafted.busy}
+                        onAccept={drafted.accept}
+                        onDismiss={drafted.dismiss}
+                        onClose={() => setListing(false)}
+                    />
+                ) : null}
+
+                {suggestion === null ? null : (
+                    <SuggestionPanel
+                        key={suggestion.id}
+                        suggestion={suggestion}
+                        busy={drafted.busy.has(suggestion.id)}
+                        onAccept={() => drafted.accept([suggestion.id])}
+                        onDismiss={() => drafted.dismiss([suggestion.id])}
+                        onClose={drafted.close}
+                    />
                 )}
-            >
-                {view === 'calendar' ? (
-                    <>
-                        <p className="sr-only" aria-live="polite">
-                            Week of {weekInWords(weekStart)}
-                        </p>
-                        {phone ? (
-                            <>
-                                <div className="flex items-center justify-between gap-2 py-1">
-                                    <span className="text-ui tabular-nums text-secondary">
-                                        {weekInWords(weekStart)}
-                                    </span>
-                                    {weekButtons}
-                                </div>
-                                <DayStrip
-                                    weekStart={weekStart}
-                                    today={today}
-                                    chosen={chosen}
-                                    onChoose={(date) => setWeekday(weekdayIndex(date))}
+
+                {shownReport === null ? null : (
+                    <ReportedPanel
+                        key={shownReport.id}
+                        schedule={shownReport}
+                        timeZone={timeZone}
+                        onClose={() => setOpenedReport(null)}
+                    />
+                )}
+
+                {draft === null ? null : (
+                    <ItemPanel
+                        key={draft.key}
+                        draft={live === null ? draft : { ...draft, target: live }}
+                        timeZone={timeZone}
+                        today={today}
+                        limit={data.limit}
+                        onSubmit={submit}
+                        onDelete={() => live !== null && remove(live.kind, live.item)}
+                        onClose={close}
+                        onRange={(range) =>
+                            setDraftAsTyped((was) => ({
+                                key: draft.key,
+                                range: heldRange(was?.key === draft.key ? was.range : dragged, range),
+                            }))
+                        }
+                        onRefusedLate={refusedLate}
+                        below={(seePlan) =>
+                            live?.kind === 'task' ? (
+                                <TaskFiles
+                                    key={live.item.id}
+                                    files={live.item.files}
+                                    title={live.item.title}
+                                    onAttach={(file) => data.attach(live.item.id, file)}
+                                    onDetach={(fileId) => data.detach(live.item.id, fileId)}
+                                    onPlan={seePlan}
                                 />
-                            </>
-                        ) : null}
-                        <SuggestionBar
-                            ids={suggestions.map(({ id }) => id)}
-                            busy={drafted.busy.size > 0}
-                            failed={drafted.failed}
-                            onAccept={drafted.accept}
-                            onDismiss={drafted.dismiss}
-                            onRetry={drafted.retry}
-                            onReview={phone ? openList : null}
-                        />
-                        <WeekGrid
-                            columns={phone ? columns.filter(({ date }) => date === chosen) : columns}
-                            maxLanes={phone ? 3 : 2}
-                            today={today}
-                            now={now}
-                            selected={selected}
-                            onSlot={(date, minute) =>
-                                open({ mode: 'create', kind: 'task', seed: { date, startMinute: minute } })
-                            }
-                            onOpen={openItem}
-                            onToggle={toggle}
-                            timeZone={timeZone}
-                            find={data.find}
-                            onDrop={drop}
-                        />
-                    </>
-                ) : (
-                    <div className="min-h-0 flex-1 overflow-y-auto">
-                        <ListView
-                            groups={groups}
-                            runs={listRuns}
-                            onOpenRun={showRun}
-                            reported={listReported}
-                            onOpenReported={showReported}
-                            onOpen={(task) => openItem({ kind: 'task', id: task.id })}
-                            onToggle={toggle}
-                            onAdd={(group) =>
-                                open({
-                                    mode: 'create',
-                                    kind: 'task',
-                                    seed: { date: group.seed.dueOn ?? '', startMinute: null },
-                                })
-                            }
-                            onMoreDone={data.moreDone ? moreDone : null}
-                            loadingDone={loadingDone}
-                        />
-                    </div>
+                            ) : null
+                        }
+                        onSeePlan={(kept) => {
+                            // Kept above the page, so what was typed is there again on the way back.
+                            data.keepDraft(kept);
+                            goToPlan();
+                        }}
+                    />
                 )}
             </div>
-
-            {runsOn ? <RunPanel /> : null}
-
-            <Dialog
-                open={wall !== null}
-                onClose={() => setWall(null)}
-                title={wall === 'agent' ? 'Plan my week' : 'Agent run'}
-            >
-                <NeedsPro feature={wall ?? 'runs'} onSeePlan={goToPlan} className="px-5 pb-5" />
-            </Dialog>
-
-            {listing ? (
-                <SuggestionList
-                    suggestions={suggestions}
-                    busy={drafted.busy}
-                    onAccept={drafted.accept}
-                    onDismiss={drafted.dismiss}
-                    onClose={() => setListing(false)}
-                />
-            ) : null}
-
-            {suggestion === null ? null : (
-                <SuggestionPanel
-                    key={suggestion.id}
-                    suggestion={suggestion}
-                    busy={drafted.busy.has(suggestion.id)}
-                    onAccept={() => drafted.accept([suggestion.id])}
-                    onDismiss={() => drafted.dismiss([suggestion.id])}
-                    onClose={drafted.close}
-                />
-            )}
-
-            {shownReport === null ? null : (
-                <ReportedPanel
-                    key={shownReport.id}
-                    schedule={shownReport}
-                    timeZone={timeZone}
-                    onClose={() => setOpenedReport(null)}
-                />
-            )}
-
-            {draft === null ? null : (
-                <ItemPanel
-                    key={draft.key}
-                    draft={live === null ? draft : { ...draft, target: live }}
-                    timeZone={timeZone}
-                    today={today}
-                    limit={data.limit}
-                    onSubmit={submit}
-                    onDelete={() => live !== null && remove(live.kind, live.item)}
-                    onClose={close}
-                    onRefusedLate={refusedLate}
-                    below={(seePlan) =>
-                        live?.kind === 'task' ? (
-                            <TaskFiles
-                                key={live.item.id}
-                                files={live.item.files}
-                                title={live.item.title}
-                                onAttach={(file) => data.attach(live.item.id, file)}
-                                onDetach={(fileId) => data.detach(live.item.id, fileId)}
-                                onPlan={seePlan}
-                            />
-                        ) : null
-                    }
-                    onSeePlan={(kept) => {
-                        // Kept above the page, so what was typed is there again on the way back.
-                        data.keepDraft(kept);
-                        goToPlan();
-                    }}
-                />
-            )}
-        </div>
+        </AppShell>
     );
 }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { cx } from '@/components/ui';
 import { AllDayChip, Block, HOUR_PX, MoreItems } from './blocks';
@@ -7,12 +7,15 @@ import { clock, dayOfMonth, DEFAULT_START_MINUTE, MINUTES_PER_DAY, shortDate, we
 import type { IsoDate } from './dates';
 import { canMove, canResize, subjectOf } from './drag';
 import type { Drop, Find, Grab } from './drag';
-import { Ghost, GhostChip, ghostsOf } from './DragGhost';
+import { Ghost, GhostChip, ghostsOf, RangeBlock } from './DragGhost';
 import type { Ghosts } from './DragGhost';
 import { fitLanes } from './placement';
 import type { DayColumn, DayItem } from './placement';
+import { partOn } from './select';
+import type { Range } from './select';
 import type { Dragging } from './gesture';
 import { useDrag } from './useDrag';
+import { useShowRange } from './useShowRange';
 import type { Wall } from './zone';
 
 const OPEN_AT_HOUR = 8;
@@ -30,6 +33,8 @@ type Props = ItemActions & {
     /** The wall clock now in the person's zone; null until the page is in the browser. */
     now: Wall | null;
     onSlot: (date: IsoDate, minute: number) => void;
+    onSelect: (range: Range) => void;
+    selection: Range | null;
     timeZone: string;
     find: Find;
     onDrop: (drop: Drop, mode: Grab['mode'], boxes: readonly DOMRect[]) => void;
@@ -66,7 +71,7 @@ function DayHeads({ columns, today }: Pick<Props, 'columns' | 'today'>) {
                                 className={cx(
                                     'text-body tabular-nums',
                                     isToday
-                                        ? '-ml-1 grid size-7 place-items-center rounded-full bg-accent-fill font-semibold text-white'
+                                        ? '-ml-1 grid size-7 place-items-center rounded-full bg-accent-fill font-semibold text-accent-on'
                                         : 'font-medium leading-7',
                                 )}
                             >
@@ -157,6 +162,8 @@ function DayHours({
     find,
     ghost,
     dragging,
+    range,
+    selecting,
     ...actions
 }: Pick<Props, 'maxLanes' | 'now' | 'onSlot' | 'timeZone' | 'find'> &
     ItemActions & {
@@ -164,8 +171,11 @@ function DayHours({
         side: 'start' | 'end';
         ghost: DayColumn | undefined;
         dragging: Dragging | null;
+        range: Range | null;
+        selecting: boolean;
     }) {
     const { shown, more } = useMemo(() => fitLanes(placed, maxLanes), [placed, maxLanes]);
+    const part = range === null ? null : partOn(range, date);
 
     function slotClicked(event: MouseEvent<HTMLButtonElement>) {
         const box = event.currentTarget.getBoundingClientRect();
@@ -187,6 +197,7 @@ function DayHours({
         >
             <button
                 type="button"
+                data-slot={date}
                 aria-label={`New task on ${shortDate(date)}`}
                 onClick={slotClicked}
                 className="absolute inset-0 cursor-cell hover:bg-white/[.02] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text"
@@ -208,6 +219,9 @@ function DayHours({
             {ghost?.placed.map((item) => (
                 <Ghost key={item.key} item={item} />
             ))}
+            {range !== null && part !== null ? (
+                <RangeBlock part={part} length={range.durationMinutes} live={selecting} />
+            ) : null}
             {more.map(({ startMinute, items }) => (
                 <div
                     key={startMinute}
@@ -236,36 +250,44 @@ function DayHours({
     );
 }
 
-export function WeekGrid({ columns, maxLanes, today, now, onSlot, timeZone, find, onDrop, ...actions }: Props) {
+export function WeekGrid(props: Props) {
+    const { columns, maxLanes, today, now, onSlot, onSelect, selection, timeZone, find, onDrop, ...actions } = props;
     const scroller = useRef<HTMLDivElement>(null);
     const header = useRef<HTMLDivElement>(null);
     const hours = useRef<HTMLDivElement>(null);
     const week = columns.length > 1;
-    const { dragging, onPointerDown } = useDrag({ scroller, header, hours, columns, find, timeZone, onDrop });
+    const { dragging, selecting, onPointerDown } = useDrag({
+        scroller,
+        header,
+        hours,
+        columns,
+        find,
+        timeZone,
+        onDrop,
+        onSelect,
+    });
     const shownDate = columns[0]?.date ?? today;
     const ghosts = useMemo(
         () => (dragging === null ? null : ghostsOf(dragging.subject, shownDate, timeZone)),
         [dragging, shownDate, timeZone],
     );
 
-    useLayoutEffect(() => {
-        const box = scroller.current;
-        if (box === null) return;
+    useShowRange(scroller, hours, selection, shownDate, (box) => {
         box.scrollTop = OPEN_AT_HOUR * HOUR_PX - 16;
         // Where the week is wider than the screen, today starts in view.
         const at = columns.findIndex(({ date }) => date === today);
         box.scrollLeft = (Math.max(0, at - 1) * (box.scrollWidth - GUTTER_PX)) / columns.length;
-    }, []);
+    });
 
     return (
         <div
             ref={scroller}
             onPointerDown={onPointerDown}
-            data-dragging={dragging?.mode}
+            data-dragging={selecting === null ? dragging?.mode : 'resize'}
             className="relative min-h-[420px] flex-1 select-none scroll-pt-40 overflow-auto data-[dragging=move]:cursor-grabbing data-[dragging=move]:**:cursor-grabbing! data-[dragging=resize]:cursor-ns-resize data-[dragging=resize]:**:cursor-ns-resize!"
             tabIndex={-1}
         >
-            <div className={cx('pb-3', week && 'min-w-[1050px]')}>
+            <div className={cx('box-content w-full pb-3', week && 'min-w-[740px]')}>
                 <div ref={header} className={cx('sticky top-0 z-20 bg-page', !week && 'border-t border-hairline')}>
                     {week ? <DayHeads columns={columns} today={today} /> : null}
                     <AllDayRow columns={columns} ghosts={ghosts} dragging={dragging} find={find} {...actions} />
@@ -295,6 +317,8 @@ export function WeekGrid({ columns, maxLanes, today, now, onSlot, timeZone, find
                                     find={find}
                                     ghost={ghosts?.get(column.date)}
                                     dragging={dragging}
+                                    range={selecting ?? selection}
+                                    selecting={selecting !== null}
                                     {...actions}
                                 />
                             ))}

@@ -1,12 +1,12 @@
-// One press on an item of the week, from the pointer going down to it being let go.
-
 import type { RefObject } from 'react';
 import { HOUR_PX } from './blocks';
 import { MINUTES_PER_DAY } from './dates';
 import { canMove, dropped, isSame, subjectOf } from './drag';
-import type { Area, Find, Grab, Subject, Target } from './drag';
+import type { Area, Find, Grab, Spot, Subject, Target } from './drag';
 import { edgeScrollStep, grabbedAt, headed } from './edgeScroll';
 import type { DayColumn } from './placement';
+import { selectedRange } from './select';
+import type { Range } from './select';
 
 const SLOP_PX = 4;
 
@@ -24,7 +24,7 @@ export type Options = {
 
 export type Gesture = {
     pen: boolean;
-    /** Puts the item back. The release that follows is still waited for, so that it does not count as a press. */
+    /** Puts the item back, or drops the selection. The release that follows is still waited for, so that it does not count as a press. */
     cancel: () => void;
     stop: () => void;
 };
@@ -70,10 +70,40 @@ export function grabbed(options: Options, element: Element, x: number, y: number
     return null;
 }
 
+export function pressedSlot(options: Options, element: Element, x: number, y: number): Spot | null {
+    const date = element.closest<HTMLElement>('[data-slot]')?.dataset.slot;
+    const at = targetAt(options, x, y, 'hours');
+    return date === undefined || at === null ? null : { date, minute: at.minute };
+}
+
+/** What is shown with the pointer at a place; `shown` itself when that has not changed. */
+type Follow<T> = (x: number, y: number, shown: T) => T;
+
+/** The item as it would land. The options are asked for anew: the week may be drawn anew while the pointer is down. */
+export const itemAt =
+    (grab: Grab, options: () => Options): Follow<Subject> =>
+    (x, y, shown) => {
+        const to = targetAt(options(), x, y, grab.from);
+        if (to === null) return shown;
+        const next = dropped(grab, to, options().timeZone);
+        return isSame(shown, next) ? shown : next;
+    };
+
+export const rangeAt =
+    (anchor: Spot, options: () => Options): Follow<Range> =>
+    (x, y, shown) => {
+        const to = targetAt(options(), x, y, 'hours');
+        if (to === null) return shown;
+        const next = selectedRange(anchor, to.minute);
+        const same = next.startMinute === shown.startMinute && next.durationMinutes === shown.durationMinutes;
+        return same ? shown : next;
+    };
+
 type Press = { pointerId: number; pointerType: string; clientX: number; clientY: number };
 
-export function startDrag({
-    grab,
+export function startDrag<T>({
+    first,
+    at,
     press: { pointerId, pointerType, clientX, clientY },
     area,
     options,
@@ -81,14 +111,14 @@ export function startDrag({
     onDrop,
     onStop,
 }: {
-    grab: Grab;
+    first: T;
+    at: Follow<T>;
     press: Press;
     area: HTMLDivElement;
-    /** As they are now: the week's items may be drawn anew while the pointer is down. */
     options: () => Options;
-    onShow: (dragging: Dragging | null) => void;
+    onShow: (shown: T | null) => void;
     /** `boxes` are where the item was drawn when it was let go. */
-    onDrop: (shown: Subject, boxes: DOMRect[]) => void;
+    onDrop: (shown: T, boxes: DOMRect[]) => void;
     onStop: () => void;
 }): Gesture {
     let x = clientX;
@@ -96,16 +126,15 @@ export function startDrag({
     let across = grabbedAt(x);
     let down = grabbedAt(y);
     let phase: 'pressed' | 'dragging' | 'cancelled' = 'pressed';
-    let shown = grab.subject;
+    let shown = first;
     let frame = 0;
 
     function follow() {
-        const to = targetAt(options(), x, y, grab.from);
-        if (phase !== 'dragging' || to === null) return;
-        const next = dropped(grab, to, options().timeZone);
-        if (isSame(shown, next)) return;
+        if (phase !== 'dragging') return;
+        const next = at(x, y, shown);
+        if (next === shown) return;
         shown = next;
-        onShow({ subject: next, mode: grab.mode });
+        onShow(next);
     }
 
     function scroll() {
@@ -137,7 +166,7 @@ export function startDrag({
             area.setPointerCapture(pointerId);
             // By the wheel, the trackpad or the edges: what is under a still pointer changes.
             area.addEventListener('scroll', follow);
-            onShow({ subject: shown, mode: grab.mode });
+            onShow(shown);
             frame = window.requestAnimationFrame(scroll);
         }
         follow();
@@ -149,7 +178,7 @@ export function startDrag({
         if (phase === 'pressed') return stop();
         swallowClick();
         const boxes = [...area.querySelectorAll('[data-ghost]')].map((ghost) => ghost.getBoundingClientRect());
-        const landed = phase === 'dragging' && !isSame(grab.subject, shown);
+        const landed = phase === 'dragging';
         stop();
         if (landed) onDrop(shown, boxes);
     }

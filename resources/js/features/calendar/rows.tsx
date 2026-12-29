@@ -1,10 +1,11 @@
 // The panel's property rows, and which of them each kind has.
 
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Icon, SelectControl, cx } from '@/components/ui';
 import type { SelectOption } from '@/components/ui';
 import { clock, durationLabel } from './dates';
+import { CLEARED_DATE, typedDate } from './form';
 import type { FormErrors, FormValues } from './form';
 import { PropIcon } from './icons';
 import type { PropertyIcon } from './icons';
@@ -80,27 +81,33 @@ function Property({
 
 /** Date, time and length. An item that is `optional` here may have no day, and no time on its day. */
 function WhenRows({ values, errors, readOnly, change, optional }: RowsProps & { optional: boolean }) {
+    const dateBox = useRef<HTMLInputElement>(null);
+
+    function clearDate() {
+        // React leaves a half-typed date in the box, as its value is already "".
+        if (dateBox.current !== null) dateBox.current.value = '';
+        change(CLEARED_DATE);
+    }
+
     return (
         <>
             <Property icon="calendar" label="Date" error={errors.date}>
                 {({ id, describedBy }) => (
                     <div className="flex items-center">
                         <input
+                            ref={dateBox}
                             id={id}
                             type="date"
                             value={values.date}
                             disabled={readOnly}
                             aria-describedby={describedBy}
-                            onChange={(event) => {
-                                const date = event.target.value;
-                                change(optional && date === '' ? { date, startMinute: null } : { date });
-                            }}
+                            onChange={(event) => change(typedDate(event.target.value))}
                             className={cx(VALUE_CLASSES, '[&::-webkit-calendar-picker-indicator]:opacity-60')}
                         />
-                        {optional && values.date !== '' && !readOnly ? (
+                        {optional && !readOnly && (values.date !== '' || values.startMinute !== null) ? (
                             <button
                                 type="button"
-                                onClick={() => change({ date: '', startMinute: null })}
+                                onClick={clearDate}
                                 className="ml-1 h-7 shrink-0 rounded-row px-2 text-ui text-secondary hover:bg-hover hover:text-text focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent-text pointer-coarse:h-11"
                             >
                                 Clear

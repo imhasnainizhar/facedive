@@ -43,6 +43,11 @@ export const EMPTY_VALUES: FormValues = {
     status: 'todo',
 };
 
+/** A date box holds "" while a date is half typed, so typing never takes the time away; only Clear does. */
+export const typedDate = (date: string): Partial<FormValues> => ({ date });
+
+export const CLEARED_DATE: Partial<FormValues> = { date: '', startMinute: null };
+
 function valuesOfTask(task: Task): FormValues {
     return {
         title: task.title,
@@ -256,7 +261,7 @@ export function editTarget<K extends ItemKind>(kind: K, item: ItemOf[K]): EditTa
 }
 
 export type PanelTarget =
-    | { mode: 'create'; kind: ItemKind; seed: { date: string; startMinute: number | null } }
+    | { mode: 'create'; kind: ItemKind; seed: { date: string; startMinute: number | null; durationMinutes?: number } }
     | EditTarget;
 
 /** A panel as the person left it: enough to open it again with nothing lost. */
