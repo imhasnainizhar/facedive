@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/Button';
+import { cx } from '@/components/ui/cx';
+import { CARD } from '@/features/settings/kit';
 import type { Back } from './useReturn';
 
 export function ReturnNotice({ back, checking, onCheck }: { back: Back; checking: boolean; onCheck: () => void }) {
@@ -17,10 +19,10 @@ export function ReturnNotice({ back, checking, onCheck }: { back: Back; checking
             ref={banner}
             tabIndex={-1}
             role="status"
-            className="mt-3 rounded-row outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
+            className="mt-3 rounded-card outline-none focus-visible:outline-2 focus-visible:outline-accent-text"
         >
             {back === null ? null : (
-                <div className="flex flex-col items-start gap-2 rounded-row bg-hover px-3 py-2.5 text-ui">
+                <div className={cx('flex flex-col items-start gap-2 px-4 py-3 text-ui sm:px-5', CARD)}>
                     {back.state === 'waiting' ? (
                         <>
                             <p>Your payment is not confirmed yet. This can take a few minutes; do not pay again.</p>
