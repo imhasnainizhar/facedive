@@ -41,8 +41,10 @@ export function Switch({ label, checked, onChange, disabled = false, loading = f
             >
                 <span
                     className={cx(
-                        'grid h-4 w-4 place-items-center rounded-full bg-white text-accent-fill transition-transform pointer-coarse:h-6 pointer-coarse:w-6',
-                        checked ? 'translate-x-[18px] pointer-coarse:translate-x-[22px]' : 'translate-x-0.5',
+                        'grid h-4 w-4 place-items-center rounded-full transition-transform motion-reduce:transition-none pointer-coarse:h-6 pointer-coarse:w-6',
+                        checked
+                            ? 'translate-x-[18px] bg-accent-on text-accent-fill pointer-coarse:translate-x-[22px]'
+                            : 'translate-x-0.5 bg-white text-accent-on',
                     )}
                 >
                     {loading ? <Spinner size={10} /> : null}

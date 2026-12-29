@@ -7,8 +7,9 @@ export type ButtonSize = 'md' | 'lg';
 
 const VARIANTS: Record<ButtonVariant, string> = {
     // One filled button per view, and the only place the accent fills a surface.
-    primary: 'bg-accent-fill text-white hover:brightness-110 active:brightness-90',
-    quiet: 'bg-selected text-text hover:bg-white/[.13] active:bg-white/[.18]',
+    primary:
+        'bg-accent-fill text-accent-on shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_1px_2px_rgb(0_0_0/0.4)] hover:brightness-95 active:brightness-90',
+    quiet: 'bg-white/[.05] text-text ring-1 ring-inset ring-hairline hover:bg-white/[.09] active:bg-white/[.13]',
     text: 'text-text hover:bg-hover active:bg-selected',
 };
 
@@ -20,7 +21,8 @@ const SIZES: Record<ButtonSize, string> = {
 /** The classes of a button, for a link that must look like one. */
 export function buttonClasses({ variant, size = 'md' }: { variant: ButtonVariant; size?: ButtonSize }): string {
     return cx(
-        'inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-row font-medium',
+        'inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-button font-medium',
+        'transition-transform duration-(--duration-press) ease-enter motion-safe:active:scale-[.97]',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text',
         'disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 pointer-coarse:min-h-11',
         SIZES[size],

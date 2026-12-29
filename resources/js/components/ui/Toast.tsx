@@ -112,7 +112,7 @@ function ToastCard({
             onMouseLeave={() => setHeld(false)}
             onFocus={() => setHeld(true)}
             onBlur={() => setHeld(false)}
-            className="pointer-events-auto flex max-w-md shrink-0 items-center gap-3 rounded-panel bg-popover py-2 pl-4 pr-2 text-ui text-text shadow-float"
+            className="pointer-events-auto flex max-w-md shrink-0 items-center gap-3 rounded-popover bg-popover py-2 pl-4 pr-2 text-ui text-text shadow-float motion-safe:animate-fade-in"
         >
             <span className="py-1">{toast.message}</span>
             {toast.action ? (

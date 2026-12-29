@@ -28,7 +28,7 @@ export type Event = {
     link: string | null;
 };
 export type Limit = { used: number; max: number };
-export type Accent = 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
+export type Accent = 'white' | 'blue' | 'red' | 'orange' | 'green' | 'purple' | 'pink';
 
 export type Mode = 'platform' | 'self-host';
 export type Plan = 'basic' | 'pro';

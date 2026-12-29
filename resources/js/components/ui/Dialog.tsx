@@ -1,7 +1,8 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from './cx';
+import { playExit } from './dialogExit';
 import { Icon } from './Icon';
 import { useFocusTrap } from './useFocusTrap';
 
@@ -17,8 +18,8 @@ type Props = {
 };
 
 const SIZES = {
-    sm: 'sm:max-w-md',
-    lg: 'h-[min(700px,100%)] sm:max-w-[1080px]',
+    sm: 'rounded-t-card sm:max-w-md',
+    lg: 'h-full sm:h-[min(680px,100%)] sm:max-w-[960px]',
 } as const;
 
 const subscribeNever = () => () => {};
@@ -34,11 +35,18 @@ function useIsBrowser(): boolean {
 
 /** A modal dialog: focus stays inside it, Escape and a click on the backdrop close it, the page behind does not scroll. */
 export function Dialog({ open, onClose, title, showTitle = true, children, size = 'sm' }: Props) {
+    const backdrop = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const browser = useIsBrowser();
     const active = open && browser;
 
     useFocusTrap(panel, active);
+
+    useLayoutEffect(() => {
+        const node = backdrop.current;
+        if (!active || node === null) return;
+        return () => playExit(node);
+    }, [active]);
 
     useEffect(() => {
         if (!active) return;
@@ -65,7 +73,9 @@ export function Dialog({ open, onClose, title, showTitle = true, children, size 
 
     return createPortal(
         <div
-            className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 sm:items-center sm:p-6"
+            ref={backdrop}
+            data-dialog
+            className="fixed inset-0 z-40 flex items-end justify-center bg-black/60 motion-safe:animate-fade-in sm:items-center sm:p-6"
             onMouseDown={(event) => {
                 if (event.target === event.currentTarget) onClose();
             }}
@@ -77,7 +87,7 @@ export function Dialog({ open, onClose, title, showTitle = true, children, size 
                 aria-label={title}
                 tabIndex={-1}
                 className={cx(
-                    'relative flex max-h-full w-full flex-col overflow-hidden rounded-t-panel bg-popover text-text shadow-float outline-none sm:rounded-panel',
+                    'relative flex max-h-full w-full flex-col overflow-hidden bg-popover text-text shadow-float outline-none motion-safe:animate-dialog-in sm:rounded-card',
                     SIZES[size],
                 )}
             >

@@ -24,6 +24,7 @@ pub enum Plan {
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
     #[default]
+    White,
     Blue,
     Red,
     Orange,

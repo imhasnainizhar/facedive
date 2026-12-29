@@ -37,6 +37,9 @@ const PATHS = {
     undo: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
     history: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2',
     'log-out': 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+    dock: 'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM14 4v16',
+    float: 'M9 9h11v11H9ZM15 5V4H4v11h1',
+    shrink: 'M5 18h14',
 } as const;
 
 export type IconName = keyof typeof PATHS;
