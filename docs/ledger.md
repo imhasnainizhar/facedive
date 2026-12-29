@@ -82,3 +82,4 @@ the project uses them), constraint (scope, limits).
 | U-73 | "calender reapeating. add some creative and coding tasks and some creative sections like people doing work with it. not soo repeating calender." (landing) | business | promoted | rules/appearance.md BH-APP-17, BH-APP-18 |
 | U-74 | "scrolling is makeing animations to scroll very fast when user scrolls normally. scroll speed should be slowed on fast scroll and balanced on slow scroll. this way maintain a balance" (landing) | business | promoted | rules/appearance.md BH-APP-19 |
 | U-75 | "Trim to about 20. Shorten the pinned scenes by about a third and keep every section" (landing page length, was about 30 screens) | business | promoted | rules/appearance.md BH-APP-20 |
+| U-76 | "if any local work remains. push that and save. bcz your limit will hit and an other agent would take over" | working | active | docs/session/state.md |
