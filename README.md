@@ -2,6 +2,8 @@
 
 A calendar and to-do app, with an AI agent to come. Built on [Laravel for Rust](https://laravel.com/rust) 0.5.0 (beta, pinned exactly), Inertia, React, TypeScript, Tailwind and PostgreSQL. Dark only.
 
+NOTICE: Currently I m very busy with my other projects and do not have much CLAUDE CODE Agents free so I m stopping work on this project just for few days. Then I will continue again, this project is on my plan.
+
 What works now (milestone 1):
 
 - Accounts: sign-up, sign-in, password reset by email, name and time zone.
