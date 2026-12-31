@@ -1,4 +1,4 @@
-Rev: 5 | Updated: 2026-12-27
+Rev: 7 | Updated: 2026-12-28
 
 # Tasks and calendar
 
@@ -38,10 +38,12 @@ Rev: 5 | Updated: 2026-12-27
 - NF-CAL-06 With 200 items in a week, the week is ready to use within 1 second on a mid-range laptop. `ASSUMED 2026-12-26`
 - NF-CAL-07 Everything can be done with a keyboard alone, and meets WCAG 2.2 AA contrast.
 - BH-CAL-08 At 390 pixels wide nothing is cut off, and the page does not scroll sideways except inside the week grid.
-- BH-CAL-09 On a phone the calendar shows one day at a time, with the seven days of the week above it to tap and the month and week in words. Previous, next and Today still work. `ASSUMED 2026-12-26`
+- BH-CAL-09 On a phone the calendar shows one day at a time, with the seven days of the week above it to tap and the dates of the week on one line, such as "28 Dec – 3 Jan" (read out in full by screen readers). Previous, next and Today still work. `ASSUMED 2026-12-28`
 - BH-CAL-10 On a phone the list still shows a task's time, length and tag. `ASSUMED 2026-12-26`
 - BH-CAL-11 With a mouse or pen, a person can drag a task or an event of their own to another time or day of the shown week. It moves in steps of a quarter hour, keeps its length, and shows the new time while it moves. (U-46)
 - BH-CAL-12 Dragging the lower edge changes the length in steps of a quarter hour, down to 15 minutes. A task stops at midnight (BR-TSK-05). (U-46)
 - BH-CAL-13 A task without a time can be dragged from its day's row to a time, and is then 60 minutes long unless it had a length. A task or event with a time that is dropped on the all-day row keeps its time; only its day changes. (U-46) `ASSUMED 2026-12-27`
 - BH-CAL-14 After a drop a message offers Undo for 10 seconds, while the person stays on the calendar and has not changed the same thing again. Escape while dragging puts the item back. A change that is refused puts it back too and says why; for an event changed in Google meanwhile, the newer version is shown. If the item's time changes elsewhere while it is being dragged, the newer version stays and a message says so. A press without moving still opens the item. (U-46) `ASSUMED 2026-12-27`
 - BH-CAL-15 Done tasks, agent runs, suggestions and Google events that can't be edited here don't move. On a touch screen a finger scrolls; times are changed in the item's panel, which also serves the keyboard. (U-46) `ASSUMED 2026-12-27`
+- BH-CAL-16 With a mouse or pen, a person can press on empty time in the week and drag to select a range within that day, in quarter hours and at least 15 minutes, up or down. The range and its times show while dragging. Letting go opens the new-item panel with that day, start and length, as a task or an event. Nothing is saved until they add it. (U-52)
+- BH-CAL-17 Escape while selecting cancels. A press without dragging still opens a new 60-minute item, and on a touch screen a finger scrolls. While the panel is open the range stays visible, not hidden behind the panel, and follows the day, time and length set there. (U-52) `ASSUMED 2026-12-28`

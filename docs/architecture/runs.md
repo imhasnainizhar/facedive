@@ -1,8 +1,8 @@
-Rev: 9 | Updated: 2026-12-27
+Rev: 10 | Updated: 2026-12-28
 
 # Agent runs: contract, data and design
 
-Serves rules/agent-runs.md. What the providers allow, and why our own scheduler starts everything, is in agent-runs.md. General conventions are in interface-contract.md. Self-host only for now: on the platform every route here answers 404, as the agent's do (BR-RUN-29).
+Serves rules/agent-runs.md. What the providers allow, and why our own scheduler starts everything, is in agent-runs.md. General conventions are in interface-contract.md. Both modes have runs. On the platform, running again, planning, changing, restoring or starting a run and saving a routine need Pro: a Basic person gets 403 `pro_only` (billing.md, "Where the plan is asked").
 
 ## Shape
 ```
@@ -55,7 +55,7 @@ type ReasonCode = 'missed' | 'overlap' | 'no_key' | 'no_routine' | 'key_refused'
 ```
 `id` is null only for a coming slot. A cancelled day is never sent.
 
-Shared prop `runs: { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] } | null`: null on the platform.
+Shared prop `runs: { powers: { id: Power; ready: boolean }[]; routines: { id: string; name: string }[] } | null`: null only when nobody is signed in; on the platform the plan decides what may be used.
 
 ## Routes
 | Method and path | Body | Success | Failure |
@@ -70,7 +70,7 @@ Shared prop `runs: { powers: { id: Power; ready: boolean }[]; routines: { id: st
 | DELETE /run-plans/{id}, POST /run-plans/{id}/restore | | 204; 200 { plan } | 404; 409 time_passed |
 | DELETE /run-plans/{id}/days/{date}, POST .../days/{date}/restore | | 204; 200 { plan } | 404 not a coming day; 409 time_passed |
 | POST /run-plans/{id}/start | { key: uuid } | 201 { run }; same key: 200 | 404; 409 { code: "still_running" or "no_app" } |
-| GET /settings/runs | | page Settings, section runs, props runSettings: { routines: Routine[] } | 404 on the platform |
+| GET /settings/runs | | page Settings, section runs, props runSettings: { routines: Routine[] } | |
 | POST /settings/runs/routines | { name, routineId, token } | 201 { routine } | 422 |
 | DELETE /settings/runs/routines/{id} | | 204 | 404 |
 

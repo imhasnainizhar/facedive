@@ -6,7 +6,7 @@ PostgreSQL. Identifiers shown outside the server are UUIDv7. All moments are `ti
 
 | Table | Fields | Constraints | Serves |
 |---|---|---|---|
-| users | id, name, email, password, remember_token, timezone, plan, accent, timestamps | unique on lower(email); emails are lowercased before they are stored or looked up; accent in the six names, default blue; plan in basic, pro, default basic; timezone not null | ACC-04, 05, 13, APP-01 |
+| users | id, name, email, password, remember_token, timezone, plan, accent, timestamps | unique on lower(email); emails are lowercased before they are stored or looked up; accent in white, blue, red, orange, green, purple, pink, default white (accounts on blue, the old default, were moved to white once); plan in basic, pro, default basic; timezone not null | ACC-04, 05, 13, APP-01 |
 | tasks | id, user_id, title, status, done_at, due_on date, start_minute smallint, duration_minutes smallint, tag, deleted_at, timestamps | title length 1 to 200; status in todo, done; done_at set exactly when done; start_minute 0 to 1435 and only with due_on; duration 5 to 1440 and set exactly when start_minute is set; start_minute + duration_minutes at most 1440; tag in the four names or null; user_id cascades | TSK-01 to 07, 12 |
 | task_creations | id, user_id, idempotency_key uuid, task_id, created_on_local_month char(7), created_at | unique (user_id, idempotency_key); user_id cascades; no foreign key to tasks, so it outlives them | TSK-08, 09, 17 |
 | events | id, user_id, idempotency_key uuid, title, starts_at, ends_at, source, deleted_at, timestamps | unique (user_id, idempotency_key); ends_at after starts_at; title length 1 to 200; source in own, google; user_id cascades | EVT-01, 02 |

@@ -1,4 +1,4 @@
-Rev: 7 | Updated: 2026-12-27
+Rev: 8 | Updated: 2026-12-28
 
 # The AI agent: contract, data and design
 
@@ -50,7 +50,7 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 `detail` is a short sentence in the person's own clock, made by the server: "Tue 29 Dec, 09:00 to 10:00", "Moved from Mon 28 Dec, 14:00 to Tue 29 Dec, 09:00". `item` is the item as it is now, null when it is deleted.
 
 ## Shared prop
-`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null on the platform: nothing about the agent is shown (AGT-34), and every route below answers 404 to a signed-in person (a write without a token is stopped by the general checks first). `ready` means at least one key or the local server; `model` is the default model.
+`agent: { ready: boolean; model: Model | null } | null` on every signed-in page. Null for a Basic person on the platform (AGT-34), who gets 403 `pro_only` from sending a turn, listing models and choosing one; the other routes below stay open to them, except the two key routes, which answer 404 to everyone on the platform (billing.md, "Where the plan is asked"). `ready` means at least one key or the local server; `model` is the default model.
 
 ## Routes
 | Method and path | Body | Success | Failure |
@@ -65,7 +65,7 @@ type ProviderState = { id: Provider; connected: boolean; lastFour: string | null
 | GET /agent/chats/{id} | | 200 { chat, turns: Turn[] } | 404 |
 | DELETE /agent/chats/{id} | | 204; a running turn is stopped first | 404 |
 | GET /agent/models | | 200 { models: Model[], failed: { provider, message }[] } | |
-| GET /settings/ai | | Inertia page Settings, section ai, props ai: { providers: ProviderState[], localServer: boolean } | 404 on the platform |
+| GET /settings/ai | | Inertia page Settings, section ai, props ai: { providers: ProviderState[], localServer: boolean } | |
 | PUT /settings/ai/keys/{provider} | { key } | 200 { provider: ProviderState, model: Model \| null } | 422 refused by the provider or empty; 502 { message } provider not reachable |
 | DELETE /settings/ai/keys/{provider} | | 200 { provider: ProviderState, model: Model \| null } | |
 | PATCH /settings/ai | { provider, id } | 200 { model } | 422 |
